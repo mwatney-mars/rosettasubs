@@ -40,7 +40,8 @@ export function decodeConfig(encoded?: string): AddonConfig {
   }
 
   try {
-    const json = Buffer.from(encoded, 'base64url').toString('utf8');
+    const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const json = Buffer.from(normalized, 'base64').toString('utf8');
     const parsed = JSON.parse(json) as Partial<AddonConfig>;
 
     const languages =

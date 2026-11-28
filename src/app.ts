@@ -220,22 +220,53 @@ export function createApp() {
     );
   });
 
-  app.get(['/configure', '/:config/configure'], (req: Request, res: Response) => {
-    const config = decodeConfig(req.params.config);
+  const resolveRequestConfig = (req: Request) => {
+    if (req.params.config) {
+      return decodeConfig(req.params.config);
+    }
+    const cleaned = req.path
+      .replace(/\/manifest\.json$/i, '')
+      .replace(/\/configure$/i, '')
+      .replace(/\/subtitles\/.*$/i, '')
+      .replace(/^\/+|\/+$/g, '');
+    if (!cleaned) {
+      return decodeConfig(undefined);
+    }
+    const directSegment = cleaned.split('/').find((seg) => seg.startsWith('eyJ'));
+    if (directSegment && !cleaned.includes('/')) {
+      return decodeConfig(directSegment);
+    }
+    // Handle standard base64 tokens containing '/' or paths with trailing '/configure'
+    const withoutKeywords = cleaned
+      .split('/')
+      .filter((seg) => seg && seg !== 'configure' && seg !== 'manifest.json')
+      .join('/');
+    return decodeConfig(withoutKeywords || directSegment);
+  };
+
+  app.get(['/configure', '/:config/configure', '/*/configure'], (req: Request, res: Response) => {
+    const config = resolveRequestConfig(req);
     const baseUrl = resolveBaseUrl(req);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(renderConfigurePage(config, baseUrl));
   });
 
-  app.get(['/manifest.json', '/:config/manifest.json'], (req: Request, res: Response) => {
-    const config = decodeConfig(req.params.config);
-    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400');
-    res.json(buildManifest(config, Boolean(req.params.config), resolveBaseUrl(req)));
-  });
+  app.get(
+    ['/manifest.json', '/:config/manifest.json', '/*/manifest.json'],
+    (req: Request, res: Response) => {
+      const config = resolveRequestConfig(req);
+      const isConfigured = req.path !== '/manifest.json';
+      res.setHeader(
+        'Cache-Control',
+        'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400'
+      );
+      res.json(buildManifest(config, isConfigured, resolveBaseUrl(req)));
+    }
+  );
 
   const handleSubtitles = async (req: Request, res: Response) => {
     try {
-      const config = decodeConfig(req.params.config);
+      const config = resolveRequestConfig(req);
       const { type } = req.params;
       const rawId = req.params.id.replace(/\.json$/i, '');
       const rawExtra = req.params.extra;
@@ -278,6 +309,8 @@ export function createApp() {
   app.get('/subtitles/:type/:id.json', handleSubtitles);
   app.get('/:config/subtitles/:type/:id/:extra.json', handleSubtitles);
   app.get('/:config/subtitles/:type/:id.json', handleSubtitles);
+  app.get('/*/subtitles/:type/:id/:extra.json', handleSubtitles);
+  app.get('/*/subtitles/:type/:id.json', handleSubtitles);
 
   app.get('/sub/:token', async (req: Request, res: Response) => {
     const payload = decodeProxyToken(req.params.token);

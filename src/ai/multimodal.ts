@@ -167,6 +167,9 @@ async function callGeminiJson(
       lastStatus = res.status;
       lastErrText = await res.text().catch(() => '');
 
+      if (res.status === 400 && lastErrText.includes('API_KEY_INVALID')) {
+        break;
+      }
       if (res.status === 404 || res.status === 400) {
         setModelCooldown(apiKey, candidateModel, 3600_000);
         continue;
@@ -385,25 +388,13 @@ async function translateBatch(
     }
     throw new Error('AI translation returned empty JSON batch');
   } catch (aiErr) {
-    const msg = aiErr instanceof Error ? aiErr.message : String(aiErr);
-    const isQuotaOrTransient =
-      msg.includes('(429)') ||
-      msg.includes('(500)') ||
-      msg.includes('(502)') ||
-      msg.includes('(503)') ||
-      msg.includes('(504)') ||
-      msg.includes('fetch failed') ||
-      msg.includes('empty JSON batch');
-
-    if (isQuotaOrTransient) {
-      const fbT0 = Date.now();
-      try {
-        const res = await translateBatchViaGoogleFree(batch, options.fromLang, options.toLang);
-        metrics.recordTranslation('quotaFallback', Date.now() - fbT0, false);
-        return res;
-      } catch {
-        // Rethrow original AI error if free fallback also fails
-      }
+    const fbT0 = Date.now();
+    try {
+      const res = await translateBatchViaGoogleFree(batch, options.fromLang, options.toLang);
+      metrics.recordTranslation('quotaFallback', Date.now() - fbT0, false);
+      return res;
+    } catch {
+      // Rethrow original AI error if free fallback also fails
     }
     metrics.recordTranslation(byokEngine, Date.now() - t0, true);
     throw aiErr;
