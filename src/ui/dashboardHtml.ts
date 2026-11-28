@@ -787,6 +787,7 @@ export function renderDashboardPage(): string {
         const provPills = document.getElementById('providerPills');
         if (d.providers) {
           provPills.innerHTML = Object.entries(PROVIDER_LABELS)
+            .filter(([k]) => k !== 'wyzie' || (d.providers.wyzie && d.providers.wyzie.requests > 0))
             .map(([k, label]) => {
               const st = d.providers[k] || { requests: 0, errors: 0, resultsReturned: 0, totalMs: 0 };
               const avg = st.requests > 0 ? Math.round(st.totalMs / st.requests) + ' ms' : '-';

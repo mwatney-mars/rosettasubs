@@ -120,11 +120,21 @@ async function searchStremioOsV3(
   return results;
 }
 
+let wyzieKeyMissingOrRejected = false;
+
 export async function searchWyzie(
   query: SubtitleQuery,
   timeoutMs = 3500
 ): Promise<RawSubtitleResult[]> {
   if (!query.imdbId) return [];
+
+  const wyzieKey = process.env.WYZIE_API_KEY?.trim();
+  const canCallWyzieDirect =
+    process.env.NODE_ENV === 'test' || (Boolean(wyzieKey) && !wyzieKeyMissingOrRejected);
+
+  if (!canCallWyzieDirect) {
+    return searchStremioOsV3(query, timeoutMs);
+  }
 
   const upstreamCacheKey = `wyzie-raw:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}`;
   let rawItems = searchCache.get(upstreamCacheKey) as WyzieSubItem[] | undefined;
@@ -133,6 +143,9 @@ export async function searchWyzie(
     const params = new URLSearchParams({
       id: query.imdbId
     });
+    if (wyzieKey) {
+      params.set('key', wyzieKey);
+    }
 
     if (query.type === 'series' && query.season !== undefined && query.episode !== undefined) {
       params.set('season', String(query.season));
@@ -161,6 +174,9 @@ export async function searchWyzie(
           searchCache.set(upstreamCacheKey, list);
         }
       } else {
+        if ((res.status === 401 || res.status === 403) && process.env.NODE_ENV !== 'test') {
+          wyzieKeyMissingOrRejected = true;
+        }
         metrics.recordProviderCall('wyzie', Date.now() - t0, 0, true);
       }
     } catch {
