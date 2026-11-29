@@ -6,6 +6,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
   const languagesJson = JSON.stringify(LANGUAGES).replace(/</g, '\\u003c');
   const supportUrl =
     process.env.SUPPORT_URL || 'https://github.com/sponsors/mwatney-mars';
+  const addonsDirectoryUrl = 'https://stremio-addons.net/addons/rosettasubs';
+  const githubRepoUrl = 'https://github.com/mwatney-mars/rosettasubs';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -104,6 +106,28 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
     .topbar-link:hover {
       color: var(--text);
+    }
+
+    .topbar-star-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      background: rgba(229, 169, 60, 0.1);
+      border: 1px solid rgba(229, 169, 60, 0.3);
+      color: var(--accent);
+      text-decoration: none;
+      font-family: Inter, -apple-system, sans-serif;
+      font-size: 12px;
+      font-weight: 500;
+      transition: background-color 150ms var(--ease), border-color 150ms var(--ease);
+    }
+
+    .topbar-star-pill:hover {
+      background: rgba(229, 169, 60, 0.18);
+      border-color: var(--accent);
     }
 
     /* Split Hero */
@@ -761,6 +785,113 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       border-color: var(--hairline-strong);
     }
 
+    .star-callout {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 14px;
+      padding: 14px;
+      border-radius: 8px;
+      background: rgba(229, 169, 60, 0.07);
+      border: 1px solid rgba(229, 169, 60, 0.35);
+      animation: starReveal 220ms var(--ease);
+    }
+
+    .star-callout.visible {
+      display: flex;
+    }
+
+    @keyframes starReveal {
+      from {
+        opacity: 0;
+        transform: translateY(-4px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .star-callout-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+      color: var(--text);
+    }
+
+    .star-callout-title span.check-dot {
+      color: var(--positive);
+      font-weight: 600;
+    }
+
+    .star-callout-desc {
+      margin: 0;
+      font-size: 12px;
+      line-height: 18px;
+      color: var(--text-secondary);
+    }
+
+    .btn-star {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 38px;
+      gap: 6px;
+      padding: 0 14px;
+      border-radius: 7px;
+      background: var(--accent);
+      color: #0f0f10;
+      font-weight: 600;
+      font-size: 13px;
+      text-decoration: none;
+      transition: filter 120ms var(--ease), transform 120ms var(--ease);
+    }
+
+    .btn-star:hover {
+      filter: brightness(1.08);
+    }
+
+    .star-sub-links {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .star-sub-links a {
+      color: var(--text-secondary);
+      text-decoration: none;
+    }
+
+    .star-sub-links a:hover {
+      color: var(--text);
+    }
+
+    .pre-install-star {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .pre-install-star a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 500;
+    }
+
+    .pre-install-star a:hover {
+      text-decoration: underline;
+    }
+
     .coffee-footer {
       margin-top: 48px;
       padding-top: 24px;
@@ -806,6 +937,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       </div>
       <div class="topbar-meta">
         <span>org.stremio.rosettasubs • v1.1.4</span>
+        <a class="topbar-star-pill" href="${addonsDirectoryUrl}" target="_blank" rel="noopener noreferrer">★ Star on Stremio Addons</a>
         <a class="topbar-link" href="${supportUrl}" target="_blank" rel="noopener noreferrer">Sponsor</a>
       </div>
     </nav>
@@ -1040,6 +1172,26 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
           </a>
           <a id="webInstallBtn" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Open in Stremio Web</a>
           <button id="copyBtn" class="btn btn-secondary" type="button">Copy manifest URL</button>
+        </div>
+
+        <div id="preInstallStarRow" class="pre-install-star">
+          <span> Listed on Stremio Addons</span>
+          <a href="${addonsDirectoryUrl}" target="_blank" rel="noopener noreferrer">★ Give it a star &nearr;</a>
+        </div>
+
+        <div id="starCalloutCard" class="star-callout" role="status" aria-live="polite">
+          <div class="star-callout-title">
+            <span class="check-dot">✓</span>
+            <span id="starCalloutHeadline">Add-on ready in Stremio!</span>
+          </div>
+          <p class="star-callout-desc">Help other Stremio users find RosettaSubs — it takes 2 seconds to star it on the community directory:</p>
+          <a class="btn-star" href="${addonsDirectoryUrl}" target="_blank" rel="noopener noreferrer">
+            <span>★ Star RosettaSubs on Stremio Addons</span>
+          </a>
+          <div class="star-sub-links">
+            <span>Free &amp; open-source</span>
+            <a href="${githubRepoUrl}" target="_blank" rel="noopener noreferrer">★ Star on GitHub &nearr;</a>
+          </div>
         </div>
       </div>
     </div>
@@ -1320,11 +1472,29 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       document.getElementById('webInstallBtn').href = webUrl;
     }
 
+    function revealStarCallout(headlineText) {
+      const card = document.getElementById('starCalloutCard');
+      const preRow = document.getElementById('preInstallStarRow');
+      const headline = document.getElementById('starCalloutHeadline');
+      if (headline && headlineText) headline.textContent = headlineText;
+      if (preRow) preRow.style.display = 'none';
+      if (card) card.classList.add('visible');
+    }
+
+    document.getElementById('installBtn').addEventListener('click', () => {
+      revealStarCallout('Opening Stremio — enjoy RosettaSubs!');
+    });
+
+    document.getElementById('webInstallBtn').addEventListener('click', () => {
+      revealStarCallout('Opened in Stremio Web — enjoy RosettaSubs!');
+    });
+
     document.getElementById('copyBtn').addEventListener('click', async () => {
       const text = document.getElementById('manifestUrlBox').textContent;
       await navigator.clipboard.writeText(text);
       const btn = document.getElementById('copyBtn');
       btn.textContent = 'Copied';
+      revealStarCallout('Manifest URL copied — enjoy RosettaSubs!');
       setTimeout(() => (btn.textContent = 'Copy manifest URL'), 1500);
     });
 
