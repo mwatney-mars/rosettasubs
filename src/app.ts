@@ -9,7 +9,7 @@ import {
 import { buildManifest } from './manifest';
 import { renderConfigurePage } from './ui/configureHtml';
 import { renderDashboardPage } from './ui/dashboardHtml';
-import { LOGO_SVG } from './ui/logo';
+import { LOGO_PNG, LOGO_SVG } from './ui/logo';
 import { getStremioSubtitles, parseStremioSubtitleRequest } from './providers';
 import { fetchAndNormalizeSubtitle } from './providers/fetcher';
 import { annotateSrtIdioms, transcribeMediaToSrt, translateSrtContent } from './ai/multimodal';
@@ -55,7 +55,10 @@ export function createApp() {
       req.path === '/health' ||
       req.path === '/robots.txt' ||
       req.path === '/favicon.ico' ||
-      req.path === '/logo.svg'
+      req.path === '/logo.svg' ||
+      req.path === '/logo.png' ||
+      req.path === '/icon.png' ||
+      req.path === '/apple-touch-icon.png'
     ) {
       next();
       return;
@@ -196,6 +199,12 @@ export function createApp() {
     res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.send(LOGO_SVG);
+  });
+
+  app.get(['/logo.png', '/icon.png', '/apple-touch-icon.png'], (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(LOGO_PNG);
   });
 
   app.get('/favicon.ico', (_req: Request, res: Response) => {
