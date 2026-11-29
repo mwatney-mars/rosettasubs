@@ -347,6 +347,21 @@ export function createApp() {
   app.get('/*/subtitles/:type/:id/:extra.json', handleSubtitles);
   app.get('/*/subtitles/:type/:id.json', handleSubtitles);
 
+  app.get(['/stream/*', '/:config/stream/*', '/*/stream/*'], (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+    res.json({ streams: [] });
+  });
+
+  app.get(['/catalog/*', '/:config/catalog/*', '/*/catalog/*'], (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+    res.json({ metas: [] });
+  });
+
+  app.get(['/meta/*', '/:config/meta/*', '/*/meta/*'], (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+    res.json({ meta: null });
+  });
+
   app.get('/sub/:token', async (req: Request, res: Response) => {
     const payload = decodeProxyToken(req.params.token);
     if (!payload || !payload.u) {

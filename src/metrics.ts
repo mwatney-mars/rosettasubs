@@ -426,6 +426,9 @@ class MetricsCollector {
       req.path.endsWith('/logo.png') ||
       req.path.endsWith('/icon.png') ||
       req.path.endsWith('/favicon.ico') ||
+      req.path.includes('/stream/') ||
+      req.path.includes('/catalog/') ||
+      req.path.includes('/meta/') ||
       req.path.startsWith('/stats') ||
       req.path.startsWith('/api/stats')
     ) {
