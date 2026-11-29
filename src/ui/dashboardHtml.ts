@@ -584,6 +584,36 @@ export function renderDashboardPage(): string {
       return (d > 0 ? d + 'd ' : '') + h + 'h ' + m + 'm';
     }
 
+    function pad2(n) {
+      return String(n).padStart(2, '0');
+    }
+
+    function fmtLocalTime(isoOrMs) {
+      const dt = new Date(isoOrMs);
+      if (Number.isNaN(dt.getTime())) return String(isoOrMs).slice(11, 19);
+      return pad2(dt.getHours()) + ':' + pad2(dt.getMinutes()) + ':' + pad2(dt.getSeconds());
+    }
+
+    function fmtLocalHM(isoOrMs) {
+      const dt = new Date(isoOrMs);
+      if (Number.isNaN(dt.getTime())) return String(isoOrMs);
+      return pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
+    }
+
+    function fmtLocalDateTime(isoOrMs) {
+      const dt = new Date(isoOrMs);
+      if (Number.isNaN(dt.getTime())) return String(isoOrMs).slice(0, 19).replace('T', ' ');
+      return (
+        dt.getFullYear() +
+        '-' +
+        pad2(dt.getMonth() + 1) +
+        '-' +
+        pad2(dt.getDate()) +
+        ' ' +
+        fmtLocalTime(dt)
+      );
+    }
+
     const ROUTE_NAMES = {
       subtitles: 'Subtitles (/subtitles)',
       subProxy: 'SRT proxy (/sub)',
@@ -643,7 +673,7 @@ export function renderDashboardPage(): string {
         const srcTag = ev.viaRender ? ' • <span class="status-warn">render</span>' : '';
         const safePath = ev.path.replace(/</g, '&lt;').replace(/"/g, '&quot;');
         tr.innerHTML =
-          '<td class="mono">' + ev.ts.slice(11, 19) + '</td>' +
+          '<td class="mono">' + fmtLocalTime(ev.ts) + '</td>' +
           '<td>' + ev.route + srcTag + '</td>' +
           '<td class="mono path-cell" title="' + safePath + '">' + safePath + '</td>' +
           '<td class="num ' + stClass + '">' + ev.status + '</td>' +
@@ -666,10 +696,10 @@ export function renderDashboardPage(): string {
           return;
         }
         const d = await res.json();
-        ind.textContent = 'Updated ' + d.now.slice(11, 19) + ' UTC • 3s';
+        ind.textContent = 'Updated ' + fmtLocalTime(d.now) + ' • 3s';
 
         document.getElementById('uptimeText').textContent =
-          'Uptime ' + fmtUptime(d.uptimeSeconds) + ' • Since ' + d.startedAt.slice(0, 19).replace('T', ' ') + ' UTC';
+          'Uptime ' + fmtUptime(d.uptimeSeconds) + ' • Since ' + fmtLocalDateTime(d.startedAt);
 
         document.getElementById('kpiUsers24h').textContent = d.users.active24h.toLocaleString();
         document.getElementById('kpiUsers5m').textContent = d.users.active5m.toLocaleString();
@@ -721,9 +751,10 @@ export function renderDashboardPage(): string {
             col.appendChild(renderSeg);
           }
           const directReqs = Math.max(0, b.requests - renderReqs);
+          const barTime = b.ts ? fmtLocalHM(b.ts) : b.label;
           col.title =
-            b.label +
-            ' UTC — ' +
+            barTime +
+            ' — ' +
             b.requests +
             ' reqs (' +
             directReqs +
@@ -737,8 +768,10 @@ export function renderDashboardPage(): string {
           barsEl.appendChild(col);
         });
         if (d.timeline60m.length > 0) {
-          document.getElementById('axisStart').textContent = d.timeline60m[0].label + ' UTC';
-          document.getElementById('axisEnd').textContent = d.timeline60m[d.timeline60m.length - 1].label + ' UTC';
+          const firstBar = d.timeline60m[0];
+          const lastBar = d.timeline60m[d.timeline60m.length - 1];
+          document.getElementById('axisStart').textContent = firstBar.ts ? fmtLocalHM(firstBar.ts) : firstBar.label;
+          document.getElementById('axisEnd').textContent = lastBar.ts ? fmtLocalHM(lastBar.ts) : lastBar.label;
         }
 
         const routeBody = document.getElementById('routeTableBody');

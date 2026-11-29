@@ -551,6 +551,7 @@ class MetricsCollector {
     const curMin = Math.floor(now / 60000);
     const timeline60m: Array<{
       minuteOffset: number;
+      ts: number;
       label: string;
       requests: number;
       renderRequests: number;
@@ -561,11 +562,13 @@ class MetricsCollector {
     for (let i = 59; i >= 0; i--) {
       const m = curMin - i;
       const b = this.minuteBuckets.get(m);
-      const d = new Date(m * 60000);
+      const ts = m * 60000;
+      const d = new Date(ts);
       const hh = String(d.getUTCHours()).padStart(2, '0');
       const mm = String(d.getUTCMinutes()).padStart(2, '0');
       timeline60m.push({
         minuteOffset: -i,
+        ts,
         label: `${hh}:${mm}`,
         requests: b ? b.requests : 0,
         renderRequests: b ? b.renderRequests : 0,
