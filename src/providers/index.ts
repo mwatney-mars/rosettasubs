@@ -104,9 +104,10 @@ export async function fetchRawSubtitles(
   config: AddonConfig
 ): Promise<RawSubtitleResult[]> {
   const osKey = config.openSubtitlesApiKey || process.env.OPENSUBTITLES_API_KEY;
-  const subdlKey = config.subdlApiKey || process.env.SUBDL_API_KEY;
+  const userSubdlKey = config.subdlApiKey?.trim();
+  const fallbackSubdlKey = process.env.SUBDL_API_KEY?.trim();
   const hasOsKey = Boolean(osKey);
-  const hasSubdlKey = Boolean(subdlKey);
+  const hasUserSubdlKey = Boolean(userSubdlKey);
   const cacheKey = [
     'raw',
     query.type,
@@ -117,12 +118,15 @@ export async function fetchRawSubtitles(
     config.providers.slice().sort().join(','),
     query.languages.slice().sort().join(','),
     hasOsKey ? 'os1' : 'os0',
-    hasSubdlKey ? 'sd1' : 'sd0'
+    hasUserSubdlKey ? 'sd1' : 'sd0'
   ].join(':');
 
   const cached = searchCache.get(cacheKey) as RawSubtitleResult[] | undefined;
   if (cached) {
-    return cached;
+    const alive = cached.filter((r) => !deadUrlCache.get(r.downloadUrl));
+    if (alive.length > 0) {
+      return alive;
+    }
   }
 
   const tasks: Promise<RawSubtitleResult[]>[] = [];
@@ -134,8 +138,8 @@ export async function fetchRawSubtitles(
     tasks.push(searchOpenSubtitles(query, osKey));
   }
   if (config.providers.includes('subdl')) {
-    if (subdlKey) {
-      tasks.push(searchSubdl(query, subdlKey));
+    if (userSubdlKey) {
+      tasks.push(searchSubdl(query, userSubdlKey));
     } else {
       const sharedKey = `subdl-shared:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}`;
       const sharedSubdl = searchCache.get(sharedKey) as RawSubtitleResult[] | undefined;
@@ -152,10 +156,26 @@ export async function fetchRawSubtitles(
   for (const item of settled) {
     if (item.status === 'fulfilled' && Array.isArray(item.value)) {
       for (const sub of item.value) {
-        if (!seenUrls.has(sub.downloadUrl)) {
+        if (!seenUrls.has(sub.downloadUrl) && !deadUrlCache.get(sub.downloadUrl)) {
           seenUrls.add(sub.downloadUrl);
           combined.push(sub);
         }
+      }
+    }
+  }
+
+  // Only consume server-level fallback SUBDL_API_KEY during search if primary providers returned 0 live results
+  if (
+    combined.length === 0 &&
+    !userSubdlKey &&
+    fallbackSubdlKey &&
+    config.providers.includes('subdl')
+  ) {
+    const fallbackSubs = await searchSubdl(query, fallbackSubdlKey);
+    for (const sub of fallbackSubs) {
+      if (!seenUrls.has(sub.downloadUrl) && !deadUrlCache.get(sub.downloadUrl)) {
+        seenUrls.add(sub.downloadUrl);
+        combined.push(sub);
       }
     }
   }
@@ -197,6 +217,8 @@ function toProxyPayload(
     fb: hasDistinctFallback ? fallbackSub!.downloadUrl : undefined,
     fbf: hasDistinctFallback ? fallbackSub!.format : undefined,
     fbs: fbs && fbs.length > 0 ? fbs : undefined,
+    id: query.imdbId,
+    l: sub.originalLang || sub.lang,
     se: query.season,
     ep: query.episode
   };

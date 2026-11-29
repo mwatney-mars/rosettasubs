@@ -785,4 +785,81 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(statsRes.body.render.redirectRequests).toBeGreaterThanOrEqual(1);
     expect(statsRes.body.render.legacyUsersTotal).toBeGreaterThanOrEqual(1);
   });
+
+  it('conserves server-level SUBDL_API_KEY during normal searches and rescues HTTP 469 failures on-demand', async () => {
+    process.env.SUBDL_API_KEY = 'subdl_fallback_test_key';
+    let subdlApiCalls = 0;
+
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('opensubtitles-v3.strem.io')) {
+          return new Response(
+            JSON.stringify({
+              subtitles: [
+                {
+                  id: 'dead-osv3-1',
+                  url: 'https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1924200010',
+                  lang: 'eng'
+                }
+              ]
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('subs5.strem.io')) {
+          return new Response('[CRITICAL ERROR] Subtitle file 1924200010.gz was not found on hdd (2)', {
+            status: 469
+          });
+        }
+        if (url.includes('api.subdl.com')) {
+          subdlApiCalls++;
+          return new Response(
+            JSON.stringify({
+              status: true,
+              subtitles: [
+                {
+                  sd_id: 777,
+                  release_name: 'Rescued.Via.SubDL.1080p',
+                  lang: 'English',
+                  url: '/subtitle/777-rescued.srt'
+                }
+              ]
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('dl.subdl.com/subtitle/777-rescued.srt')) {
+          return new Response('1\n00:00:01,000 --> 00:00:03,000\nRescued from SubDL fallback!\n', {
+            status: 200
+          });
+        }
+        return new Response('[]', { status: 200 });
+      });
+
+      const cfg = encodeConfig({
+        languages: ['eng'],
+        providers: ['wyzie', 'subdl'],
+        aiProvider: 'gemini',
+        aiMode: 'off',
+        proxySubtitles: true
+      });
+
+      const listRes = await request(app).get(`/${cfg}/subtitles/movie/tt9988776.json`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.subtitles.length).toBeGreaterThan(0);
+      // Must NOT burn SubDL quota during search when OSv3 returned candidates
+      expect(subdlApiCalls).toBe(0);
+
+      // When the user clicks the subtitle and subs5.strem.io returns HTTP 469, rescue via SUBDL_API_KEY
+      const rawSubUrl = String(listRes.body.subtitles[0].url);
+      const subPath = rawSubUrl.slice(rawSubUrl.indexOf('/sub/'));
+      const subRes = await request(app).get(subPath);
+      expect(subRes.status).toBe(200);
+      expect(subRes.text).toContain('Rescued from SubDL fallback!');
+      expect(subdlApiCalls).toBe(1);
+    } finally {
+      delete process.env.SUBDL_API_KEY;
+    }
+  });
 });

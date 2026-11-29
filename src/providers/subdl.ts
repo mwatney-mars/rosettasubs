@@ -23,12 +23,34 @@ interface SubdlResponse {
 const SUBDL_API_BASE = process.env.SUBDL_API_URL || 'https://api.subdl.com/api/v1/subtitles';
 const SUBDL_DL_BASE = process.env.SUBDL_DL_URL || 'https://dl.subdl.com';
 
+let subdlFallbackCooldownUntil = 0;
+
+export function isSubdlFallbackCoolingDown(): boolean {
+  return Date.now() < subdlFallbackCooldownUntil;
+}
+
 export async function searchSubdl(
   query: SubtitleQuery,
   apiKey?: string,
   timeoutMs = 7000
 ): Promise<RawSubtitleResult[]> {
   if (!apiKey || !query.imdbId) return [];
+
+  const sharedKey = `subdl-shared:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}`;
+  const isServerFallbackKey = apiKey === process.env.SUBDL_API_KEY?.trim();
+  if (isServerFallbackKey) {
+    const cachedShared = searchCache.get(sharedKey) as RawSubtitleResult[] | undefined;
+    if (cachedShared && cachedShared.length > 0) {
+      const requestedSet = new Set(query.languages);
+      const matching = cachedShared.filter((r) => requestedSet.has(r.lang));
+      if (matching.length > 0) {
+        return cachedShared;
+      }
+    }
+    if (isSubdlFallbackCoolingDown()) {
+      return cachedShared || [];
+    }
+  }
 
   const subdlLangs = new Set(query.languages.map((l) => toSubdlCode(l)));
   if (query.languages.includes('pob') || query.languages.includes('por')) {
@@ -67,6 +89,9 @@ export async function searchSubdl(
     });
 
     if (!res.ok) {
+      if (isServerFallbackKey && (res.status === 429 || res.status === 403)) {
+        subdlFallbackCooldownUntil = Date.now() + 15 * 60 * 1000;
+      }
       metrics.recordProviderCall('subdl', Date.now() - t0, 0, true);
       return [];
     }

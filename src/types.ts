@@ -76,6 +76,8 @@ export interface ProxyTokenPayload {
   fb?: string; // fallback direct URL if os:// quota is exhausted
   fbf?: 'srt' | 'vtt' | 'ass' | 'sub' | 'zip'; // fallback format hint
   fbs?: Array<{ u: string; f?: 'srt' | 'vtt' | 'ass' | 'sub' | 'zip' }>; // additional fallback URLs
+  id?: string; // imdbId for last-resort SubDL rescue on HTTP 469
+  l?: string; // ISO 639-2 language code for last-resort SubDL rescue
   ep?: number; // episode number hint for zip extraction
   se?: number; // season number hint for zip extraction
 }

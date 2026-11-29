@@ -7,6 +7,7 @@ import {
   normalizeToSrt
 } from '../subtitleConverter';
 import { resolveOpenSubtitlesDownloadUrl } from './opensubtitles';
+import { searchSubdl } from './subdl';
 
 async function downloadAndDecodeSingleUrl(
   rawUrl: string,
@@ -172,6 +173,51 @@ export async function fetchAndNormalizeSubtitle(
         if (!primaryError) {
           primaryError = fbErr instanceof Error ? fbErr : new Error(String(fbErr));
         }
+      }
+    }
+
+    // Last-resort on-demand rescue via server-level SUBDL_API_KEY when all subs5.strem.io candidates failed (e.g. HTTP 469)
+    const fallbackSubdlKey = process.env.SUBDL_API_KEY?.trim();
+    if (fallbackSubdlKey && payload.id) {
+      const targetLang = payload.l || 'eng';
+      const rescueLangs =
+        targetLang === 'pob' || targetLang === 'por' ? ['pob', 'por'] : [targetLang];
+      const queryType = payload.se !== undefined || payload.ep !== undefined ? 'series' : 'movie';
+      try {
+        const subdlResults = await searchSubdl(
+          {
+            type: queryType,
+            imdbId: payload.id,
+            season: payload.se,
+            episode: payload.ep,
+            languages: rescueLangs
+          },
+          fallbackSubdlKey,
+          Math.min(timeoutMs, 6000)
+        );
+        const rescueCandidates = subdlResults
+          .filter((r) => rescueLangs.includes(r.lang) && !seenUrls.has(r.downloadUrl))
+          .slice(0, 2);
+        for (const cand of rescueCandidates) {
+          if (seenUrls.has(cand.downloadUrl)) continue;
+          seenUrls.add(cand.downloadUrl);
+          try {
+            const srt = await downloadAndDecodeSingleUrl(
+              cand.downloadUrl,
+              cand.format,
+              'UTF-8',
+              payload.se,
+              payload.ep,
+              timeoutMs
+            );
+            subtitleContentCache.set(cacheKey, srt);
+            return srt;
+          } catch {
+            // try next SubDL rescue candidate
+          }
+        }
+      } catch {
+        // ignore SubDL rescue error and throw original error
       }
     }
 
