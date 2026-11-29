@@ -128,6 +128,24 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       border-color: var(--accent);
     }
 
+    .ui-lang-select {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 6px;
+      background: var(--card);
+      border: 1px solid var(--hairline);
+      color: var(--text-secondary);
+      font-family: Inter, -apple-system, sans-serif;
+      font-size: 12px;
+      width: auto;
+      cursor: pointer;
+    }
+
+    .ui-lang-select:hover {
+      border-color: var(--hairline-strong);
+      color: var(--text);
+    }
+
     /* Split Hero */
     header.hero {
       display: grid;
@@ -935,19 +953,33 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       </div>
       <div class="topbar-meta">
         <span>org.stremio.rosettasubs • v1.1.4</span>
-        <a class="topbar-star-pill" href="/go/star?src=topbar" target="_blank" rel="noopener noreferrer">★ Star on Stremio Addons</a>
-        <a class="topbar-link" href="${supportUrl}" target="_blank" rel="noopener noreferrer">Sponsor</a>
+        <select id="uiLangSelect" class="ui-lang-select" aria-label="Interface language">
+          <option value="en">EN</option>
+          <option value="es">ES</option>
+          <option value="pt">PT</option>
+          <option value="fr">FR</option>
+          <option value="de">DE</option>
+          <option value="it">IT</option>
+          <option value="ro">RO</option>
+          <option value="tr">TR</option>
+          <option value="ru">RU</option>
+          <option value="ar">AR</option>
+          <option value="id">ID</option>
+          <option value="pl">PL</option>
+        </select>
+        <a class="topbar-star-pill" href="/go/star?src=topbar" target="_blank" rel="noopener noreferrer" data-i18n="topbarStar">★ Star on Stremio Addons</a>
+        <a class="topbar-link" href="${supportUrl}" target="_blank" rel="noopener noreferrer" data-i18n="sponsor">Sponsor</a>
       </div>
     </nav>
 
     <header class="hero">
       <div class="hero-copy">
-        <h1>Subtitles for every release, in one track or two</h1>
-        <p class="subtitle">Subtitles in 30+ languages from OpenSubtitles, SubDL, and Wyzie — with dual-language immersion tracks and instant AI translation when subtitles are missing in your language</p>
+        <h1 data-i18n="heroTitle">Subtitles for every release, in one track or two</h1>
+        <p class="subtitle" data-i18n="heroSubtitle">Subtitles in 30+ languages from OpenSubtitles, SubDL, and Wyzie — with dual-language immersion tracks and instant AI translation when subtitles are missing in your language</p>
         <div class="hero-specs">
-          <span class="hero-spec-item"><span class="spec-dot"></span>MovieHash sync</span>
-          <span class="hero-spec-item">UTF-8 SubRip normalization</span>
-          <span class="hero-spec-item">Dual-language cue alignment</span>
+          <span class="hero-spec-item"><span class="spec-dot"></span><span data-i18n="specHash">MovieHash sync</span></span>
+          <span class="hero-spec-item" data-i18n="specUtf8">UTF-8 SubRip normalization</span>
+          <span class="hero-spec-item" data-i18n="specDual">Dual-language cue alignment</span>
         </div>
       </div>
 
@@ -977,8 +1009,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         <div class="card">
           <div class="card-header">
             <div>
-              <h2 class="step-title"><span class="step-num">01</span> Subtitle languages</h2>
-              <p class="hint">Select the languages to list in Stremio's player menu</p>
+              <h2 class="step-title"><span class="step-num">01</span> <span data-i18n="step1Title">Subtitle languages</span></h2>
+              <p class="hint" data-i18n="step1Hint">Select the languages to list in Stremio's player menu</p>
             </div>
             <span id="langCountBadge" class="badge-count">1 selected</span>
           </div>
@@ -991,8 +1023,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         <div class="card">
           <div class="card-header">
             <div>
-              <h2 class="step-title"><span class="step-num">02</span> Subtitle sources</h2>
-              <p class="hint">Queried in parallel and ranked by video hash and release group</p>
+              <h2 class="step-title"><span class="step-num">02</span> <span data-i18n="step2Title">Subtitle sources</span></h2>
+              <p class="hint" data-i18n="step2Hint">Queried in parallel and ranked by video hash and release group</p>
             </div>
           </div>
 
@@ -1003,9 +1035,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
                   <input type="checkbox" id="provWyzie" />
                   <span>Wyzie &amp; Stremio OpenSubtitles v3</span>
                 </label>
-                <span class="tag tag-free">No key required</span>
+                <span class="tag tag-free" data-i18n="noKeyRequired">No key required</span>
               </div>
-              <p class="provider-desc">Zero-config lookup across Wyzie archives and Stremio's OpenSubtitles v3 mirror</p>
+              <p class="provider-desc" data-i18n="wyzieDesc">Zero-config lookup across Wyzie archives and Stremio's OpenSubtitles v3 mirror</p>
             </div>
 
             <div id="cardOs" class="provider-card">
@@ -1015,11 +1047,11 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
                   <span>OpenSubtitles REST API v1</span>
                 </label>
                 <div style="display:flex;align-items:center;gap:12px;">
-                  <span class="tag">Optional key</span>
-                  <a class="ext-link" href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">Get key &nearr;</a>
+                  <span class="tag" data-i18n="optionalKey">Optional key</span>
+                  <a class="ext-link" href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer" data-i18n="getKey">Get key &nearr;</a>
                 </div>
               </div>
-              <p class="provider-desc">Direct OpenSubtitles.com REST queries with exact video hash matching</p>
+              <p class="provider-desc" data-i18n="osDesc">Direct OpenSubtitles.com REST queries with exact video hash matching</p>
               <div class="provider-key-row">
                 <div class="input-with-toggle">
                   <input type="password" id="osKey" placeholder="OpenSubtitles API key" autocomplete="off" />
@@ -1035,11 +1067,11 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
                   <span>SubDL API</span>
                 </label>
                 <div style="display:flex;align-items:center;gap:12px;">
-                  <span class="tag">Optional key</span>
-                  <a class="ext-link" href="https://subdl.com/panel/api" target="_blank" rel="noopener noreferrer">Get key &nearr;</a>
+                  <span class="tag" data-i18n="optionalKey">Optional key</span>
+                  <a class="ext-link" href="https://subdl.com/panel/api" target="_blank" rel="noopener noreferrer" data-i18n="getKey">Get key &nearr;</a>
                 </div>
               </div>
-              <p class="provider-desc">Movie and TV season pack archive with automatic ZIP episode extraction</p>
+              <p class="provider-desc" data-i18n="subdlDesc">Movie and TV season pack archive with automatic ZIP episode extraction</p>
               <div class="provider-key-row">
                 <div class="input-with-toggle">
                   <input type="password" id="subdlKey" placeholder="SubDL API key" autocomplete="off" />
@@ -1054,23 +1086,23 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         <div class="card">
           <div class="card-header">
             <div>
-              <h2 class="step-title"><span class="step-num">03</span> AI translation fallback</h2>
-              <p class="hint">Works out of the box when your language is missing — add an optional API key for higher-quality LLM translation</p>
+              <h2 class="step-title"><span class="step-num">03</span> <span data-i18n="step3Title">AI translation fallback</span></h2>
+              <p class="hint" data-i18n="step3Hint">Works out of the box when your language is missing — add an optional API key for higher-quality LLM translation</p>
             </div>
           </div>
 
           <div class="field-grid">
             <label class="field">
-              <span>Translation trigger</span>
+              <span data-i18n="aiTriggerLabel">Translation trigger</span>
               <select id="aiMode">
-                <option value="fallback">Fallback only when native subtitles are missing</option>
-                <option value="always">Always include an AI-translated track</option>
-                <option value="off">Off</option>
+                <option value="fallback" data-i18n="aiModeFallback">Fallback only when native subtitles are missing</option>
+                <option value="always" data-i18n="aiModeAlways">Always include an AI-translated track</option>
+                <option value="off" data-i18n="aiModeOff">Off</option>
               </select>
             </label>
 
             <label class="field">
-              <span>AI provider (optional upgrade)</span>
+              <span data-i18n="aiProviderLabel">AI provider (optional upgrade)</span>
               <select id="aiProvider">
                 <option value="gemini">Google Gemini</option>
                 <option value="openai">OpenAI compatible</option>
@@ -1081,17 +1113,17 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
           <div id="aiDetails" class="field-grid ai-details">
             <label class="field">
               <div class="field-label-row">
-                <span>Provider API key (optional)</span>
+                <span data-i18n="aiKeyLabel">Provider API key (optional)</span>
                 <a id="aiKeyHelpLink" class="ext-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get Gemini key &nearr;</a>
               </div>
               <div class="input-with-toggle">
-                <input type="password" id="aiApiKey" placeholder="Optional — leave blank for built-in translation" autocomplete="off" />
+                <input type="password" id="aiApiKey" placeholder="Optional — leave blank for built-in translation" data-i18n-placeholder="aiKeyPlaceholder" autocomplete="off" />
                 <button type="button" class="eye-btn" data-target="aiApiKey">Show</button>
               </div>
             </label>
 
             <label class="field">
-              <span>Model override</span>
+              <span data-i18n="modelOverrideLabel">Model override</span>
               <input type="text" id="aiModel" placeholder="gemini-2.5-flash" />
             </label>
           </div>
@@ -1101,8 +1133,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         <div class="card">
           <div class="card-header">
             <div>
-              <h2 class="step-title"><span class="step-num">04</span> Formatting &amp; immersion</h2>
-              <p class="hint">Encoding normalization, hearing-impaired filtering, and dual-language cue stacking</p>
+              <h2 class="step-title"><span class="step-num">04</span> <span data-i18n="step4Title">Formatting &amp; immersion</span></h2>
+              <p class="hint" data-i18n="step4Hint">Encoding normalization, hearing-impaired filtering, and dual-language cue stacking</p>
             </div>
           </div>
 
@@ -1110,39 +1142,39 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
             <label class="switch-card">
               <input type="checkbox" id="proxySubtitles" />
               <div>
-                <div class="switch-title">Normalize to UTF-8 SRT</div>
-                <div class="switch-sub">Converts legacy encodings and VTT, ASS, or ZIP archives into UTF-8 SubRip</div>
+                <div class="switch-title" data-i18n="normTitle">Normalize to UTF-8 SRT</div>
+                <div class="switch-sub" data-i18n="normSub">Converts legacy encodings and VTT, ASS, or ZIP archives into UTF-8 SubRip</div>
               </div>
             </label>
 
             <label class="switch-card">
               <input type="checkbox" id="includeHi" />
               <div>
-                <div class="switch-title">Include hearing impaired</div>
-                <div class="switch-sub">Keep tracks with sound descriptions and speaker labels</div>
+                <div class="switch-title" data-i18n="hiTitle">Include hearing impaired</div>
+                <div class="switch-sub" data-i18n="hiSub">Keep tracks with sound descriptions and speaker labels</div>
               </div>
             </label>
 
             <label class="switch-card">
               <input type="checkbox" id="dualSubtitles" />
               <div>
-                <div class="switch-title">Dual-language immersion</div>
-                <div class="switch-sub">Stacks target language on top with your reference language below</div>
+                <div class="switch-title" data-i18n="dualTitle">Dual-language immersion</div>
+                <div class="switch-sub" data-i18n="dualSub">Stacks target language on top with your reference language below</div>
               </div>
             </label>
 
             <label class="switch-card">
               <input type="checkbox" id="dualSubtitlesAnnotate" />
               <div>
-                <div class="switch-title">Inline B2/C1 idiom notes</div>
-                <div class="switch-sub">Appends brief bracketed meanings for non-literal slang on dual tracks</div>
+                <div class="switch-title" data-i18n="idiomTitle">Inline B2/C1 idiom notes</div>
+                <div class="switch-sub" data-i18n="idiomSub">Appends brief bracketed meanings for non-literal slang on dual tracks</div>
               </div>
             </label>
           </div>
 
           <div id="dualDetails" class="field-grid ai-details">
             <label class="field">
-              <span>Reference language (bottom line)</span>
+              <span data-i18n="refLangLabel">Reference language (bottom line)</span>
               <select id="dualSubtitlesNativeLang"></select>
             </label>
           </div>
@@ -1153,8 +1185,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       <div class="card install-card">
         <div class="card-header" style="margin-bottom:12px;">
           <div>
-            <h2 class="step-title"><span class="step-num">05</span> Install add-on</h2>
-            <p class="hint">Stateless manifest URL encoded with your settings</p>
+            <h2 class="step-title"><span class="step-num">05</span> <span data-i18n="step5Title">Install add-on</span></h2>
+            <p class="hint" data-i18n="step5Hint">Stateless manifest URL encoded with your settings</p>
           </div>
         </div>
 
@@ -1166,42 +1198,42 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="5 3 19 12 5 21 5 3"></polygon>
             </svg>
-            <span>Install in Stremio</span>
+            <span data-i18n="installStremio">Install in Stremio</span>
           </a>
-          <a id="webInstallBtn" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer">Open in Stremio Web</a>
-          <button id="copyBtn" class="btn btn-secondary" type="button">Copy manifest URL</button>
+          <a id="webInstallBtn" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer" data-i18n="openStremioWeb">Open in Stremio Web</a>
+          <button id="copyBtn" class="btn btn-secondary" type="button" data-i18n="copyManifest">Copy manifest URL</button>
         </div>
 
         <div id="preInstallStarRow" class="pre-install-star">
-          <span> Listed on Stremio Addons</span>
-          <a href="/go/star?src=pre" target="_blank" rel="noopener noreferrer">★ Give it a star &nearr;</a>
+          <span data-i18n="listedOnAddons">Listed on Stremio Addons</span>
+          <a href="/go/star?src=pre" target="_blank" rel="noopener noreferrer" data-i18n="giveStar">★ Give it a star &nearr;</a>
         </div>
 
         <div id="starCalloutCard" class="star-callout" role="status" aria-live="polite">
           <div class="star-callout-title">
             <span class="check-dot">✓</span>
-            <span id="starCalloutHeadline">Add-on ready in Stremio!</span>
+            <span id="starCalloutHeadline" data-i18n="readyHeadline">Add-on ready in Stremio!</span>
           </div>
-          <p class="star-callout-desc">Help other Stremio users find RosettaSubs — it takes 2 seconds to star it on the community directory:</p>
+          <p class="star-callout-desc" data-i18n="starCalloutDesc">Help other Stremio users find RosettaSubs — it takes 2 seconds to star it on the community directory:</p>
           <a class="btn-star" href="/go/star?src=post" target="_blank" rel="noopener noreferrer">
-            <span>★ Star RosettaSubs on Stremio Addons</span>
+            <span data-i18n="starPostBtn">★ Star RosettaSubs on Stremio Addons</span>
           </a>
           <div class="star-sub-links">
-            <span>Free &amp; open-source</span>
-            <a href="/go/star?src=github" target="_blank" rel="noopener noreferrer">★ Star on GitHub &nearr;</a>
+            <span data-i18n="freeOpenSource">Free &amp; open-source</span>
+            <a href="/go/star?src=github" target="_blank" rel="noopener noreferrer" data-i18n="starGithub">★ Star on GitHub &nearr;</a>
           </div>
         </div>
       </div>
     </div>
 
     <footer class="coffee-footer">
-      <span>RosettaSubs • Open-source Stremio subtitle add-on</span>
+      <span data-i18n="footerTagline">RosettaSubs • Open-source Stremio subtitle add-on</span>
       <a class="coffee-btn" href="${supportUrl}" target="_blank" rel="noopener noreferrer">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M17 8h1a4 4 0 1 1 0 8h-1"></path>
           <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"></path>
         </svg>
-        <span>Support development</span>
+        <span data-i18n="supportDev">Support development</span>
       </a>
     </footer>
   </div>
@@ -1210,6 +1242,963 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const INITIAL_CONFIG = ${initialConfigJson};
     const LANGUAGES = ${languagesJson};
     const BASE_URL = ${JSON.stringify(baseUrl.replace(/\/+$/, ''))} || window.location.origin;
+
+    const UI_TRANSLATIONS = {
+      en: {
+        topbarStar: '★ Star on Stremio Addons',
+        sponsor: 'Sponsor',
+        heroTitle: 'Subtitles for every release, in one track or two',
+        heroSubtitle: 'Subtitles in 30+ languages from OpenSubtitles, SubDL, and Wyzie — with dual-language immersion tracks and instant AI translation when subtitles are missing in your language',
+        specHash: 'MovieHash sync',
+        specUtf8: 'UTF-8 SubRip normalization',
+        specDual: 'Dual-language cue alignment',
+        step1Title: 'Subtitle languages',
+        step1Hint: "Select the languages to list in Stremio's player menu",
+        step2Title: 'Subtitle sources',
+        step2Hint: 'Queried in parallel and ranked by video hash and release group',
+        noKeyRequired: 'No key required',
+        wyzieDesc: "Zero-config lookup across Wyzie archives and Stremio's OpenSubtitles v3 mirror",
+        optionalKey: 'Optional key',
+        getKey: 'Get key ↗',
+        osDesc: 'Direct OpenSubtitles.com REST queries with exact video hash matching',
+        subdlDesc: 'Movie and TV season pack archive with automatic ZIP episode extraction',
+        step3Title: 'AI translation fallback',
+        step3Hint: 'Works out of the box when your language is missing — add an optional API key for higher-quality LLM translation',
+        aiTriggerLabel: 'Translation trigger',
+        aiModeFallback: 'Fallback only when native subtitles are missing',
+        aiModeAlways: 'Always include an AI-translated track',
+        aiModeOff: 'Off',
+        aiProviderLabel: 'AI provider (optional upgrade)',
+        aiKeyLabel: 'Provider API key (optional)',
+        aiKeyPlaceholder: 'Optional — leave blank for built-in translation',
+        modelOverrideLabel: 'Model override',
+        step4Title: 'Formatting & immersion',
+        step4Hint: 'Encoding normalization, hearing-impaired filtering, and dual-language cue stacking',
+        normTitle: 'Normalize to UTF-8 SRT',
+        normSub: 'Converts legacy encodings and VTT, ASS, or ZIP archives into UTF-8 SubRip',
+        hiTitle: 'Include hearing impaired',
+        hiSub: 'Keep tracks with sound descriptions and speaker labels',
+        dualTitle: 'Dual-language immersion',
+        dualSub: 'Stacks target language on top with your reference language below',
+        idiomTitle: 'Inline B2/C1 idiom notes',
+        idiomSub: 'Appends brief bracketed meanings for non-literal slang on dual tracks',
+        refLangLabel: 'Reference language (bottom line)',
+        step5Title: 'Install add-on',
+        step5Hint: 'Stateless manifest URL encoded with your settings',
+        installStremio: 'Install in Stremio',
+        openStremioWeb: 'Open in Stremio Web',
+        copyManifest: 'Copy manifest URL',
+        listedOnAddons: 'Listed on Stremio Addons',
+        giveStar: '★ Give it a star ↗',
+        readyHeadline: 'Add-on ready in Stremio!',
+        starCalloutDesc: 'Help other Stremio users find RosettaSubs — it takes 2 seconds to star it on the community directory:',
+        starPostBtn: '★ Star RosettaSubs on Stremio Addons',
+        freeOpenSource: 'Free & open-source',
+        starGithub: '★ Star on GitHub ↗',
+        footerTagline: 'RosettaSubs • Open-source Stremio subtitle add-on',
+        supportDev: 'Support development',
+        selected: 'selected',
+        show: 'Show',
+        hide: 'Hide',
+        copied: 'Copied',
+        getGeminiKey: 'Get Gemini key ↗',
+        getOpenAiKey: 'Get OpenAI key ↗',
+        dualTrack: 'Dual track',
+        singleTrack: 'Single track',
+        dualImmersion: 'Dual immersion',
+        standardSrt: 'Standard SRT',
+        summaryLanguages: 'Languages',
+        summarySources: 'Sources',
+        summaryActive: 'active',
+        summaryAiFallback: 'AI fallback',
+        summaryBuiltIn: 'Built-in',
+        summaryDualRef: 'Dual reference',
+        openingStremio: 'Opening Stremio — enjoy RosettaSubs!',
+        openedStremioWeb: 'Opened in Stremio Web — enjoy RosettaSubs!',
+        manifestCopied: 'Manifest URL copied — enjoy RosettaSubs!'
+      },
+      es: {
+        topbarStar: '★ Valorar en Stremio Addons',
+        sponsor: 'Apoyar',
+        heroTitle: 'Subtítulos para cada versión, en una o dos pistas',
+        heroSubtitle: 'Subtítulos en más de 30 idiomas desde OpenSubtitles, SubDL y Wyzie — con pistas bilingües y traducción IA instantánea cuando falta tu idioma',
+        specHash: 'Sincronización MovieHash',
+        specUtf8: 'Normalización UTF-8 SubRip',
+        specDual: 'Alineación bilingüe',
+        step1Title: 'Idiomas de subtítulos',
+        step1Hint: 'Selecciona los idiomas que aparecerán en el reproductor de Stremio',
+        step2Title: 'Fuentes de subtítulos',
+        step2Hint: 'Consultadas en paralelo y ordenadas por hash de video y grupo de lanzamiento',
+        noKeyRequired: 'Sin clave requerida',
+        wyzieDesc: 'Búsqueda sin configuración en archivos Wyzie y el espejo OpenSubtitles v3 de Stremio',
+        optionalKey: 'Clave opcional',
+        getKey: 'Obtener clave ↗',
+        osDesc: 'Consultas REST directas a OpenSubtitles.com con coincidencia exacta de hash',
+        subdlDesc: 'Archivo de películas y paquetes de temporadas de TV con extracción automática ZIP',
+        step3Title: 'Traducción IA de respaldo',
+        step3Hint: 'Funciona sin configuración cuando falta tu idioma — añade una clave opcional para traducción LLM superior',
+        aiTriggerLabel: 'Activación de traducción',
+        aiModeFallback: 'Respaldo solo cuando faltan subtítulos nativos',
+        aiModeAlways: 'Incluir siempre una pista traducida con IA',
+        aiModeOff: 'Desactivado',
+        aiProviderLabel: 'Proveedor IA (mejora opcional)',
+        aiKeyLabel: 'Clave API del proveedor (opcional)',
+        aiKeyPlaceholder: 'Opcional — déjalo vacío para traducción integrada',
+        modelOverrideLabel: 'Modelo personalizado',
+        step4Title: 'Formato e inmersión',
+        step4Hint: 'Normalización de codificación, filtro para sordos y subtítulos bilingües',
+        normTitle: 'Normalizar a UTF-8 SRT',
+        normSub: 'Convierte codificaciones antiguas y archivos VTT, ASS o ZIP a UTF-8 SubRip',
+        hiTitle: 'Incluir subtítulos descriptivos (HI)',
+        hiSub: 'Mantiene pistas con descripciones de sonido y etiquetas de hablantes',
+        dualTitle: 'Inmersión bilingüe',
+        dualSub: 'Muestra el idioma objetivo arriba y tu idioma de referencia abajo',
+        idiomTitle: 'Notas de modismos B2/C1 en línea',
+        idiomSub: 'Añade breves significados entre corchetes para jerga en pistas bilingües',
+        refLangLabel: 'Idioma de referencia (línea inferior)',
+        step5Title: 'Instalar complemento',
+        step5Hint: 'URL de manifiesto codificada con tus ajustes',
+        installStremio: 'Instalar en Stremio',
+        openStremioWeb: 'Abrir en Stremio Web',
+        copyManifest: 'Copiar URL del manifiesto',
+        listedOnAddons: 'Listado en Stremio Addons',
+        giveStar: '★ Dale una estrella ↗',
+        readyHeadline: '¡Complemento listo en Stremio!',
+        starCalloutDesc: 'Ayuda a otros usuarios de Stremio a encontrar RosettaSubs — solo toma 2 segundos darle una estrella en el directorio:',
+        starPostBtn: '★ Dar estrella a RosettaSubs en Stremio Addons',
+        freeOpenSource: 'Gratis y de código abierto',
+        starGithub: '★ Estrella en GitHub ↗',
+        footerTagline: 'RosettaSubs • Complemento de subtítulos de código abierto para Stremio',
+        supportDev: 'Apoyar el desarrollo',
+        selected: 'seleccionados',
+        show: 'Mostrar',
+        hide: 'Ocultar',
+        copied: 'Copiado',
+        getGeminiKey: 'Obtener clave Gemini ↗',
+        getOpenAiKey: 'Obtener clave OpenAI ↗',
+        dualTrack: 'Pista dual',
+        singleTrack: 'Pista única',
+        dualImmersion: 'Inmersión dual',
+        standardSrt: 'SRT estándar',
+        summaryLanguages: 'Idiomas',
+        summarySources: 'Fuentes',
+        summaryActive: 'activas',
+        summaryAiFallback: 'Respaldo IA',
+        summaryBuiltIn: 'Integrado',
+        summaryDualRef: 'Referencia dual',
+        openingStremio: 'Abriendo Stremio — ¡disfruta RosettaSubs!',
+        openedStremioWeb: 'Abierto en Stremio Web — ¡disfruta RosettaSubs!',
+        manifestCopied: 'URL copiada — ¡disfruta RosettaSubs!'
+      },
+      pt: {
+        topbarStar: '★ Avaliar no Stremio Addons',
+        sponsor: 'Apoiar',
+        heroTitle: 'Legendas para cada lançamento, em uma ou duas faixas',
+        heroSubtitle: 'Legendas em mais de 30 idiomas do OpenSubtitles, SubDL e Wyzie — com faixas bilíngues e tradução IA instantânea quando faltar o seu idioma',
+        specHash: 'Sincronização MovieHash',
+        specUtf8: 'Normalização UTF-8 SubRip',
+        specDual: 'Alinhamento bilíngue',
+        step1Title: 'Idiomas das legendas',
+        step1Hint: 'Selecione os idiomas para listar no menu do player do Stremio',
+        step2Title: 'Fontes de legendas',
+        step2Hint: 'Consultadas em paralelo e classificadas por hash de vídeo e release',
+        noKeyRequired: 'Sem chave necessária',
+        wyzieDesc: 'Busca zero-config nos arquivos Wyzie e no espelho OpenSubtitles v3 do Stremio',
+        optionalKey: 'Chave opcional',
+        getKey: 'Obter chave ↗',
+        osDesc: 'Consultas REST diretas ao OpenSubtitles.com com correspondência exata de hash',
+        subdlDesc: 'Arquivo de filmes e pacotes de temporadas de TV com extração automática ZIP',
+        step3Title: 'Tradução IA de reserva',
+        step3Hint: 'Funciona automaticamente quando falta seu idioma — adicione uma chave opcional para tradução LLM superior',
+        aiTriggerLabel: 'Gatilho de tradução',
+        aiModeFallback: 'Apenas quando faltarem legendas nativas',
+        aiModeAlways: 'Sempre incluir uma faixa traduzida por IA',
+        aiModeOff: 'Desativado',
+        aiProviderLabel: 'Provedor de IA (upgrade opcional)',
+        aiKeyLabel: 'Chave de API do provedor (opcional)',
+        aiKeyPlaceholder: 'Opcional — deixe em branco para tradução integrada',
+        modelOverrideLabel: 'Substituir modelo',
+        step4Title: 'Formatação e imersão',
+        step4Hint: 'Normalização de codificação, filtro para deficientes auditivos e legendas duplas',
+        normTitle: 'Normalizar para UTF-8 SRT',
+        normSub: 'Converte codificações antigas e arquivos VTT, ASS ou ZIP em UTF-8 SubRip',
+        hiTitle: 'Incluir deficiência auditiva (HI)',
+        hiSub: 'Manter faixas com descrições sonoras e identificação de falantes',
+        dualTitle: 'Imersão bilíngue',
+        dualSub: 'Empilha o idioma de destino no topo com o idioma de referência abaixo',
+        idiomTitle: 'Notas de expressões B2/C1 na linha',
+        idiomSub: 'Adiciona significados curtos entre colchetes para gírias nas faixas duplas',
+        refLangLabel: 'Idioma de referência (linha inferior)',
+        step5Title: 'Instalar add-on',
+        step5Hint: 'URL do manifesto codificada com suas configurações',
+        installStremio: 'Instalar no Stremio',
+        openStremioWeb: 'Abrir no Stremio Web',
+        copyManifest: 'Copiar URL do manifesto',
+        listedOnAddons: 'Listado no Stremio Addons',
+        giveStar: '★ Dê uma estrela ↗',
+        readyHeadline: 'Add-on pronto no Stremio!',
+        starCalloutDesc: 'Ajude outros usuários do Stremio a encontrar o RosettaSubs — leva 2 segundos para dar uma estrela no diretório:',
+        starPostBtn: '★ Dar estrela ao RosettaSubs no Stremio Addons',
+        freeOpenSource: 'Gratuito e código aberto',
+        starGithub: '★ Estrela no GitHub ↗',
+        footerTagline: 'RosettaSubs • Add-on de legendas de código aberto para Stremio',
+        supportDev: 'Apoiar o desenvolvimento',
+        selected: 'selecionados',
+        show: 'Mostrar',
+        hide: 'Ocultar',
+        copied: 'Copiado',
+        getGeminiKey: 'Obter chave Gemini ↗',
+        getOpenAiKey: 'Obter chave OpenAI ↗',
+        dualTrack: 'Faixa dupla',
+        singleTrack: 'Faixa única',
+        dualImmersion: 'Imersão dupla',
+        standardSrt: 'SRT padrão',
+        summaryLanguages: 'Idiomas',
+        summarySources: 'Fontes',
+        summaryActive: 'ativas',
+        summaryAiFallback: 'Reserva IA',
+        summaryBuiltIn: 'Integrado',
+        summaryDualRef: 'Referência dupla',
+        openingStremio: 'Abrindo o Stremio — aproveite o RosettaSubs!',
+        openedStremioWeb: 'Aberto no Stremio Web — aproveite o RosettaSubs!',
+        manifestCopied: 'URL copiada — aproveite o RosettaSubs!'
+      },
+      fr: {
+        topbarStar: '★ Noter sur Stremio Addons',
+        sponsor: 'Soutenir',
+        heroTitle: 'Des sous-titres pour chaque version, sur une ou deux pistes',
+        heroSubtitle: 'Sous-titres dans plus de 30 langues via OpenSubtitles, SubDL et Wyzie — avec pistes bilingues et traduction IA instantanée quand votre langue manque',
+        specHash: 'Synchro MovieHash',
+        specUtf8: 'Normalisation UTF-8 SubRip',
+        specDual: 'Alignement bilingue',
+        step1Title: 'Langues des sous-titres',
+        step1Hint: 'Sélectionnez les langues à afficher dans le lecteur Stremio',
+        step2Title: 'Sources de sous-titres',
+        step2Hint: 'Interrogées en parallèle et classées par hash vidéo et groupe de release',
+        noKeyRequired: 'Aucune clé requise',
+        wyzieDesc: 'Recherche sans configuration sur Wyzie et le miroir OpenSubtitles v3 de Stremio',
+        optionalKey: 'Clé optionnelle',
+        getKey: 'Obtenir une clé ↗',
+        osDesc: 'Requêtes REST directes vers OpenSubtitles.com avec correspondance exacte du hash',
+        subdlDesc: 'Archives de films et packs de saisons TV avec extraction ZIP automatique',
+        step3Title: 'Traduction IA de secours',
+        step3Hint: 'Fonctionne immédiatement si votre langue est absente — ajoutez une clé API optionnelle pour une traduction LLM supérieure',
+        aiTriggerLabel: 'Déclenchement de la traduction',
+        aiModeFallback: 'Secours uniquement si les sous-titres natifs manquent',
+        aiModeAlways: 'Toujours inclure une piste traduite par IA',
+        aiModeOff: 'Désactivé',
+        aiProviderLabel: 'Fournisseur IA (optionnel)',
+        aiKeyLabel: 'Clé API du fournisseur (optionnel)',
+        aiKeyPlaceholder: 'Optionnel — laisser vide pour la traduction intégrée',
+        modelOverrideLabel: 'Modèle personnalisé',
+        step4Title: 'Formatage et immersion',
+        step4Hint: 'Normalisation UTF-8, filtre malentendants et empilement bilingue',
+        normTitle: 'Normaliser en UTF-8 SRT',
+        normSub: 'Convertit les anciens encodages et archives VTT, ASS ou ZIP en UTF-8 SubRip',
+        hiTitle: 'Inclure malentendants (HI)',
+        hiSub: 'Conserver les pistes avec descriptions sonores et noms des locuteurs',
+        dualTitle: 'Immersion bilingue',
+        dualSub: 'Affiche la langue cible en haut et votre langue de référence en bas',
+        idiomTitle: "Notes d'expressions B2/C1 en ligne",
+        idiomSub: "Ajoute de brèves explications entre crochets pour l'argot sur les pistes doubles",
+        refLangLabel: 'Langue de référence (ligne du bas)',
+        step5Title: "Installer l'add-on",
+        step5Hint: 'URL de manifeste encodée avec vos paramètres',
+        installStremio: 'Installer dans Stremio',
+        openStremioWeb: 'Ouvrir dans Stremio Web',
+        copyManifest: "Copier l'URL du manifeste",
+        listedOnAddons: 'Répertorié sur Stremio Addons',
+        giveStar: '★ Donner une étoile ↗',
+        readyHeadline: 'Add-on prêt dans Stremio !',
+        starCalloutDesc: 'Aidez les autres utilisateurs de Stremio à découvrir RosettaSubs — cela prend 2 secondes de lui donner une étoile :',
+        starPostBtn: '★ Donner une étoile à RosettaSubs sur Stremio Addons',
+        freeOpenSource: 'Gratuit et open-source',
+        starGithub: '★ Étoile sur GitHub ↗',
+        footerTagline: 'RosettaSubs • Add-on de sous-titres open-source pour Stremio',
+        supportDev: 'Soutenir le développement',
+        selected: 'sélectionnés',
+        show: 'Afficher',
+        hide: 'Masquer',
+        copied: 'Copié',
+        getGeminiKey: 'Obtenir une clé Gemini ↗',
+        getOpenAiKey: 'Obtenir une clé OpenAI ↗',
+        dualTrack: 'Double piste',
+        singleTrack: 'Piste unique',
+        dualImmersion: 'Double immersion',
+        standardSrt: 'SRT standard',
+        summaryLanguages: 'Langues',
+        summarySources: 'Sources',
+        summaryActive: 'actives',
+        summaryAiFallback: 'Secours IA',
+        summaryBuiltIn: 'Intégré',
+        summaryDualRef: 'Référence double',
+        openingStremio: 'Ouverture de Stremio — profitez de RosettaSubs !',
+        openedStremioWeb: 'Ouvert dans Stremio Web — profitez de RosettaSubs !',
+        manifestCopied: 'URL copiée — profitez de RosettaSubs !'
+      },
+      de: {
+        topbarStar: '★ Auf Stremio Addons bewerten',
+        sponsor: 'Unterstützen',
+        heroTitle: 'Untertitel für jedes Release, ein- oder zweisprachig',
+        heroSubtitle: 'Untertitel in über 30 Sprachen von OpenSubtitles, SubDL und Wyzie — mit zweisprachigen Spuren und sofortiger KI-Übersetzung, wenn deine Sprache fehlt',
+        specHash: 'MovieHash-Sync',
+        specUtf8: 'UTF-8 SubRip-Normalisierung',
+        specDual: 'Zweisprachige Synchronisation',
+        step1Title: 'Untertitelsprachen',
+        step1Hint: 'Wähle die Sprachen für das Stremio-Playermenü aus',
+        step2Title: 'Untertitelquellen',
+        step2Hint: 'Parallel abgefragt und nach Video-Hash und Release-Gruppe sortiert',
+        noKeyRequired: 'Kein Schlüssel nötig',
+        wyzieDesc: 'Sofortige Suche in Wyzie-Archiven und Stremios OpenSubtitles-v3-Mirror',
+        optionalKey: 'Optionaler Schlüssel',
+        getKey: 'Schlüssel holen ↗',
+        osDesc: 'Direkte OpenSubtitles.com REST-Abfragen mit exaktem Video-Hash-Abgleich',
+        subdlDesc: 'Film- und Serienstaffel-Archiv mit automatischem ZIP-Entpacken',
+        step3Title: 'KI-Übersetzungs-Fallback',
+        step3Hint: 'Funktioniert sofort, wenn deine Sprache fehlt — optionaler API-Schlüssel für noch bessere LLM-Übersetzungen',
+        aiTriggerLabel: 'Übersetzungs-Auslöser',
+        aiModeFallback: 'Nur als Fallback, wenn Originaluntertitel fehlen',
+        aiModeAlways: 'Immer eine KI-übersetzte Spur einschließen',
+        aiModeOff: 'Aus',
+        aiProviderLabel: 'KI-Anbieter (optionales Upgrade)',
+        aiKeyLabel: 'Anbieter-API-Schlüssel (optional)',
+        aiKeyPlaceholder: 'Optional — leer lassen für integrierte Übersetzung',
+        modelOverrideLabel: 'Modell überschreiben',
+        step4Title: 'Formatierung & Immersion',
+        step4Hint: 'UTF-8-Normalisierung, Hörgeschädigten-Filter und zweisprachige Untertitel',
+        normTitle: 'In UTF-8 SRT normalisieren',
+        normSub: 'Konvertiert alte Zeichenkodierungen sowie VTT-, ASS- oder ZIP-Archive in UTF-8 SubRip',
+        hiTitle: 'Hörgeschädigte (HI) einschließen',
+        hiSub: 'Spuren mit Geräuschbeschreibungen und Sprechernamen behalten',
+        dualTitle: 'Zweisprachige Immersion',
+        dualSub: 'Zeigt die Zielsprache oben und deine Referenzsprache darunter an',
+        idiomTitle: 'Inline B2/C1-Redewendungen',
+        idiomSub: 'Fügt kurze Bedeutungen in Klammern für Slang bei zweisprachigen Spuren hinzu',
+        refLangLabel: 'Referenzsprache (untere Zeile)',
+        step5Title: 'Add-on installieren',
+        step5Hint: 'Mit deinen Einstellungen kodierte Manifest-URL',
+        installStremio: 'In Stremio installieren',
+        openStremioWeb: 'In Stremio Web öffnen',
+        copyManifest: 'Manifest-URL kopieren',
+        listedOnAddons: 'Gelistet auf Stremio Addons',
+        giveStar: '★ Gib einen Stern ↗',
+        readyHeadline: 'Add-on bereit in Stremio!',
+        starCalloutDesc: 'Hilf anderen Stremio-Nutzern, RosettaSubs zu finden — es dauert nur 2 Sekunden, einen Stern im Verzeichnis zu vergeben:',
+        starPostBtn: '★ RosettaSubs auf Stremio Addons bewerten',
+        freeOpenSource: 'Kostenlos & Open Source',
+        starGithub: '★ Stern auf GitHub ↗',
+        footerTagline: 'RosettaSubs • Open-Source-Untertitel-Add-on für Stremio',
+        supportDev: 'Entwicklung unterstützen',
+        selected: 'ausgewählt',
+        show: 'Anzeigen',
+        hide: 'Verbergen',
+        copied: 'Kopiert',
+        getGeminiKey: 'Gemini-Schlüssel holen ↗',
+        getOpenAiKey: 'OpenAI-Schlüssel holen ↗',
+        dualTrack: 'Doppelspur',
+        singleTrack: 'Einzelspur',
+        dualImmersion: 'Doppel-Immersion',
+        standardSrt: 'Standard-SRT',
+        summaryLanguages: 'Sprachen',
+        summarySources: 'Quellen',
+        summaryActive: 'aktiv',
+        summaryAiFallback: 'KI-Fallback',
+        summaryBuiltIn: 'Integriert',
+        summaryDualRef: 'Doppel-Referenz',
+        openingStremio: 'Stremio wird geöffnet — viel Spaß mit RosettaSubs!',
+        openedStremioWeb: 'In Stremio Web geöffnet — viel Spaß mit RosettaSubs!',
+        manifestCopied: 'Manifest-URL kopiert — viel Spaß mit RosettaSubs!'
+      },
+      it: {
+        topbarStar: '★ Vota su Stremio Addons',
+        sponsor: 'Supporta',
+        heroTitle: 'Sottotitoli per ogni release, su una o due tracce',
+        heroSubtitle: 'Sottotitoli in oltre 30 lingue da OpenSubtitles, SubDL e Wyzie — con tracce bilingui e traduzione IA istantanea quando manca la tua lingua',
+        specHash: 'Sincronizzazione MovieHash',
+        specUtf8: 'Normalizzazione UTF-8 SubRip',
+        specDual: 'Allineamento bilingue',
+        step1Title: 'Lingue dei sottotitoli',
+        step1Hint: 'Seleziona le lingue da mostrare nel lettore di Stremio',
+        step2Title: 'Fonti dei sottotitoli',
+        step2Hint: 'Interrogate in parallelo e ordinate per hash video e gruppo di rilascio',
+        noKeyRequired: 'Nessuna chiave richiesta',
+        wyzieDesc: 'Ricerca senza configurazione negli archivi Wyzie e nel mirror OpenSubtitles v3 di Stremio',
+        optionalKey: 'Chiave opzionale',
+        getKey: 'Ottieni chiave ↗',
+        osDesc: 'Query REST dirette a OpenSubtitles.com con corrispondenza esatta hash',
+        subdlDesc: 'Archivio film e pacchetti stagioni TV con estrazione automatica ZIP',
+        step3Title: 'Traduzione IA di riserva',
+        step3Hint: 'Funziona subito quando manca la tua lingua — aggiungi una chiave API opzionale per una traduzione LLM superiore',
+        aiTriggerLabel: 'Attivazione traduzione',
+        aiModeFallback: 'Solo quando mancano i sottotitoli nativi',
+        aiModeAlways: 'Includi sempre una traccia tradotta con IA',
+        aiModeOff: 'Disattivato',
+        aiProviderLabel: 'Provider IA (opzionale)',
+        aiKeyLabel: 'Chiave API del provider (opzionale)',
+        aiKeyPlaceholder: 'Opzionale — lascia vuoto per la traduzione integrata',
+        modelOverrideLabel: 'Modello personalizzato',
+        step4Title: 'Formattazione e immersione',
+        step4Hint: 'Normalizzazione codifica, filtro non udenti e sottotitoli bilingui',
+        normTitle: 'Normalizza in UTF-8 SRT',
+        normSub: 'Converte vecchie codifiche e archivi VTT, ASS o ZIP in UTF-8 SubRip',
+        hiTitle: 'Includi non udenti (HI)',
+        hiSub: 'Mantieni tracce con descrizioni sonore ed etichette dei parlanti',
+        dualTitle: 'Immersione bilingue',
+        dualSub: 'Mostra la lingua di destinazione sopra e la tua lingua di riferimento sotto',
+        idiomTitle: 'Note idiomatiche B2/C1 in linea',
+        idiomSub: 'Aggiunge brevi significati tra parentesi per lo slang nelle tracce doppie',
+        refLangLabel: 'Lingua di riferimento (riga inferiore)',
+        step5Title: 'Installa add-on',
+        step5Hint: 'URL del manifesto codificato con le tue impostazioni',
+        installStremio: 'Installa in Stremio',
+        openStremioWeb: 'Apri in Stremio Web',
+        copyManifest: 'Copia URL manifesto',
+        listedOnAddons: 'Presente su Stremio Addons',
+        giveStar: '★ Lascia una stella ↗',
+        readyHeadline: 'Add-on pronto in Stremio!',
+        starCalloutDesc: 'Aiuta altri utenti Stremio a trovare RosettaSubs — bastano 2 secondi per lasciare una stella nella directory:',
+        starPostBtn: '★ Dai una stella a RosettaSubs su Stremio Addons',
+        freeOpenSource: 'Gratuito e open-source',
+        starGithub: '★ Stella su GitHub ↗',
+        footerTagline: 'RosettaSubs • Add-on sottotitoli open-source per Stremio',
+        supportDev: 'Supporta lo sviluppo',
+        selected: 'selezionati',
+        show: 'Mostra',
+        hide: 'Nascondi',
+        copied: 'Copiato',
+        getGeminiKey: 'Ottieni chiave Gemini ↗',
+        getOpenAiKey: 'Ottieni chiave OpenAI ↗',
+        dualTrack: 'Doppia traccia',
+        singleTrack: 'Traccia singola',
+        dualImmersion: 'Doppia immersione',
+        standardSrt: 'SRT standard',
+        summaryLanguages: 'Lingue',
+        summarySources: 'Fonti',
+        summaryActive: 'attive',
+        summaryAiFallback: 'Riserva IA',
+        summaryBuiltIn: 'Integrato',
+        summaryDualRef: 'Riferimento doppio',
+        openingStremio: 'Apertura di Stremio — buon divertimento con RosettaSubs!',
+        openedStremioWeb: 'Aperto in Stremio Web — buon divertimento con RosettaSubs!',
+        manifestCopied: 'URL copiato — buon divertimento con RosettaSubs!'
+      },
+      ro: {
+        topbarStar: '★ Evaluează pe Stremio Addons',
+        sponsor: 'Susține',
+        heroTitle: 'Subtitrări pentru fiecare versiune, pe una sau două piste',
+        heroSubtitle: 'Subtitrări în peste 30 de limbi din OpenSubtitles, SubDL și Wyzie — cu piste bilingve și traducere AI instantanee când lipsește limba ta',
+        specHash: 'Sincronizare MovieHash',
+        specUtf8: 'Normalizare UTF-8 SubRip',
+        specDual: 'Aliniere bilingvă',
+        step1Title: 'Limbi subtitrări',
+        step1Hint: 'Selectează limbile afișate în playerul Stremio',
+        step2Title: 'Surse de subtitrări',
+        step2Hint: 'Interogate în paralel și clasificate după hash video și grup de lansare',
+        noKeyRequired: 'Fără cheie necesară',
+        wyzieDesc: 'Căutare fără configurare în arhivele Wyzie și oglinda OpenSubtitles v3 Stremio',
+        optionalKey: 'Cheie opțională',
+        getKey: 'Obține cheie ↗',
+        osDesc: 'Interogări REST directe către OpenSubtitles.com cu potrivire exactă hash',
+        subdlDesc: 'Arhivă de filme și pachete de sezoane TV cu extragere automată ZIP',
+        step3Title: 'Traducere AI de rezervă',
+        step3Hint: 'Funcționează automat când lipsește limba ta — adaugă o cheie API opțională pentru traducere LLM superioară',
+        aiTriggerLabel: 'Declanșator traducere',
+        aiModeFallback: 'Doar când lipsesc subtitrările native',
+        aiModeAlways: 'Include întotdeauna o pistă tradusă cu AI',
+        aiModeOff: 'Oprit',
+        aiProviderLabel: 'Furnizor AI (opțional)',
+        aiKeyLabel: 'Cheie API furnizor (opțional)',
+        aiKeyPlaceholder: 'Opțional — lasă gol pentru traducerea integrată',
+        modelOverrideLabel: 'Model personalizat',
+        step4Title: 'Formatare și imersiune',
+        step4Hint: 'Normalizare codificare, filtru pentru deficiențe de auz și subtitrări bilingve',
+        normTitle: 'Normalizează în UTF-8 SRT',
+        normSub: 'Convertește codificările vechi și arhivele VTT, ASS sau ZIP în UTF-8 SubRip',
+        hiTitle: 'Include deficiențe de auz (HI)',
+        hiSub: 'Păstrează pistele cu descrieri sonore și etichete de vorbitor',
+        dualTitle: 'Imersiune bilingvă',
+        dualSub: 'Afișează limba țintă sus și limba ta de referință jos',
+        idiomTitle: 'Note de expresii B2/C1 în linie',
+        idiomSub: 'Adaugă explicații scurte între paranteze pentru argou pe pistele duble',
+        refLangLabel: 'Limba de referință (linia de jos)',
+        step5Title: 'Instalează add-on',
+        step5Hint: 'URL de manifest codificat cu setările tale',
+        installStremio: 'Instalează în Stremio',
+        openStremioWeb: 'Deschide în Stremio Web',
+        copyManifest: 'Copiază URL-ul manifestului',
+        listedOnAddons: 'Listat pe Stremio Addons',
+        giveStar: '★ Oferă o stea ↗',
+        readyHeadline: 'Add-on pregătit în Stremio!',
+        starCalloutDesc: 'Ajută alți utilizatori Stremio să găsească RosettaSubs — durează 2 secunde să îi oferi o stea în director:',
+        starPostBtn: '★ Oferă o stea lui RosettaSubs pe Stremio Addons',
+        freeOpenSource: 'Gratuit și open-source',
+        starGithub: '★ Stea pe GitHub ↗',
+        footerTagline: 'RosettaSubs • Add-on open-source de subtitrări pentru Stremio',
+        supportDev: 'Susține dezvoltarea',
+        selected: 'selectate',
+        show: 'Arată',
+        hide: 'Ascunde',
+        copied: 'Copiat',
+        getGeminiKey: 'Obține cheie Gemini ↗',
+        getOpenAiKey: 'Obține cheie OpenAI ↗',
+        dualTrack: 'Pistă dublă',
+        singleTrack: 'Pistă unică',
+        dualImmersion: 'Imersiune dublă',
+        standardSrt: 'SRT standard',
+        summaryLanguages: 'Limbi',
+        summarySources: 'Surse',
+        summaryActive: 'active',
+        summaryAiFallback: 'Rezervă AI',
+        summaryBuiltIn: 'Integrat',
+        summaryDualRef: 'Referință dublă',
+        openingStremio: 'Se deschide Stremio — vizionare plăcută cu RosettaSubs!',
+        openedStremioWeb: 'Deschis în Stremio Web — vizionare plăcută cu RosettaSubs!',
+        manifestCopied: 'URL copiat — vizionare plăcută cu RosettaSubs!'
+      },
+      tr: {
+        topbarStar: "★ Stremio Addons'ta Yıldızla",
+        sponsor: 'Destekle',
+        heroTitle: 'Her sürüm için tek veya çift satırlı altyazılar',
+        heroSubtitle: 'OpenSubtitles, SubDL ve Wyzie üzerinden 30+ dilde altyazı — çift dilli altyazı ve diliniz eksik olduğunda anında yapay zeka çevirisiyle',
+        specHash: 'MovieHash senkronizasyonu',
+        specUtf8: 'UTF-8 SubRip dönüştürme',
+        specDual: 'Çift dilli hizalama',
+        step1Title: 'Altyazı dilleri',
+        step1Hint: 'Stremio oynatıcı menüsünde listelenecek dilleri seçin',
+        step2Title: 'Altyazı kaynakları',
+        step2Hint: 'Paralel sorgulanır ve video hash ile sürüm grubuna göre sıralanır',
+        noKeyRequired: 'Anahtar gerekmez',
+        wyzieDesc: 'Wyzie arşivleri ve Stremio OpenSubtitles v3 yansısında kurulumsuz arama',
+        optionalKey: 'İsteğe bağlı anahtar',
+        getKey: 'Anahtar al ↗',
+        osDesc: 'Tam video hash eşleşmesiyle doğrudan OpenSubtitles.com REST sorguları',
+        subdlDesc: 'Otomatik ZIP bölüm çıkarmalı film ve dizi sezon paketi arşivi',
+        step3Title: 'Yapay zeka çeviri yedeği',
+        step3Hint: 'Diliniz eksik olduğunda kutudan çıktığı gibi çalışır — daha yüksek kaliteli LLM çevirisi için isteğe bağlı API anahtarı ekleyin',
+        aiTriggerLabel: 'Çeviri tetikleyicisi',
+        aiModeFallback: 'Yalnızca yerel altyazı bulunamadığında yedek olarak kullan',
+        aiModeAlways: 'Her zaman yapay zeka çevirisi ekle',
+        aiModeOff: 'Kapalı',
+        aiProviderLabel: 'Yapay zeka sağlayıcısı (isteğe bağlı)',
+        aiKeyLabel: 'Sağlayıcı API anahtarı (isteğe bağlı)',
+        aiKeyPlaceholder: 'İsteğe bağlı — yerleşik çeviri için boş bırakın',
+        modelOverrideLabel: 'Özel model',
+        step4Title: 'Biçimlendirme ve çift dil',
+        step4Hint: 'Karakter kodlama düzeltme, işitme engelli filtresi ve çift dilli altyazılar',
+        normTitle: 'UTF-8 SRT olarak normalize et',
+        normSub: 'Eski kodlamaları ve VTT, ASS veya ZIP arşivlerini UTF-8 SubRip formatına dönüştürür',
+        hiTitle: 'İşitme engelliler (HI) dahil',
+        hiSub: 'Ses açıklamaları ve konuşmacı etiketleri içeren altyazıları koru',
+        dualTitle: 'Çift dilli altyazı',
+        dualSub: 'Hedef dili üstte, referans dilinizi altta gösterir',
+        idiomTitle: 'Satır içi B2/C1 deyim notları',
+        idiomSub: 'Çift dilli altyazılarda argo ifadeler için parantez içinde kısa anlamlar ekler',
+        refLangLabel: 'Referans dil (alt satır)',
+        step5Title: 'Eklentiyi kur',
+        step5Hint: 'Ayarlarınızla kodlanmış manifest bağlantısı',
+        installStremio: "Stremio'ya Kur",
+        openStremioWeb: "Stremio Web'de Aç",
+        copyManifest: 'Manifest bağlantısını kopyala',
+        listedOnAddons: "Stremio Addons'ta listeleniyor",
+        giveStar: '★ Yıldız ver ↗',
+        readyHeadline: "Eklenti Stremio'da hazır!",
+        starCalloutDesc: "Diğer Stremio kullanıcılarının RosettaSubs'ı bulmasına yardımcı olun — topluluk dizininde yıldız vermek 2 saniye sürer:",
+        starPostBtn: "★ Stremio Addons'ta RosettaSubs'a yıldız ver",
+        freeOpenSource: 'Ücretsiz ve açık kaynak',
+        starGithub: "★ GitHub'da yıldızla ↗",
+        footerTagline: 'RosettaSubs • Açık kaynaklı Stremio altyazı eklentisi',
+        supportDev: 'Geliştirmeyi destekle',
+        selected: 'seçildi',
+        show: 'Göster',
+        hide: 'Gizle',
+        copied: 'Kopyalandı',
+        getGeminiKey: 'Gemini anahtarı al ↗',
+        getOpenAiKey: 'OpenAI anahtarı al ↗',
+        dualTrack: 'Çift altyazı',
+        singleTrack: 'Tek altyazı',
+        dualImmersion: 'Çift dilli',
+        standardSrt: 'Standart SRT',
+        summaryLanguages: 'Diller',
+        summarySources: 'Kaynaklar',
+        summaryActive: 'aktif',
+        summaryAiFallback: 'YZ yedeği',
+        summaryBuiltIn: 'Yerleşik',
+        summaryDualRef: 'Çift dil referansı',
+        openingStremio: "Stremio açılıyor — RosettaSubs'ın keyfini çıkarın!",
+        openedStremioWeb: "Stremio Web'de açıldı — RosettaSubs'ın keyfini çıkarın!",
+        manifestCopied: "Manifest bağlantısı kopyalandı — RosettaSubs'ın keyfini çıkarın!"
+      },
+      ru: {
+        topbarStar: '★ Оценить в Stremio Addons',
+        sponsor: 'Поддержать',
+        heroTitle: 'Субтитры для любого релиза, в одну или две дорожки',
+        heroSubtitle: 'Субтитры на 30+ языках из OpenSubtitles, SubDL и Wyzie — с двуязычными дорожками и мгновенным ИИ-переводом, когда нет вашего языка',
+        specHash: 'Синхронизация MovieHash',
+        specUtf8: 'Нормализация UTF-8 SubRip',
+        specDual: 'Двуязычное выравнивание',
+        step1Title: 'Языки субтитров',
+        step1Hint: 'Выберите языки для отображения в меню плеера Stremio',
+        step2Title: 'Источники субтитров',
+        step2Hint: 'Запрашиваются параллельно и ранжируются по видео-хэшу и релиз-группе',
+        noKeyRequired: 'Ключ не требуется',
+        wyzieDesc: 'Поиск без настройки по архивам Wyzie и зеркалу OpenSubtitles v3 от Stremio',
+        optionalKey: 'Необязательный ключ',
+        getKey: 'Получить ключ ↗',
+        osDesc: 'Прямые REST-запросы к OpenSubtitles.com с точным совпадением хэша видео',
+        subdlDesc: 'Архив фильмов и сезонных паков сериалов с автоматической распаковкой ZIP',
+        step3Title: 'Резервный ИИ-перевод',
+        step3Hint: 'Работает сразу из коробки, если нет вашего языка — добавьте ключ API для более качественного LLM-перевода',
+        aiTriggerLabel: 'Условие перевода',
+        aiModeFallback: 'Только когда отсутствуют оригинальные субтитры',
+        aiModeAlways: 'Всегда добавлять дорожку с ИИ-переводом',
+        aiModeOff: 'Выкл',
+        aiProviderLabel: 'Провайдер ИИ (опционально)',
+        aiKeyLabel: 'API-ключ провайдера (опционально)',
+        aiKeyPlaceholder: 'Опционально — оставьте пустым для встроенного перевода',
+        modelOverrideLabel: 'Модель',
+        step4Title: 'Форматирование и погружение',
+        step4Hint: 'Нормализация кодировки, фильтр для слабослышащих и двуязычные субтитры',
+        normTitle: 'Нормализовать в UTF-8 SRT',
+        normSub: 'Конвертирует старые кодировки и архивы VTT, ASS или ZIP в UTF-8 SubRip',
+        hiTitle: 'Включать для слабослышащих (HI)',
+        hiSub: 'Сохранять дорожки с описанием звуков и именами говорящих',
+        dualTitle: 'Двуязычное погружение',
+        dualSub: 'Показывает изучаемый язык сверху, а ваш опорный язык снизу',
+        idiomTitle: 'Примечания к идиомам B2/C1',
+        idiomSub: 'Добавляет краткие значения сленга в скобках на двуязычных дорожках',
+        refLangLabel: 'Опорный язык (нижняя строка)',
+        step5Title: 'Установить аддон',
+        step5Hint: 'Ссылка на манифест с закодированными настройками',
+        installStremio: 'Установить в Stremio',
+        openStremioWeb: 'Открыть в Stremio Web',
+        copyManifest: 'Скопировать URL манифеста',
+        listedOnAddons: 'В каталоге Stremio Addons',
+        giveStar: '★ Поставить звезду ↗',
+        readyHeadline: 'Аддон готов к работе в Stremio!',
+        starCalloutDesc: 'Помогите другим пользователям Stremio найти RosettaSubs — поставьте звезду в каталоге за 2 секунды:',
+        starPostBtn: '★ Поставить звезду RosettaSubs в Stremio Addons',
+        freeOpenSource: 'Бесплатно и с открытым кодом',
+        starGithub: '★ Звезда на GitHub ↗',
+        footerTagline: 'RosettaSubs • Открытый аддон субтитров для Stremio',
+        supportDev: 'Поддержать разработку',
+        selected: 'выбрано',
+        show: 'Показать',
+        hide: 'Скрыть',
+        copied: 'Скопировано',
+        getGeminiKey: 'Получить ключ Gemini ↗',
+        getOpenAiKey: 'Получить ключ OpenAI ↗',
+        dualTrack: 'Двойная дорожка',
+        singleTrack: 'Одна дорожка',
+        dualImmersion: 'Двойной режим',
+        standardSrt: 'Стандартный SRT',
+        summaryLanguages: 'Языки',
+        summarySources: 'Источники',
+        summaryActive: 'активно',
+        summaryAiFallback: 'ИИ-перевод',
+        summaryBuiltIn: 'Встроенный',
+        summaryDualRef: 'Опорный язык',
+        openingStremio: 'Открываем Stremio — приятного просмотра с RosettaSubs!',
+        openedStremioWeb: 'Открыто в Stremio Web — приятного просмотра с RosettaSubs!',
+        manifestCopied: 'URL манифеста скопирован — приятного просмотра с RosettaSubs!'
+      },
+      ar: {
+        topbarStar: '★ قيّمنا على Stremio Addons',
+        sponsor: 'دعم',
+        heroTitle: 'ترجمات لكل إصدار، في مسار واحد أو مسارين',
+        heroSubtitle: 'ترجمات بأكثر من 30 لغة من OpenSubtitles وSubDL وWyzie — مع مسارات ثنائية اللغة وترجمة فورية بالذكاء الاصطناعي عند غياب لغتك',
+        specHash: 'مزامنة MovieHash',
+        specUtf8: 'توحيد UTF-8 SubRip',
+        specDual: 'محاذاة ثنائية اللغة',
+        step1Title: 'لغات الترجمة',
+        step1Hint: 'اختر اللغات التي ستظهر في مشغل Stremio',
+        step2Title: 'مصادر الترجمة',
+        step2Hint: 'يتم البحث فيها بالتوازي وترتيبها حسب بصمة الفيديو ونسخة الإصدار',
+        noKeyRequired: 'لا يتطلب مفتاح',
+        wyzieDesc: 'بحث فوري بدون إعدادات في أرشيف Wyzie ومرآة OpenSubtitles v3 الخاصة بـ Stremio',
+        optionalKey: 'مفتاح اختياري',
+        getKey: 'احصل على مفتاح ↗',
+        osDesc: 'استعلامات مباشرة من OpenSubtitles.com مع مطابقة دقيقة لبصمة الفيديو',
+        subdlDesc: 'أرشيف أفلام ومواسم مسلسلات كاملة مع فك ضغط تلقائي لملفات ZIP',
+        step3Title: 'الترجمة الاحتياطية بالذكاء الاصطناعي',
+        step3Hint: 'تعمل تلقائياً عند عدم توفر لغتك — أضف مفتاح API اختياري لترجمة أعلى جودة',
+        aiTriggerLabel: 'مشغّل الترجمة',
+        aiModeFallback: 'احتياطي فقط عند غياب الترجمة الأصلية',
+        aiModeAlways: 'تضمين مسار مترجم بالذكاء الاصطناعي دائماً',
+        aiModeOff: 'إيقاف',
+        aiProviderLabel: 'مزود الذكاء الاصطناعي (ترقية اختيارية)',
+        aiKeyLabel: 'مفتاح API للمزود (اختياري)',
+        aiKeyPlaceholder: 'اختياري — اتركه فارغاً للترجمة المدمجة',
+        modelOverrideLabel: 'تخصيص النموذج',
+        step4Title: 'التنسيق والترجمة المزدوجة',
+        step4Hint: 'توحيد الترميز، فلتر ضعاف السمع، والترجمة المزدوجة',
+        normTitle: 'توحيد إلى UTF-8 SRT',
+        normSub: 'يحول الترميزات القديمة وملفات VTT أو ASS أو ZIP إلى UTF-8 SubRip',
+        hiTitle: 'تضمين ترجمات ضعاف السمع (HI)',
+        hiSub: 'الاحتفاظ بالمسارات التي تحتوي على وصف الأصوات وأسماء المتحدثين',
+        dualTitle: 'ترجمة مزدوجة ثنائية اللغة',
+        dualSub: 'يعرض اللغة المستهدفة في الأعلى ولغتك المرجعية في الأسفل',
+        idiomTitle: 'ملاحظات المصطلحات B2/C1',
+        idiomSub: 'يضيف معاني مختصرة بين قوسين للتعابير العامية في المسارات المزدوجة',
+        refLangLabel: 'اللغة المرجعية (السطر السفلي)',
+        step5Title: 'تثبيت الإضافة',
+        step5Hint: 'رابط الإضافة مشفّر بإعداداتك',
+        installStremio: 'تثبيت في Stremio',
+        openStremioWeb: 'فتح في Stremio Web',
+        copyManifest: 'نسخ رابط الإضافة',
+        listedOnAddons: 'مدرج في Stremio Addons',
+        giveStar: '★ امنحنا نجمة ↗',
+        readyHeadline: 'الإضافة جاهزة في Stremio!',
+        starCalloutDesc: 'ساعد مستخدمي Stremio الآخرين في العثور على RosettaSubs — يستغرق الأمر ثانيتين لمنحها نجمة في الدليل:',
+        starPostBtn: '★ امنح RosettaSubs نجمة على Stremio Addons',
+        freeOpenSource: 'مجاني ومفتوح المصدر',
+        starGithub: '★ نجمة على GitHub ↗',
+        footerTagline: 'RosettaSubs • إضافة ترجمة مفتوحة المصدر لـ Stremio',
+        supportDev: 'دعم التطوير',
+        selected: 'محددة',
+        show: 'إظهار',
+        hide: 'إخفاء',
+        copied: 'تم النسخ',
+        getGeminiKey: 'مفتاح Gemini ↗',
+        getOpenAiKey: 'مفتاح OpenAI ↗',
+        dualTrack: 'مسار مزدوج',
+        singleTrack: 'مسار مفرد',
+        dualImmersion: 'ثنائي اللغة',
+        standardSrt: 'SRT قياسي',
+        summaryLanguages: 'اللغات',
+        summarySources: 'المصادر',
+        summaryActive: 'نشط',
+        summaryAiFallback: 'ترجمة الذكاء الاصطناعي',
+        summaryBuiltIn: 'مدمج',
+        summaryDualRef: 'مرجع مزدوج',
+        openingStremio: 'جارٍ فتح Stremio — استمتع بـ RosettaSubs!',
+        openedStremioWeb: 'تم الفتح في Stremio Web — استمتع بـ RosettaSubs!',
+        manifestCopied: 'تم نسخ الرابط — استمتع بـ RosettaSubs!'
+      },
+      id: {
+        topbarStar: '★ Beri bintang di Stremio Addons',
+        sponsor: 'Dukung',
+        heroTitle: 'Subtitle untuk setiap rilis, dalam satu atau dua jalur',
+        heroSubtitle: 'Subtitle dalam 30+ bahasa dari OpenSubtitles, SubDL, dan Wyzie — dengan subtitle dwibahasa dan terjemahan AI instan saat bahasa Anda tidak tersedia',
+        specHash: 'Sinkronisasi MovieHash',
+        specUtf8: 'Normalisasi UTF-8 SubRip',
+        specDual: 'Penyelarasan dwibahasa',
+        step1Title: 'Bahasa subtitle',
+        step1Hint: 'Pilih bahasa yang akan ditampilkan di menu pemutar Stremio',
+        step2Title: 'Sumber subtitle',
+        step2Hint: 'Dicari secara paralel dan diurutkan berdasarkan hash video serta grup rilis',
+        noKeyRequired: 'Tanpa kunci API',
+        wyzieDesc: 'Pencarian tanpa konfigurasi di arsip Wyzie dan mirror OpenSubtitles v3 Stremio',
+        optionalKey: 'Kunci opsional',
+        getKey: 'Dapatkan kunci ↗',
+        osDesc: 'Kueri REST langsung ke OpenSubtitles.com dengan pencocokan hash video yang presisi',
+        subdlDesc: 'Arsip film dan paket musim serial TV dengan ekstraksi ZIP otomatis',
+        step3Title: 'Cadangan terjemahan AI',
+        step3Hint: 'Langsung berfungsi saat bahasa Anda tidak ada — tambahkan kunci API opsional untuk terjemahan LLM yang lebih akurat',
+        aiTriggerLabel: 'Pemicu terjemahan',
+        aiModeFallback: 'Cadangan hanya saat subtitle asli tidak tersedia',
+        aiModeAlways: 'Selalu sertakan jalur terjemahan AI',
+        aiModeOff: 'Nonaktif',
+        aiProviderLabel: 'Penyedia AI (opsional)',
+        aiKeyLabel: 'Kunci API penyedia (opsional)',
+        aiKeyPlaceholder: 'Opsional — kosongkan untuk terjemahan bawaan',
+        modelOverrideLabel: 'Ganti model',
+        step4Title: 'Format & dwibahasa',
+        step4Hint: 'Normalisasi encoding, filter tunarungu, dan penumpukan subtitle dwibahasa',
+        normTitle: 'Normalisasi ke UTF-8 SRT',
+        normSub: 'Mengonversi encoding lama serta arsip VTT, ASS, atau ZIP menjadi UTF-8 SubRip',
+        hiTitle: 'Sertakan tunarungu (HI)',
+        hiSub: 'Pertahankan jalur dengan deskripsi suara dan label pembicara',
+        dualTitle: 'Imersi dwibahasa',
+        dualSub: 'Menampilkan bahasa target di atas dan bahasa referensi Anda di bawah',
+        idiomTitle: 'Catatan idiom B2/C1 sebaris',
+        idiomSub: 'Menambahkan arti singkat dalam tanda kurung untuk slang pada jalur ganda',
+        refLangLabel: 'Bahasa referensi (baris bawah)',
+        step5Title: 'Pasang add-on',
+        step5Hint: 'URL manifes yang dikodekan dengan pengaturan Anda',
+        installStremio: 'Pasang di Stremio',
+        openStremioWeb: 'Buka di Stremio Web',
+        copyManifest: 'Salin URL manifes',
+        listedOnAddons: 'Terdaftar di Stremio Addons',
+        giveStar: '★ Beri bintang ↗',
+        readyHeadline: 'Add-on siap di Stremio!',
+        starCalloutDesc: 'Bantu pengguna Stremio lainnya menemukan RosettaSubs — hanya butuh 2 detik untuk memberi bintang di direktori komunitas:',
+        starPostBtn: '★ Beri bintang RosettaSubs di Stremio Addons',
+        freeOpenSource: 'Gratis & sumber terbuka',
+        starGithub: '★ Bintang di GitHub ↗',
+        footerTagline: 'RosettaSubs • Add-on subtitle sumber terbuka untuk Stremio',
+        supportDev: 'Dukung pengembangan',
+        selected: 'dipilih',
+        show: 'Tampilkan',
+        hide: 'Sembunyikan',
+        copied: 'Disalin',
+        getGeminiKey: 'Dapatkan kunci Gemini ↗',
+        getOpenAiKey: 'Dapatkan kunci OpenAI ↗',
+        dualTrack: 'Jalur ganda',
+        singleTrack: 'Jalur tunggal',
+        dualImmersion: 'Imersi ganda',
+        standardSrt: 'SRT standar',
+        summaryLanguages: 'Bahasa',
+        summarySources: 'Sumber',
+        summaryActive: 'aktif',
+        summaryAiFallback: 'Cadangan AI',
+        summaryBuiltIn: 'Bawaan',
+        summaryDualRef: 'Referensi ganda',
+        openingStremio: 'Membuka Stremio — selamat menikmati RosettaSubs!',
+        openedStremioWeb: 'Dibuka di Stremio Web — selamat menikmati RosettaSubs!',
+        manifestCopied: 'URL manifes disalin — selamat menikmati RosettaSubs!'
+      },
+      pl: {
+        topbarStar: '★ Oceń na Stremio Addons',
+        sponsor: 'Wesprzyj',
+        heroTitle: 'Napisy do każdego wydania, w jednej lub dwóch ścieżkach',
+        heroSubtitle: 'Napisy w ponad 30 językach z OpenSubtitles, SubDL i Wyzie — ze ścieżkami dwujęzycznymi i natychmiastowym tłumaczeniem AI, gdy brakuje Twojego języka',
+        specHash: 'Synchronizacja MovieHash',
+        specUtf8: 'Normalizacja UTF-8 SubRip',
+        specDual: 'Wyrównanie dwujęzyczne',
+        step1Title: 'Języki napisów',
+        step1Hint: 'Wybierz języki wyświetlane w menu odtwarzacza Stremio',
+        step2Title: 'Źródła napisów',
+        step2Hint: 'Odpytywane równolegle i sortowane według hasha wideo oraz grupy wydania',
+        noKeyRequired: 'Bez klucza API',
+        wyzieDesc: 'Bezkonfiguracyjne wyszukiwanie w archiwach Wyzie i lustrze OpenSubtitles v3 Stremio',
+        optionalKey: 'Klucz opcjonalny',
+        getKey: 'Pobierz klucz ↗',
+        osDesc: 'Bezpośrednie zapytania REST do OpenSubtitles.com z dokładnym dopasowaniem hasha',
+        subdlDesc: 'Archiwum filmów i paczek sezonów seriali z automatycznym rozpakowywaniem ZIP',
+        step3Title: 'Zapasowe tłumaczenie AI',
+        step3Hint: 'Działa od razu, gdy brakuje Twojego języka — dodaj opcjonalny klucz API dla wyższej jakości tłumaczenia LLM',
+        aiTriggerLabel: 'Wyzwalacz tłumaczenia',
+        aiModeFallback: 'Tylko gdy brakuje natywnych napisów',
+        aiModeAlways: 'Zawsze dołączaj ścieżkę przetłumaczoną przez AI',
+        aiModeOff: 'Wyłączone',
+        aiProviderLabel: 'Dostawca AI (opcjonalnie)',
+        aiKeyLabel: 'Klucz API dostawcy (opcjonalny)',
+        aiKeyPlaceholder: 'Opcjonalnie — zostaw puste dla wbudowanego tłumaczenia',
+        modelOverrideLabel: 'Własny model',
+        step4Title: 'Formatowanie i immersja',
+        step4Hint: 'Normalizacja kodowania, filtr dla niesłyszących i napisy dwujęzyczne',
+        normTitle: 'Normalizuj do UTF-8 SRT',
+        normSub: 'Konwertuje stare kodowania oraz archiwa VTT, ASS lub ZIP do UTF-8 SubRip',
+        hiTitle: 'Uwzględnij dla niesłyszących (HI)',
+        hiSub: 'Zachowaj ścieżki z opisami dźwięków i oznaczeniami mówiących',
+        dualTitle: 'Imersja dwujęzyczna',
+        dualSub: 'Wyświetla język docelowy na górze, a Twój język referencyjny na dole',
+        idiomTitle: 'Notatki idiomatyczne B2/C1 w linii',
+        idiomSub: 'Dodaje krótkie znaczenia slangu w nawiasach na ścieżkach podwójnych',
+        refLangLabel: 'Język referencyjny (dolna linia)',
+        step5Title: 'Zainstaluj dodatek',
+        step5Hint: 'Adres URL manifestu zakodowany z Twoimi ustawieniami',
+        installStremio: 'Zainstaluj w Stremio',
+        openStremioWeb: 'Otwórz w Stremio Web',
+        copyManifest: 'Skopiuj URL manifestu',
+        listedOnAddons: 'Dostępny w Stremio Addons',
+        giveStar: '★ Daj gwiazdkę ↗',
+        readyHeadline: 'Dodatek gotowy w Stremio!',
+        starCalloutDesc: 'Pomóż innym użytkownikom Stremio znaleźć RosettaSubs — przyznanie gwiazdki w katalogu zajmuje 2 sekundy:',
+        starPostBtn: '★ Daj gwiazdkę RosettaSubs na Stremio Addons',
+        freeOpenSource: 'Darmowy i open-source',
+        starGithub: '★ Gwiazdka na GitHubie ↗',
+        footerTagline: 'RosettaSubs • Otwartoźródłowy dodatek napisów dla Stremio',
+        supportDev: 'Wesprzyj rozwój',
+        selected: 'wybrano',
+        show: 'Pokaż',
+        hide: 'Ukryj',
+        copied: 'Skopiowano',
+        getGeminiKey: 'Pobierz klucz Gemini ↗',
+        getOpenAiKey: 'Pobierz klucz OpenAI ↗',
+        dualTrack: 'Podwójna ścieżka',
+        singleTrack: 'Pojedyncza ścieżka',
+        dualImmersion: 'Tryb dwujęzyczny',
+        standardSrt: 'Standardowy SRT',
+        summaryLanguages: 'Języki',
+        summarySources: 'Źródła',
+        summaryActive: 'aktywne',
+        summaryAiFallback: 'Zapasowe AI',
+        summaryBuiltIn: 'Wbudowane',
+        summaryDualRef: 'Język referencyjny',
+        openingStremio: 'Otwieranie Stremio — miłego oglądania z RosettaSubs!',
+        openedStremioWeb: 'Otwarto w Stremio Web — miłego oglądania z RosettaSubs!',
+        manifestCopied: 'Skopiowano URL manifestu — miłego oglądania z RosettaSubs!'
+      }
+    };
+
+    const BROWSER_TO_SUB_LANG = {
+      'pt-br': 'pob',
+      pt: 'por',
+      es: 'spa',
+      fr: 'fre',
+      de: 'ger',
+      it: 'ita',
+      ro: 'ron',
+      tr: 'tur',
+      ru: 'rus',
+      ar: 'ara',
+      id: 'ind',
+      ms: 'may',
+      pl: 'pol',
+      hi: 'hin',
+      he: 'heb',
+      iw: 'heb',
+      hr: 'hrv',
+      sr: 'srp',
+      nl: 'nld',
+      sv: 'swe',
+      el: 'ell',
+      bg: 'bul',
+      ja: 'jpn',
+      ko: 'kor',
+      zh: 'zho',
+      vi: 'vie',
+      uk: 'ukr',
+      hu: 'hun',
+      cs: 'ces',
+      da: 'dan',
+      fi: 'fin',
+      no: 'nor',
+      nb: 'nor',
+      nn: 'nor',
+      th: 'tha',
+      fa: 'per',
+      en: 'eng'
+    };
+
+    function detectBrowserLocales() {
+      const list = Array.isArray(navigator.languages) && navigator.languages.length
+        ? navigator.languages
+        : [navigator.language || 'en'];
+      return list.map((l) => String(l || '').toLowerCase().replace(/_/g, '-')).filter(Boolean);
+    }
+
+    function detectInitialUiLang() {
+      try {
+        const saved = localStorage.getItem('rosettasubs_ui_lang');
+        if (saved && UI_TRANSLATIONS[saved]) return saved;
+      } catch (_e) {}
+      const locales = detectBrowserLocales();
+      for (const loc of locales) {
+        const base = loc.split('-')[0];
+        if (UI_TRANSLATIONS[base]) return base;
+      }
+      return 'en';
+    }
+
+    function detectBrowserSubLangs() {
+      const locales = detectBrowserLocales();
+      const codes = [];
+      for (const loc of locales) {
+        const exact = BROWSER_TO_SUB_LANG[loc];
+        const base = BROWSER_TO_SUB_LANG[loc.split('-')[0]];
+        const chosen = exact || base;
+        if (chosen && !codes.includes(chosen)) codes.push(chosen);
+      }
+      return codes;
+    }
+
+    let currentUiLang = detectInitialUiLang();
+    function t(key) {
+      const dict = UI_TRANSLATIONS[currentUiLang] || UI_TRANSLATIONS.en;
+      return dict[key] || UI_TRANSLATIONS.en[key] || key;
+    }
 
     const SAMPLE_LINES = {
       jpn: { text: '目が覚めたか、ネオ', note: '[目が覚める: wake up to reality]' },
@@ -1227,8 +2216,23 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const selectedChips = document.getElementById('selectedChips');
     const langCountBadge = document.getElementById('langCountBadge');
     const summaryBar = document.getElementById('summaryBar');
+    const uiLangSelect = document.getElementById('uiLangSelect');
 
-    const selectedLangs = new Set(INITIAL_CONFIG.languages || ['eng']);
+    const hasEncodedUrlToken = Boolean(
+      window.location.pathname.replace(/\/configure\/?$/, '').replace(/^\/+|\/+$/g, '')
+    );
+    const initialLangList = Array.isArray(INITIAL_CONFIG.languages) && INITIAL_CONFIG.languages.length
+      ? INITIAL_CONFIG.languages.slice()
+      : ['eng'];
+    const browserSubLangs = detectBrowserSubLangs();
+    if (!hasEncodedUrlToken && browserSubLangs.length > 0) {
+      const primarySubLang = browserSubLangs[0];
+      if (primarySubLang && !initialLangList.includes(primarySubLang)) {
+        initialLangList.unshift(primarySubLang);
+      }
+    }
+
+    const selectedLangs = new Set(initialLangList);
     const langByCode = new Map(LANGUAGES.map((l) => [l.iso639_2, l]));
     const pillElements = new Map();
 
@@ -1257,7 +2261,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         }
         selectedChips.appendChild(chip);
       });
-      langCountBadge.textContent = selectedLangs.size + ' selected';
+      langCountBadge.textContent = selectedLangs.size + ' ' + t('selected');
     }
 
     LANGUAGES.forEach((lang) => {
@@ -1336,8 +2340,41 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     proxySubtitles.checked = INITIAL_CONFIG.proxySubtitles !== false;
     includeHi.checked = INITIAL_CONFIG.includeHearingImpaired !== false;
     dualSubtitles.checked = Boolean(INITIAL_CONFIG.dualSubtitles);
-    dualSubtitlesNativeLang.value = INITIAL_CONFIG.dualSubtitlesNativeLang || 'eng';
+    const defaultNativeLang = (!hasEncodedUrlToken && browserSubLangs[0])
+      ? browserSubLangs[0]
+      : (INITIAL_CONFIG.dualSubtitlesNativeLang || 'eng');
+    dualSubtitlesNativeLang.value = defaultNativeLang;
     dualSubtitlesAnnotate.checked = Boolean(INITIAL_CONFIG.dualSubtitlesAnnotate);
+
+    function applyUiLanguage(langCode) {
+      currentUiLang = UI_TRANSLATIONS[langCode] ? langCode : 'en';
+      if (uiLangSelect) uiLangSelect.value = currentUiLang;
+      document.documentElement.lang = currentUiLang;
+      document.documentElement.dir = currentUiLang === 'ar' ? 'rtl' : 'ltr';
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        const key = el.getAttribute('data-i18n');
+        if (key) el.textContent = t(key);
+      });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+        const key = el.getAttribute('data-i18n-placeholder');
+        if (key) el.setAttribute('placeholder', t(key));
+      });
+      document.querySelectorAll('.eye-btn').forEach((btn) => {
+        const input = document.getElementById(btn.dataset.target);
+        if (!input) return;
+        btn.textContent = input.type === 'password' ? t('show') : t('hide');
+      });
+      updateLinks();
+    }
+
+    if (uiLangSelect) {
+      uiLangSelect.addEventListener('change', () => {
+        try {
+          localStorage.setItem('rosettasubs_ui_lang', uiLangSelect.value);
+        } catch (_e) {}
+        applyUiLanguage(uiLangSelect.value);
+      });
+    }
 
     osKey.addEventListener('input', () => {
       if (osKey.value.trim()) provOs.checked = true;
@@ -1354,7 +2391,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         if (!input) return;
         const isPwd = input.type === 'password';
         input.type = isPwd ? 'text' : 'password';
-        btn.textContent = isPwd ? 'Hide' : 'Show';
+        btn.textContent = isPwd ? t('hide') : t('show');
       });
     });
 
@@ -1409,11 +2446,11 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       const aiKeyHelpLink = document.getElementById('aiKeyHelpLink');
       if (cfg.aiProvider === 'openai') {
         aiKeyHelpLink.href = 'https://platform.openai.com/api-keys';
-        aiKeyHelpLink.innerHTML = 'Get OpenAI key &nearr;';
+        aiKeyHelpLink.textContent = t('getOpenAiKey');
         aiModel.placeholder = 'gpt-4o-mini';
       } else {
         aiKeyHelpLink.href = 'https://aistudio.google.com/apikey';
-        aiKeyHelpLink.innerHTML = 'Get Gemini key &nearr;';
+        aiKeyHelpLink.textContent = t('getGeminiKey');
         aiModel.placeholder = 'gemini-2.5-flash';
       }
 
@@ -1430,27 +2467,27 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       secEl.textContent = refSample.text;
       secEl.style.display = cfg.dualSubtitles ? 'block' : 'none';
       document.getElementById('previewTrackLabel').textContent = cfg.dualSubtitles
-        ? primaryCode.toUpperCase() + ' + ' + nativeCode.toUpperCase() + ' • Dual track'
-        : primaryCode.toUpperCase() + ' • Single track';
+        ? primaryCode.toUpperCase() + ' + ' + nativeCode.toUpperCase() + ' • ' + t('dualTrack')
+        : primaryCode.toUpperCase() + ' • ' + t('singleTrack');
       document.getElementById('previewModeBadge').textContent = cfg.dualSubtitles
-        ? 'Dual immersion'
-        : 'Standard SRT';
+        ? t('dualImmersion')
+        : t('standardSrt');
 
       const langNames = cfg.languages.map((c) => (langByCode.get(c) ? langByCode.get(c).name : c)).join(', ');
       const aiSummary =
         cfg.aiMode === 'off'
-          ? 'Off'
-          : (cfg.aiApiKey ? (cfg.aiProvider === 'openai' ? 'OpenAI' : 'Gemini') : 'Built-in') +
+          ? t('aiModeOff')
+          : (cfg.aiApiKey ? (cfg.aiProvider === 'openai' ? 'OpenAI' : 'Gemini') : t('summaryBuiltIn')) +
             ' (' +
             cfg.aiMode +
             ')';
       const dualSummary = cfg.dualSubtitles
-        ? '<div class="summary-item"><span>Dual reference</span><strong>' + (langByCode.get(cfg.dualSubtitlesNativeLang) ? langByCode.get(cfg.dualSubtitlesNativeLang).name : cfg.dualSubtitlesNativeLang) + '</strong></div>'
+        ? '<div class="summary-item"><span>' + t('summaryDualRef') + '</span><strong>' + (langByCode.get(cfg.dualSubtitlesNativeLang) ? langByCode.get(cfg.dualSubtitlesNativeLang).name : cfg.dualSubtitlesNativeLang) + '</strong></div>'
         : '';
       summaryBar.innerHTML =
-        '<div class="summary-item"><span>Languages</span><strong>' + langNames + '</strong></div>' +
-        '<div class="summary-item"><span>Sources</span><strong>' + cfg.providers.length + ' active</strong></div>' +
-        '<div class="summary-item"><span>AI fallback</span><strong>' + aiSummary + '</strong></div>' +
+        '<div class="summary-item"><span>' + t('summaryLanguages') + '</span><strong>' + langNames + '</strong></div>' +
+        '<div class="summary-item"><span>' + t('summarySources') + '</span><strong>' + cfg.providers.length + ' ' + t('summaryActive') + '</strong></div>' +
+        '<div class="summary-item"><span>' + t('summaryAiFallback') + '</span><strong>' + aiSummary + '</strong></div>' +
         dualSummary;
     }
 
@@ -1480,23 +2517,23 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     }
 
     document.getElementById('installBtn').addEventListener('click', () => {
-      revealStarCallout('Opening Stremio — enjoy RosettaSubs!');
+      revealStarCallout(t('openingStremio'));
     });
 
     document.getElementById('webInstallBtn').addEventListener('click', () => {
-      revealStarCallout('Opened in Stremio Web — enjoy RosettaSubs!');
+      revealStarCallout(t('openedStremioWeb'));
     });
 
     document.getElementById('copyBtn').addEventListener('click', async () => {
       const text = document.getElementById('manifestUrlBox').textContent;
       await navigator.clipboard.writeText(text);
       const btn = document.getElementById('copyBtn');
-      btn.textContent = 'Copied';
-      revealStarCallout('Manifest URL copied — enjoy RosettaSubs!');
-      setTimeout(() => (btn.textContent = 'Copy manifest URL'), 1500);
+      btn.textContent = t('copied');
+      revealStarCallout(t('manifestCopied'));
+      setTimeout(() => (btn.textContent = t('copyManifest')), 1500);
     });
 
-    updateLinks();
+    applyUiLanguage(currentUiLang);
   </script>
 </body>
 </html>`;
