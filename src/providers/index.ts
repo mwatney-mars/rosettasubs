@@ -5,7 +5,7 @@ import {
   StremioSubtitle,
   SubtitleQuery
 } from '../types';
-import { searchCache } from '../cache';
+import { deadUrlCache, searchCache } from '../cache';
 import { encodeDualToken, encodeProxyToken, encodeTranslateToken } from '../config';
 import { searchWyzie } from './wyzie';
 import { searchOpenSubtitles } from './opensubtitles';
@@ -133,8 +133,16 @@ export async function fetchRawSubtitles(
   if (config.providers.includes('opensubtitles') && osKey) {
     tasks.push(searchOpenSubtitles(query, osKey));
   }
-  if (config.providers.includes('subdl') && subdlKey) {
-    tasks.push(searchSubdl(query, subdlKey));
+  if (config.providers.includes('subdl')) {
+    if (subdlKey) {
+      tasks.push(searchSubdl(query, subdlKey));
+    } else {
+      const sharedKey = `subdl-shared:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}`;
+      const sharedSubdl = searchCache.get(sharedKey) as RawSubtitleResult[] | undefined;
+      if (sharedSubdl && sharedSubdl.length > 0) {
+        tasks.push(Promise.resolve(sharedSubdl));
+      }
+    }
   }
 
   const settled = await Promise.allSettled(tasks);
@@ -165,9 +173,22 @@ function toProxyPayload(
   sub: RawSubtitleResult,
   query: SubtitleQuery,
   config: AddonConfig,
-  fallbackSub?: RawSubtitleResult
+  fallbackSub?: RawSubtitleResult,
+  extraFallbacks?: RawSubtitleResult[]
 ): ProxyTokenPayload {
   const hasDistinctFallback = Boolean(fallbackSub && fallbackSub.downloadUrl !== sub.downloadUrl);
+  const fbs =
+    extraFallbacks && extraFallbacks.length > 0
+      ? extraFallbacks
+          .filter(
+            (c) =>
+              c.downloadUrl !== sub.downloadUrl &&
+              c.downloadUrl !== fallbackSub?.downloadUrl &&
+              !c.downloadUrl.startsWith('os://')
+          )
+          .slice(0, 3)
+          .map((c) => ({ u: c.downloadUrl, f: c.format }))
+      : undefined;
   return {
     u: sub.downloadUrl,
     f: sub.format,
@@ -175,9 +196,30 @@ function toProxyPayload(
     osKey: sub.provider === 'opensubtitles' ? config.openSubtitlesApiKey : undefined,
     fb: hasDistinctFallback ? fallbackSub!.downloadUrl : undefined,
     fbf: hasDistinctFallback ? fallbackSub!.format : undefined,
+    fbs: fbs && fbs.length > 0 ? fbs : undefined,
     se: query.season,
     ep: query.episode
   };
+}
+
+function pickFallbackSubs(
+  primary: RawSubtitleResult,
+  directCandidates: RawSubtitleResult[],
+  offset = 0,
+  maxCount = 4
+): RawSubtitleResult[] {
+  const distinct = directCandidates.filter(
+    (c) => c.downloadUrl !== primary.downloadUrl && !deadUrlCache.get(c.downloadUrl)
+  );
+  if (distinct.length === 0) return [];
+  const crossProvider = distinct.filter((c) => c.provider !== primary.provider);
+  const sameProvider = distinct.filter((c) => c.provider === primary.provider);
+  const ordered = [...crossProvider, ...sameProvider];
+  const result: RawSubtitleResult[] = [];
+  for (let i = 0; i < Math.min(maxCount, ordered.length); i++) {
+    result.push(ordered[(offset + i) % ordered.length]);
+  }
+  return result;
 }
 
 function pickFallbackSub(
@@ -185,11 +227,7 @@ function pickFallbackSub(
   directCandidates: RawSubtitleResult[],
   offset = 0
 ): RawSubtitleResult | undefined {
-  const distinct = directCandidates.filter((c) => c.downloadUrl !== primary.downloadUrl);
-  if (distinct.length === 0) return undefined;
-  const crossProvider = distinct.filter((c) => c.provider !== primary.provider);
-  const pool = crossProvider.length > 0 ? crossProvider : distinct;
-  return pool[offset % pool.length];
+  return pickFallbackSubs(primary, directCandidates, offset, 1)[0];
 }
 
 function selectBestCompanion(
@@ -229,9 +267,12 @@ export async function getStremioSubtitles(
 
   const rawResults = await fetchRawSubtitles(effectiveQuery, config);
 
+  const liveResults = rawResults.filter((r) => !deadUrlCache.get(r.downloadUrl));
+  const activePool = liveResults.length > 0 ? liveResults : rawResults;
+
   const filtered = config.includeHearingImpaired
-    ? rawResults
-    : rawResults.filter((r) => !r.hearingImpaired);
+    ? activePool
+    : activePool.filter((r) => !r.hearingImpaired);
 
   const requestedLangs = new Set(config.languages);
   const groupingLangs = new Set(
@@ -288,18 +329,22 @@ export async function getStremioSubtitles(
       if (primaryCandidates.length > 0 && secondaryCandidates.length > 0) {
         const bestPrimary = primaryCandidates[0];
         const bestSecondary = selectBestCompanion(bestPrimary, secondaryCandidates);
+        const primaryFbs = pickFallbackSubs(bestPrimary, primaryDirect);
+        const secondaryFbs = pickFallbackSubs(bestSecondary, secondaryDirect);
         const dualToken = encodeDualToken({
           primary: toProxyPayload(
             bestPrimary,
             query,
             config,
-            pickFallbackSub(bestPrimary, primaryDirect)
+            primaryFbs[0],
+            primaryFbs.slice(1)
           ),
           secondary: toProxyPayload(
             bestSecondary,
             query,
             config,
-            pickFallbackSub(bestSecondary, secondaryDirect)
+            secondaryFbs[0],
+            secondaryFbs.slice(1)
           ),
           primaryLang: lang,
           secondaryLang: nativeLang,
@@ -326,12 +371,14 @@ export async function getStremioSubtitles(
       } else if (config.aiMode !== 'off') {
         if (primaryCandidates.length > 0 && secondaryCandidates.length === 0) {
           const bestPrimary = primaryCandidates[0];
+          const primaryFbs = pickFallbackSubs(bestPrimary, primaryDirect);
           const dualToken = encodeDualToken({
             primary: toProxyPayload(
               bestPrimary,
               query,
               config,
-              pickFallbackSub(bestPrimary, primaryDirect)
+              primaryFbs[0],
+              primaryFbs.slice(1)
             ),
             primaryLang: lang,
             secondaryLang: nativeLang,
@@ -350,12 +397,14 @@ export async function getStremioSubtitles(
           });
         } else if (primaryCandidates.length === 0 && secondaryCandidates.length > 0) {
           const bestSecondary = secondaryCandidates[0];
+          const secondaryFbs = pickFallbackSubs(bestSecondary, secondaryDirect);
           const dualToken = encodeDualToken({
             secondary: toProxyPayload(
               bestSecondary,
               query,
               config,
-              pickFallbackSub(bestSecondary, secondaryDirect)
+              secondaryFbs[0],
+              secondaryFbs.slice(1)
             ),
             primaryLang: lang,
             secondaryLang: nativeLang,
@@ -396,8 +445,8 @@ export async function getStremioSubtitles(
 
       let url = sub.downloadUrl;
       if (needsProxy) {
-        const fallbackSub = pickFallbackSub(sub, directFallbacks, fbIdx++);
-        const proxyPayload = toProxyPayload(sub, query, config, fallbackSub);
+        const fbs = pickFallbackSubs(sub, directFallbacks, fbIdx++);
+        const proxyPayload = toProxyPayload(sub, query, config, fbs[0], fbs.slice(1));
         url = `${cleanBaseUrl}/sub/${encodeProxyToken(proxyPayload)}.srt${viaSuffix}`;
       }
 
@@ -429,29 +478,40 @@ export async function getStremioSubtitles(
     });
 
     if (langsNeedingAi.length > 0) {
-      let englishSource = filtered.find((s) => s.lang === 'eng');
+      let allSourcePool = filtered.filter((s) => !s.downloadUrl.startsWith('os://'));
+      let englishSource = allSourcePool.find((s) => s.lang === 'eng') || filtered.find((s) => s.lang === 'eng');
       if (!englishSource && !requestedLangs.has('eng')) {
         const engRaw = await fetchRawSubtitles(
           { ...query, languages: ['eng'] },
           { ...config, languages: ['eng'] }
         );
+        const engLive = engRaw.filter((r) => !deadUrlCache.get(r.downloadUrl));
+        const engPool = engLive.length > 0 ? engLive : engRaw;
         const engFiltered = config.includeHearingImpaired
-          ? engRaw
-          : engRaw.filter((r) => !r.hearingImpaired);
+          ? engPool
+          : engPool.filter((r) => !r.hearingImpaired);
         englishSource = engFiltered.find((s) => s.lang === 'eng') || engFiltered[0];
+        allSourcePool = [
+          ...engFiltered.filter((s) => !s.downloadUrl.startsWith('os://')),
+          ...allSourcePool
+        ];
       }
-      const bestSource = englishSource || filtered[0];
+      const bestSource = englishSource || allSourcePool[0] || filtered[0];
 
       for (const targetLang of langsNeedingAi) {
         if (bestSource && bestSource.lang !== targetLang) {
-          const srcDirect = filtered.filter(
-            (s) => s.lang === bestSource.lang && !s.downloadUrl.startsWith('os://')
+          const sameLangDirect = allSourcePool.filter((s) => s.lang === bestSource.lang);
+          const otherLangDirect = allSourcePool.filter(
+            (s) => s.lang !== bestSource.lang && s.lang !== targetLang
           );
+          const srcCandidates = [...sameLangDirect, ...otherLangDirect];
+          const srcFbs = pickFallbackSubs(bestSource, srcCandidates, 0, 4);
           const srcPayload = toProxyPayload(
             bestSource,
             query,
             config,
-            pickFallbackSub(bestSource, srcDirect)
+            srcFbs[0],
+            srcFbs.slice(1)
           );
 
           const translateToken = encodeTranslateToken({

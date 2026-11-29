@@ -14,7 +14,13 @@ import {
   encodeTranslateToken
 } from '../src/config';
 import { toIso639_1, toIso639_2, toSubdlCode, getLanguageName } from '../src/languages';
-import { PersistentSubtitleCache, TTLCache, searchCache, subtitleContentCache } from '../src/cache';
+import {
+  PersistentSubtitleCache,
+  TTLCache,
+  deadUrlCache,
+  searchCache,
+  subtitleContentCache
+} from '../src/cache';
 import {
   assToSrt,
   decodeSubtitleBuffer,
@@ -236,6 +242,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
   beforeEach(() => {
     searchCache.clear();
     subtitleContentCache.clear();
+    deadUrlCache.clear();
   });
 
   afterEach(() => {
@@ -357,6 +364,43 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(res.headers['content-type']).toContain('application/x-subrip');
     expect(res.text).toContain('00:00:01,000 --> 00:00:02,500');
     expect(res.text).toContain('Proxied subtitle line');
+  });
+
+  it('marks HTTP 469 upstream URLs as dead without retrying and falls back through fbs candidates', async () => {
+    let calls469 = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === 'https://subs5.strem.io/file/dead1') {
+        calls469++;
+        return new Response('dead1 subtitle file doesnt exists', { status: 469 });
+      }
+      if (url === 'https://subs5.strem.io/file/dead2') {
+        calls469++;
+        return new Response('dead2 subtitle file doesnt exists', { status: 469 });
+      }
+      if (url === 'https://subs5.strem.io/file/working3') {
+        return new Response('1\n00:00:01,000 --> 00:00:03,000\nRecovered from fbs[0]\n', {
+          status: 200
+        });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const token = encodeProxyToken({
+      u: 'https://subs5.strem.io/file/dead1',
+      f: 'srt',
+      fb: 'https://subs5.strem.io/file/dead2',
+      fbf: 'srt',
+      fbs: [{ u: 'https://subs5.strem.io/file/working3', f: 'srt' }]
+    });
+
+    const res = await request(app).get(`/sub/${token}.srt`);
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('Recovered from fbs[0]');
+    // Each 469 URL is tried only once (never retried) and marked dead
+    expect(calls469).toBe(2);
+    expect(deadUrlCache.get('https://subs5.strem.io/file/dead1')).toBe(true);
+    expect(deadUrlCache.get('https://subs5.strem.io/file/dead2')).toBe(true);
   });
 
   it('translates upstream subtitles on-the-fly via /translate/:token.srt', async () => {

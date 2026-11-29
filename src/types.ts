@@ -75,6 +75,7 @@ export interface ProxyTokenPayload {
   osKey?: string; // OpenSubtitles API key if needed for lazy download
   fb?: string; // fallback direct URL if os:// quota is exhausted
   fbf?: 'srt' | 'vtt' | 'ass' | 'sub' | 'zip'; // fallback format hint
+  fbs?: Array<{ u: string; f?: 'srt' | 'vtt' | 'ass' | 'sub' | 'zip' }>; // additional fallback URLs
   ep?: number; // episode number hint for zip extraction
   se?: number; // season number hint for zip extraction
 }

@@ -1,5 +1,5 @@
 import { ProxyTokenPayload } from '../types';
-import { subtitleContentCache } from '../cache';
+import { deadUrlCache, subtitleContentCache } from '../cache';
 import {
   decodeSubtitleBuffer,
   extractSubtitleFromZip,
@@ -25,6 +25,10 @@ async function downloadAndDecodeSingleUrl(
   }
   const cleanUrl = parsedUrl.toString();
 
+  if (deadUrlCache.get(cleanUrl)) {
+    throw new Error('Upstream subtitle fetch failed with HTTP 469 (cached dead URL)');
+  }
+
   let lastErr: Error | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();
@@ -39,10 +43,13 @@ async function downloadAndDecodeSingleUrl(
       });
 
       if (!res.ok) {
+        if (res.status === 404 || res.status === 410 || res.status === 469) {
+          deadUrlCache.set(cleanUrl, true);
+        }
         const err = new Error(`Upstream subtitle fetch failed with HTTP ${res.status}`);
         if ((res.status === 429 || res.status >= 500) && attempt === 0) {
           lastErr = err;
-          await new Promise((r) => setTimeout(r, 250));
+          await new Promise((r) => setTimeout(r, res.status === 429 ? 650 : 250));
           continue;
         }
         throw err;
@@ -73,7 +80,8 @@ async function downloadAndDecodeSingleUrl(
       lastErr = err instanceof Error ? err : new Error(String(err));
       const isRetryable =
         attempt === 0 &&
-        !lastErr.message.includes('HTTP 40') &&
+        !/HTTP 4(?!29)\d\d/.test(lastErr.message) &&
+        !lastErr.message.includes('cached dead URL') &&
         !lastErr.message.includes('ZIP archive');
       if (isRetryable) {
         await new Promise((r) => setTimeout(r, 250));
@@ -133,17 +141,38 @@ export async function fetchAndNormalizeSubtitle(
       primaryError = err instanceof Error ? err : new Error(String(err));
     }
 
-    if (payload.fb && !payload.fb.startsWith('os://')) {
-      const srt = await downloadAndDecodeSingleUrl(
-        payload.fb,
-        payload.fbf || 'srt',
-        'UTF-8',
-        payload.se,
-        payload.ep,
-        timeoutMs
-      );
-      subtitleContentCache.set(cacheKey, srt);
-      return srt;
+    const fallbackList: Array<{ u: string; f?: string }> = [];
+    const seenUrls = new Set<string>([payload.u]);
+    if (payload.fb && !payload.fb.startsWith('os://') && !seenUrls.has(payload.fb)) {
+      seenUrls.add(payload.fb);
+      fallbackList.push({ u: payload.fb, f: payload.fbf || 'srt' });
+    }
+    if (Array.isArray(payload.fbs)) {
+      for (const item of payload.fbs) {
+        if (item?.u && !item.u.startsWith('os://') && !seenUrls.has(item.u)) {
+          seenUrls.add(item.u);
+          fallbackList.push({ u: item.u, f: item.f || 'srt' });
+        }
+      }
+    }
+
+    for (const fbItem of fallbackList) {
+      try {
+        const srt = await downloadAndDecodeSingleUrl(
+          fbItem.u,
+          fbItem.f || 'srt',
+          'UTF-8',
+          payload.se,
+          payload.ep,
+          timeoutMs
+        );
+        subtitleContentCache.set(cacheKey, srt);
+        return srt;
+      } catch (fbErr) {
+        if (!primaryError) {
+          primaryError = fbErr instanceof Error ? fbErr : new Error(String(fbErr));
+        }
+      }
     }
 
     throw primaryError || new Error('Subtitle fetch failed');

@@ -338,3 +338,4 @@ export const subtitleContentCache = new PersistentSubtitleCache(
   24 * 60 * 60 * 1000,
   subtitleCacheMax
 );
+export const deadUrlCache = new TTLCache<boolean>(6 * 60 * 60 * 1000, 10000);

@@ -1,5 +1,6 @@
 import { RawSubtitleResult, SubtitleQuery } from '../types';
 import { toIso639_1, toIso639_2, toSubdlCode } from '../languages';
+import { searchCache } from '../cache';
 import { metrics } from '../metrics';
 import { scoreReleaseMatch } from './releaseScorer';
 
@@ -113,6 +114,20 @@ export async function searchSubdl(
         hashMatch: false,
         score
       });
+    }
+
+    if (results.length > 0) {
+      const sharedKey = `subdl-shared:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}`;
+      const prev = (searchCache.get(sharedKey) as RawSubtitleResult[] | undefined) || [];
+      const seen = new Set(prev.map((p) => p.downloadUrl));
+      const merged = [...prev];
+      for (const r of results) {
+        if (!seen.has(r.downloadUrl)) {
+          seen.add(r.downloadUrl);
+          merged.push(r);
+        }
+      }
+      searchCache.set(sharedKey, merged);
     }
 
     return results;
