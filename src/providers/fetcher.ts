@@ -8,7 +8,11 @@ import {
   normalizeToSrt
 } from '../subtitleConverter';
 import { resolveOpenSubtitlesDownloadUrl } from './opensubtitles';
-import { searchSubdl, searchSubdlByFilmName } from './subdl';
+import {
+  isSubdlFallbackCoolingDown,
+  searchSubdl,
+  searchSubdlByFilmName
+} from './subdl';
 import { translateSrtContent } from '../ai/multimodal';
 
 interface CachedUrlContext {
@@ -369,14 +373,22 @@ export async function fetchAndNormalizeSubtitle(
       if (subdlResults.length === 0 && cachedCtx.releaseName) {
         const cleanTitle = extractCleanTitleFromRelease(cachedCtx.releaseName);
         if (cleanTitle) {
-          try {
-            subdlResults = await searchSubdlByFilmName(
-              cleanTitle,
-              fallbackSubdlKey,
-              Math.min(timeoutMs, 6000)
-            );
-          } catch {
-            // ignore
+          const titleVariants = Array.from(
+            new Set([cleanTitle, cleanTitle.replace(/\band\b/gi, '&')])
+          );
+          for (const variant of titleVariants) {
+            try {
+              subdlResults = await searchSubdlByFilmName(
+                variant,
+                fallbackSubdlKey,
+                Math.min(timeoutMs, 6000),
+                effectiveSe,
+                effectiveEp
+              );
+              if (subdlResults.length > 0) break;
+            } catch {
+              // ignore
+            }
           }
         }
       }
@@ -452,7 +464,10 @@ export async function fetchAndNormalizeSubtitle(
       }
     }
 
-    deadUrlCache.set(cacheKey, true);
+    if (!isSubdlFallbackCoolingDown()) {
+      // Negative-cache unrecoverable fetch for 2 minutes to absorb client retry bursts without locking out the title
+      deadUrlCache.set(cacheKey, true, 2 * 60 * 1000);
+    }
     throw primaryError || new Error('Subtitle fetch failed');
   })();
 

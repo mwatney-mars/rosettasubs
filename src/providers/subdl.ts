@@ -94,7 +94,7 @@ export async function searchSubdl(
   const t0 = Date.now();
 
   try {
-    const res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
+    let res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
       headers: {
         Accept: 'application/json',
         'User-Agent': 'StremioMultimodalSubtitles/1.0'
@@ -102,9 +102,24 @@ export async function searchSubdl(
       signal: controller.signal
     });
 
+    if (res.status === 429) {
+      await new Promise((r) => setTimeout(r, 850));
+      res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'StremioMultimodalSubtitles/1.0'
+        },
+        signal: controller.signal
+      });
+    }
+
     if (!res.ok) {
-      if (isServerFallbackKey && (res.status === 429 || res.status === 403)) {
-        subdlFallbackCooldownUntil = Date.now() + 15 * 60 * 1000;
+      if (isServerFallbackKey) {
+        if (res.status === 429) {
+          subdlFallbackCooldownUntil = Date.now() + 20 * 1000;
+        } else if (res.status === 403) {
+          subdlFallbackCooldownUntil = Date.now() + 5 * 60 * 1000;
+        }
       }
       metrics.recordProviderCall('subdl', Date.now() - t0, 0, true);
       return [];
@@ -202,12 +217,14 @@ export async function searchSubdl(
 export async function searchSubdlByFilmName(
   filmName: string,
   apiKey?: string,
-  timeoutMs = 6000
+  timeoutMs = 6000,
+  season?: number,
+  episode?: number
 ): Promise<RawSubtitleResult[]> {
   const cleanTitle = filmName.trim();
   if (!apiKey || cleanTitle.length < 3) return [];
 
-  const exactKey = `subdl-film:${cleanTitle.toLowerCase()}`;
+  const exactKey = `subdl-film:${cleanTitle.toLowerCase()}:${season ?? ''}:${episode ?? ''}`;
   const isServerFallbackKey = apiKey === process.env.SUBDL_API_KEY?.trim();
   if (isServerFallbackKey) {
     const cached = searchCache.get(exactKey) as RawSubtitleResult[] | undefined;
@@ -226,7 +243,7 @@ export async function searchSubdlByFilmName(
   const t0 = Date.now();
 
   try {
-    const res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
+    let res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
       headers: {
         Accept: 'application/json',
         'User-Agent': 'StremioMultimodalSubtitles/1.0'
@@ -234,9 +251,24 @@ export async function searchSubdlByFilmName(
       signal: controller.signal
     });
 
+    if (res.status === 429) {
+      await new Promise((r) => setTimeout(r, 850));
+      res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'StremioMultimodalSubtitles/1.0'
+        },
+        signal: controller.signal
+      });
+    }
+
     if (!res.ok) {
-      if (isServerFallbackKey && (res.status === 429 || res.status === 403)) {
-        subdlFallbackCooldownUntil = Date.now() + 15 * 60 * 1000;
+      if (isServerFallbackKey) {
+        if (res.status === 429) {
+          subdlFallbackCooldownUntil = Date.now() + 20 * 1000;
+        } else if (res.status === 403) {
+          subdlFallbackCooldownUntil = Date.now() + 5 * 60 * 1000;
+        }
       }
       metrics.recordProviderCall('subdl', Date.now() - t0, 0, true);
       return [];
@@ -254,6 +286,25 @@ export async function searchSubdlByFilmName(
     for (let i = 0; i < json.subtitles.length; i++) {
       const sub = json.subtitles[i];
       if (!sub.url) continue;
+      if (
+        episode !== undefined &&
+        typeof sub.episode === 'number' &&
+        sub.episode > 0 &&
+        sub.episode !== episode &&
+        !sub.full_season
+      ) {
+        continue;
+      }
+      const combinedName = `${sub.name || ''} ${sub.release_name || ''}`;
+      const epMatch = combinedName.match(/S(\d{1,2})E(\d{1,3})\b/i);
+      if (epMatch && episode !== undefined) {
+        const parsedSe = Number(epMatch[1]);
+        const parsedEp = Number(epMatch[2]);
+        if ((season !== undefined && parsedSe !== season) || parsedEp !== episode) {
+          continue;
+        }
+      }
+
       const cleanUrlPath = sub.url.split('?')[0];
       if (!cleanUrlPath || /\.rar$/i.test(cleanUrlPath)) continue;
 
