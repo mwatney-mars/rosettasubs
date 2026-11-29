@@ -8,7 +8,7 @@ import {
   normalizeToSrt
 } from '../subtitleConverter';
 import { resolveOpenSubtitlesDownloadUrl } from './opensubtitles';
-import { searchSubdl } from './subdl';
+import { searchSubdl, searchSubdlByFilmName } from './subdl';
 import { translateSrtContent } from '../ai/multimodal';
 
 interface CachedUrlContext {
@@ -16,8 +16,22 @@ interface CachedUrlContext {
   season?: number;
   episode?: number;
   lang?: string;
+  releaseName?: string;
   sameLangCandidates: Array<{ u: string; f?: string }>;
   engCandidates: Array<{ u: string; f?: string }>;
+}
+
+function extractCleanTitleFromRelease(releaseName?: string): string | undefined {
+  if (!releaseName) return undefined;
+  const normalized = releaseName
+    .replace(/\.(srt|vtt|ass|ssa|sub|zip)$/i, '')
+    .replace(/[._]+/g, ' ')
+    .trim();
+  const cutoffMatch = normalized.match(
+    /^(.*?)\s+(?:(?:19|20)\d{2}\b|S\d{1,2}E\d{1,3}\b|720p\b|1080p\b|2160p\b|WEBRip\b|WEB-DL\b|WEB\b|BluRay\b|NF\b|AMZN\b|DSNP\b)/i
+  );
+  const title = (cutoffMatch ? cutoffMatch[1] : normalized).trim();
+  return title.length >= 4 ? title : undefined;
 }
 
 function lookupUrlContextInSearchCache(
@@ -28,6 +42,7 @@ function lookupUrlContextInSearchCache(
   let season: number | undefined;
   let episode: number | undefined;
   let detectedLang = hintLang;
+  let releaseName: string | undefined;
   const sameLangCandidates: Array<{ u: string; f?: string }> = [];
   const engCandidates: Array<{ u: string; f?: string }> = [];
 
@@ -42,6 +57,12 @@ function lookupUrlContextInSearchCache(
       if (itemUrl === targetUrl) {
         if (!detectedLang && typeof item.lang === 'string') {
           detectedLang = toIso639_2(item.lang);
+        }
+        if (!releaseName) {
+          const rel = item.releaseName || item.movieReleaseName || item.subtitleFileName;
+          if (typeof rel === 'string' && rel.trim()) {
+            releaseName = rel.trim();
+          }
         }
         if (key.startsWith('raw:')) {
           // raw:<type>:<imdbId>:<season>:<episode>:...
@@ -65,7 +86,7 @@ function lookupUrlContextInSearchCache(
   }
 
   if (!imdbId) {
-    return { sameLangCandidates, engCandidates };
+    return { releaseName, sameLangCandidates, engCandidates };
   }
 
   const targetLangs =
@@ -87,7 +108,13 @@ function lookupUrlContextInSearchCache(
       continue;
     }
 
-    for (const item of val as Array<Partial<RawSubtitleResult> & { url?: string }>) {
+    for (const item of val as Array<Partial<RawSubtitleResult> & { url?: string; movieReleaseName?: string; subtitleFileName?: string }>) {
+      if (!releaseName) {
+        const rel = item.releaseName || item.movieReleaseName || item.subtitleFileName;
+        if (typeof rel === 'string' && rel.trim()) {
+          releaseName = rel.trim();
+        }
+      }
       const u = String(item.downloadUrl || item.url || '');
       if (!u || u.startsWith('os://') || deadUrlCache.get(u)) continue;
       const itemLang = item.lang ? toIso639_2(String(item.lang)) : '';
@@ -109,6 +136,7 @@ function lookupUrlContextInSearchCache(
     season,
     episode,
     lang: detectedLang,
+    releaseName,
     sameLangCandidates,
     engCandidates
   };
@@ -213,6 +241,10 @@ export async function fetchAndNormalizeSubtitle(
   const cached = subtitleContentCache.get(cacheKey);
   if (cached) return cached;
 
+  if (deadUrlCache.get(cacheKey)) {
+    throw new Error('Upstream subtitle fetch failed with HTTP 469 (cached dead URL)');
+  }
+
   const existing = inFlightFetches.get(cacheKey);
   if (existing) return existing;
 
@@ -315,89 +347,97 @@ export async function fetchAndNormalizeSubtitle(
       const rescueLangs =
         targetLang === 'pob' || targetLang === 'por' ? ['pob', 'por'] : [targetLang];
       const queryType = effectiveSe !== undefined || effectiveEp !== undefined ? 'series' : 'movie';
+      const combinedQueryLangs = Array.from(new Set([...rescueLangs, 'eng']));
+      let subdlResults: RawSubtitleResult[] = [];
       try {
-        const subdlResults = await searchSubdl(
+        subdlResults = await searchSubdl(
           {
             type: queryType,
             imdbId: effectiveImdbId,
             season: effectiveSe,
             episode: effectiveEp,
-            languages: rescueLangs
+            languages: combinedQueryLangs
           },
           fallbackSubdlKey,
           Math.min(timeoutMs, 6000)
         );
-        const rescueCandidates = subdlResults
-          .filter((r) => rescueLangs.includes(r.lang) && !seenUrls.has(r.downloadUrl))
-          .slice(0, 4);
-        for (const cand of rescueCandidates) {
-          if (seenUrls.has(cand.downloadUrl)) continue;
-          seenUrls.add(cand.downloadUrl);
-          try {
-            const srt = await downloadAndDecodeSingleUrl(
-              cand.downloadUrl,
-              cand.format,
-              'UTF-8',
-              effectiveSe,
-              effectiveEp,
-              timeoutMs
-            );
-            subtitleContentCache.set(cacheKey, srt);
-            return srt;
-          } catch {
-            // try next SubDL rescue candidate
-          }
-        }
       } catch {
         // ignore SubDL rescue error
       }
 
-      // If targetLang !== 'eng' and all native-language files are dead/missing on both OSv3 and SubDL,
-      // rescue via English (from searchCache or SubDL) and auto-translate to targetLang
-      if (targetLang !== 'eng') {
-        const engPool: Array<{ u: string; f?: string }> = [
-          ...cachedCtx.engCandidates.slice(0, 2)
-        ];
-        try {
-          const engSubdl = await searchSubdl(
-            {
-              type: queryType,
-              imdbId: effectiveImdbId,
-              season: effectiveSe,
-              episode: effectiveEp,
-              languages: ['eng']
-            },
-            fallbackSubdlKey,
-            Math.min(timeoutMs, 6000)
-          );
-          for (const r of engSubdl.slice(0, 3)) {
-            if (!seenUrls.has(r.downloadUrl)) {
-              engPool.push({ u: r.downloadUrl, f: r.format });
-            }
+      // If imdbId + season/episode returned 0 results and we have a release title (e.g. anthology docuseries like Untold), try film_name once
+      if (subdlResults.length === 0 && cachedCtx.releaseName) {
+        const cleanTitle = extractCleanTitleFromRelease(cachedCtx.releaseName);
+        if (cleanTitle) {
+          try {
+            subdlResults = await searchSubdlByFilmName(
+              cleanTitle,
+              fallbackSubdlKey,
+              Math.min(timeoutMs, 6000)
+            );
+          } catch {
+            // ignore
           }
+        }
+      }
+
+      const rescueCandidates = subdlResults
+        .filter((r) => rescueLangs.includes(r.lang) && !seenUrls.has(r.downloadUrl))
+        .slice(0, 4);
+      for (const cand of rescueCandidates) {
+        if (seenUrls.has(cand.downloadUrl)) continue;
+        seenUrls.add(cand.downloadUrl);
+        try {
+          const srt = await downloadAndDecodeSingleUrl(
+            cand.downloadUrl,
+            cand.format,
+            'UTF-8',
+            effectiveSe,
+            effectiveEp,
+            timeoutMs
+          );
+          subtitleContentCache.set(cacheKey, srt);
+          return srt;
         } catch {
-          // ignore
+          // try next SubDL rescue candidate
+        }
+      }
+
+      // If targetLang !== 'eng' (or allowAnyLangRescue is set for /translate) and all native-language files are dead/missing,
+      // rescue via English or any available SubDL subtitle and auto-translate if needed
+      if (targetLang !== 'eng' || options?.allowAnyLangRescue) {
+        const crossLangPool: Array<{ u: string; f?: string; lang: string }> = [
+          ...cachedCtx.engCandidates.slice(0, 2).map((c) => ({ ...c, lang: 'eng' }))
+        ];
+        const engSubdl = subdlResults.filter((r) => r.lang === 'eng');
+        const otherSubdl = subdlResults.filter(
+          (r) => r.lang !== 'eng' && !rescueLangs.includes(r.lang)
+        );
+        for (const r of [...engSubdl, ...otherSubdl].slice(0, 3)) {
+          if (!seenUrls.has(r.downloadUrl)) {
+            crossLangPool.push({ u: r.downloadUrl, f: r.format, lang: r.lang });
+          }
         }
 
-        for (const engCand of engPool) {
-          if (seenUrls.has(engCand.u)) continue;
-          seenUrls.add(engCand.u);
+        for (const cand of crossLangPool) {
+          if (seenUrls.has(cand.u)) continue;
+          seenUrls.add(cand.u);
           try {
-            const engSrt = await downloadAndDecodeSingleUrl(
-              engCand.u,
-              engCand.f || 'srt',
+            const rawSrt = await downloadAndDecodeSingleUrl(
+              cand.u,
+              cand.f || 'srt',
               'UTF-8',
               effectiveSe,
               effectiveEp,
               timeoutMs
             );
-            if (options?.allowAnyLangRescue) {
-              subtitleContentCache.set(cacheKey, engSrt);
-              return engSrt;
+            if (options?.allowAnyLangRescue || cand.lang === targetLang) {
+              subtitleContentCache.set(cacheKey, rawSrt);
+              return rawSrt;
             }
             const translated = await translateSrtContent({
-              srtContent: engSrt,
-              fromLang: 'eng',
+              srtContent: rawSrt,
+              fromLang: cand.lang,
               toLang: targetLang,
               aiProvider: 'gemini'
             });
@@ -406,12 +446,13 @@ export async function fetchAndNormalizeSubtitle(
               return translated;
             }
           } catch {
-            // try next English candidate
+            // try next candidate
           }
         }
       }
     }
 
+    deadUrlCache.set(cacheKey, true);
     throw primaryError || new Error('Subtitle fetch failed');
   })();
 
