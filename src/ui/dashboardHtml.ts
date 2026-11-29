@@ -229,6 +229,13 @@ export function renderDashboardPage(): string {
       background: var(--bar-current);
     }
 
+    .bar-seg-error {
+      width: 100%;
+      background: var(--negative);
+      min-height: 2px;
+      flex-shrink: 0;
+    }
+
     .bar-seg-render {
       width: 100%;
       background: var(--accent);
@@ -503,6 +510,7 @@ export function renderDashboardPage(): string {
             <span class="chart-legend">
               <span class="legend-item"><span class="legend-swatch" style="background: var(--bar-current)"></span>Direct</span>
               <span class="legend-item"><span class="legend-swatch" style="background: var(--accent)"></span>Render</span>
+              <span class="legend-item"><span class="legend-swatch" style="background: var(--negative)"></span>Errors</span>
             </span>
             <span id="statusSummary" class="meta-status"></span>
           </span>
@@ -759,11 +767,22 @@ export function renderDashboardPage(): string {
           col.className = 'bar-col' + (isCurrent ? ' current' : '');
           const pct = b.requests === 0 ? 2 : Math.max(6, Math.round((b.requests / maxReq) * 100));
           col.style.height = pct + '%';
+          const errReqs = b.errors || 0;
           const renderReqs = b.renderRequests || 0;
-          if (renderReqs > 0 && b.requests > 0) {
+          let usedPct = 0;
+          if (errReqs > 0 && b.requests > 0) {
+            const errSeg = document.createElement('div');
+            errSeg.className = 'bar-seg-error';
+            const errPct = Math.min(100, Math.max(12, Math.round((errReqs / b.requests) * 100)));
+            errSeg.style.height = errPct + '%';
+            usedPct += errPct;
+            col.appendChild(errSeg);
+          }
+          if (renderReqs > 0 && b.requests > 0 && usedPct < 100) {
             const renderSeg = document.createElement('div');
             renderSeg.className = 'bar-seg-render';
-            const renderPct = Math.min(100, Math.max(12, Math.round((renderReqs / b.requests) * 100)));
+            const rawRenderPct = Math.max(12, Math.round((renderReqs / b.requests) * 100));
+            const renderPct = Math.min(100 - usedPct, rawRenderPct);
             renderSeg.style.height = renderPct + '%';
             col.appendChild(renderSeg);
           }
@@ -777,7 +796,9 @@ export function renderDashboardPage(): string {
             directReqs +
             ' direct, ' +
             renderReqs +
-            ' via Render • ' +
+            ' via Render, ' +
+            errReqs +
+            ' err • ' +
             fmtBytes(b.bytesSent) +
             ', ' +
             b.uniqueUsers +

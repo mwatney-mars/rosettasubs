@@ -34,6 +34,7 @@ export interface MinuteBucket {
   minute: number; // Math.floor(Date.now() / 60000)
   requests: number;
   renderRequests: number;
+  errors: number;
   bytesSent: number;
   users: Set<string>;
 }
@@ -90,7 +91,17 @@ interface PersistedMetrics {
   recentEvents?: RecentRequestEvent[];
   recentErrors?: RecentRequestEvent[];
   minuteBuckets?: Array<
-    [number, { minute: number; requests: number; renderRequests: number; bytesSent: number; users: string[] }]
+    [
+      number,
+      {
+        minute: number;
+        requests: number;
+        renderRequests: number;
+        errors?: number;
+        bytesSent: number;
+        users: string[];
+      }
+    ]
   >;
 }
 
@@ -298,6 +309,7 @@ class MetricsCollector {
         this.recentErrors = data.recentEvents.filter((e) => e.status >= 400).slice(0, 200);
       }
       if (Array.isArray(data.minuteBuckets)) {
+        const hasPersistedErrors = data.minuteBuckets.some(([, v]) => typeof v.errors === 'number');
         this.minuteBuckets = new Map(
           data.minuteBuckets.map(([k, v]) => [
             k,
@@ -305,11 +317,23 @@ class MetricsCollector {
               minute: v.minute,
               requests: v.requests || 0,
               renderRequests: v.renderRequests || 0,
+              errors: v.errors || 0,
               bytesSent: v.bytesSent || 0,
               users: new Set(Array.isArray(v.users) ? v.users : [])
             }
           ])
         );
+        if (!hasPersistedErrors && this.recentErrors.length > 0) {
+          for (const errEv of this.recentErrors) {
+            const tsMs = Date.parse(errEv.ts);
+            if (Number.isNaN(tsMs)) continue;
+            const m = Math.floor(tsMs / 60000);
+            const b = this.minuteBuckets.get(m);
+            if (b) {
+              b.errors = Math.min(b.requests, b.errors + 1);
+            }
+          }
+        }
       }
     } catch {
       // Ignore corrupt or missing file
@@ -345,6 +369,7 @@ class MetricsCollector {
             minute: b.minute,
             requests: b.requests,
             renderRequests: b.renderRequests,
+            errors: b.errors,
             bytesSent: b.bytesSent,
             users: Array.from(b.users)
           }
@@ -426,7 +451,14 @@ class MetricsCollector {
     const curMin = Math.floor(now / 60000);
     let bucket = this.minuteBuckets.get(curMin);
     if (!bucket) {
-      bucket = { minute: curMin, requests: 0, renderRequests: 0, bytesSent: 0, users: new Set() };
+      bucket = {
+        minute: curMin,
+        requests: 0,
+        renderRequests: 0,
+        errors: 0,
+        bytesSent: 0,
+        users: new Set()
+      };
       this.minuteBuckets.set(curMin, bucket);
       if (this.minuteBuckets.size > 120) {
         const oldestMin = this.minuteBuckets.keys().next().value;
@@ -435,6 +467,7 @@ class MetricsCollector {
     }
     bucket.requests++;
     if (viaRender) bucket.renderRequests++;
+    if (status >= 400) bucket.errors++;
     bucket.bytesSent += bytesSent;
     bucket.users.add(clientHash);
 
@@ -555,6 +588,7 @@ class MetricsCollector {
       label: string;
       requests: number;
       renderRequests: number;
+      errors: number;
       bytesSent: number;
       uniqueUsers: number;
     }> = [];
@@ -572,6 +606,7 @@ class MetricsCollector {
         label: `${hh}:${mm}`,
         requests: b ? b.requests : 0,
         renderRequests: b ? b.renderRequests : 0,
+        errors: b ? b.errors : 0,
         bytesSent: b ? b.bytesSent : 0,
         uniqueUsers: b ? b.users.size : 0
       });
