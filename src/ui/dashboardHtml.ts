@@ -545,6 +545,13 @@ export function renderDashboardPage(): string {
     <div class="bottom-grid">
       <div class="side-stack">
         <div class="card">
+          <h2>
+            <span>Star clicks</span>
+            <span id="starSummary" class="meta-status">0 total</span>
+          </h2>
+          <div id="starPills" class="rank-list"></div>
+        </div>
+        <div class="card">
           <h2>Translation engines</h2>
           <div id="translationPills" class="rank-list"></div>
         </div>
@@ -663,6 +670,13 @@ export function renderDashboardPage(): string {
       wyzie: 'Wyzie API',
       opensubtitles: 'OpenSubtitles REST',
       subdl: 'SubDL API'
+    };
+
+    const STAR_LABELS = {
+      pre: '★ Give it a star (pre-install)',
+      post: '★ Star CTA (post-install)',
+      topbar: '★ Topbar star badge',
+      github: '★ GitHub repository'
     };
 
     let showErrorsOnly = false;
@@ -833,6 +847,28 @@ export function renderDashboardPage(): string {
             '<td class="num">' + errCell + '</td>';
           routeBody.appendChild(tr);
         });
+
+        const starPills = document.getElementById('starPills');
+        if (d.starClicks && starPills) {
+          const bySrc = d.starClicks.bySource || {};
+          document.getElementById('starSummary').textContent =
+            (d.starClicks.total || 0).toLocaleString() +
+            ' clicks • ' +
+            (d.starClicks.uniqueUsers || 0).toLocaleString() +
+            ' users';
+          starPills.innerHTML = Object.entries(STAR_LABELS)
+            .map(([k, label]) => {
+              const cnt = bySrc[k] || 0;
+              return (
+                '<div class="rank-row"><span>' +
+                label +
+                '</span><strong>' +
+                cnt.toLocaleString() +
+                '</strong></div>'
+              );
+            })
+            .join('');
+        }
 
         const trPills = document.getElementById('translationPills');
         if (d.translations) {

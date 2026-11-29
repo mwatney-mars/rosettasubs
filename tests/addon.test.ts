@@ -725,10 +725,16 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(lanDashboard.status).toBe(200);
     expect(lanDashboard.text).toContain('RosettaSubs Observability');
 
+    const starClickRes = await request(app).get('/go/star?src=pre');
+    expect(starClickRes.status).toBe(302);
+    expect(starClickRes.headers.location).toBe('https://stremio-addons.net/addons/rosettasubs');
+
     const lanStats = await request(app).get('/api/stats');
     expect(lanStats.status).toBe(200);
     expect(lanStats.body.traffic.totalRequests).toBeGreaterThan(0);
     expect(lanStats.body.users.totalUnique).toBeGreaterThan(0);
+    expect(lanStats.body.starClicks.total).toBeGreaterThanOrEqual(1);
+    expect(lanStats.body.starClicks.bySource.pre).toBeGreaterThanOrEqual(1);
 
     const publicBlocked = await request(app)
       .get('/api/stats')

@@ -74,6 +74,8 @@ export interface UpstreamProviderMetrics {
   totalMs: number;
 }
 
+export type StarClickSource = 'pre' | 'post' | 'topbar' | 'github';
+
 interface PersistedMetrics {
   startedAt: number;
   totalRequests: number;
@@ -85,6 +87,8 @@ interface PersistedMetrics {
   byStatus: Record<'2xx' | '3xx' | '4xx' | '5xx', number>;
   translationStats?: Record<TranslationEngineName, TranslationEngineMetrics>;
   providerStats?: Record<UpstreamProviderMetricName, UpstreamProviderMetrics>;
+  starClicksBySource?: Record<StarClickSource, number>;
+  starClickUsers?: string[];
   users: Array<[string, UserRecord]>;
   topLanguages: Array<[string, number]>;
   topMedia: Array<[string, { imdbId: string; type: string; count: number; lastSeen: number }]>;
@@ -157,7 +161,9 @@ function createEmptyProviderMap(): Record<UpstreamProviderMetricName, UpstreamPr
 
 export function classifyRoute(reqPath: string): RouteCategory {
   if (reqPath.endsWith('/manifest.json')) return 'manifest';
-  if (reqPath === '/' || reqPath.endsWith('/configure')) return 'configure';
+  if (reqPath === '/' || reqPath.endsWith('/configure') || reqPath.startsWith('/go/')) {
+    return 'configure';
+  }
   if (reqPath.includes('/subtitles/')) return 'subtitles';
   if (reqPath.startsWith('/sub/')) return 'subProxy';
   if (reqPath.startsWith('/translate/')) return 'translate';
@@ -224,6 +230,13 @@ class MetricsCollector {
     createEmptyTranslationMap();
   private providerStats: Record<UpstreamProviderMetricName, UpstreamProviderMetrics> =
     createEmptyProviderMap();
+  private starClicksBySource: Record<StarClickSource, number> = {
+    pre: 0,
+    post: 0,
+    topbar: 0,
+    github: 0
+  };
+  private starClickUsers = new Set<string>();
   private users = new Map<string, UserRecord>();
   private topLanguages = new Map<string, number>();
   private topMedia = new Map<
@@ -290,6 +303,15 @@ class MetricsCollector {
             this.providerStats[p] = { ...this.providerStats[p], ...data.providerStats[p] };
           }
         }
+      }
+      if (data.starClicksBySource) {
+        this.starClicksBySource = {
+          ...this.starClicksBySource,
+          ...data.starClicksBySource
+        };
+      }
+      if (Array.isArray(data.starClickUsers)) {
+        this.starClickUsers = new Set(data.starClickUsers);
       }
       if (Array.isArray(data.users)) {
         this.users = new Map(data.users.slice(-25000));
@@ -358,6 +380,8 @@ class MetricsCollector {
         byStatus: this.byStatus,
         translationStats: this.translationStats,
         providerStats: this.providerStats,
+        starClicksBySource: this.starClicksBySource,
+        starClickUsers: Array.from(this.starClickUsers),
         users: Array.from(this.users.entries()).slice(-25000),
         topLanguages: Array.from(this.topLanguages.entries()),
         topMedia: Array.from(this.topMedia.entries()).slice(-1000),
@@ -532,6 +556,18 @@ class MetricsCollector {
     this.dirty = true;
   }
 
+  public recordStarClick(req: Request, rawSource?: string): StarClickSource {
+    const src: StarClickSource =
+      rawSource === 'post' || rawSource === 'topbar' || rawSource === 'github'
+        ? rawSource
+        : 'pre';
+    this.starClicksBySource[src] = (this.starClicksBySource[src] || 0) + 1;
+    const { clientHash } = extractClientHashAndCountry(req);
+    this.starClickUsers.add(clientHash);
+    this.dirty = true;
+    return src;
+  }
+
   public recordSubtitleQuery(type: string, imdbId: string, languages: string[]): void {
     for (const lang of languages) {
       this.topLanguages.set(lang, (this.topLanguages.get(lang) || 0) + 1);
@@ -682,6 +718,15 @@ class MetricsCollector {
       },
       translations: this.translationStats,
       providers: this.providerStats,
+      starClicks: {
+        total:
+          this.starClicksBySource.pre +
+          this.starClicksBySource.post +
+          this.starClicksBySource.topbar +
+          this.starClicksBySource.github,
+        uniqueUsers: this.starClickUsers.size,
+        bySource: this.starClicksBySource
+      },
       render: {
         redirectRequests: this.renderRedirectRequests,
         redirectRequests60m: timeline60m.reduce((s, x) => s + x.renderRequests, 0),

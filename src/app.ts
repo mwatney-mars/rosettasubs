@@ -251,6 +251,18 @@ export function createApp() {
     res.send(renderConfigurePage(config, baseUrl));
   });
 
+  app.get('/go/star', (req: Request, res: Response) => {
+    const srcRaw = typeof req.query.src === 'string' ? req.query.src : 'pre';
+    const src = metrics.recordStarClick(req, srcRaw);
+    const target =
+      src === 'github'
+        ? 'https://github.com/mwatney-mars/rosettasubs'
+        : 'https://stremio-addons.net/addons/rosettasubs';
+    logEvent(`[STAR-CLICK] src=${src} -> ${target}`);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.redirect(302, target);
+  });
+
   app.get(
     ['/manifest.json', '/:config/manifest.json', '/*/manifest.json'],
     (req: Request, res: Response) => {

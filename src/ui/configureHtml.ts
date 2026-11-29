@@ -6,8 +6,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
   const languagesJson = JSON.stringify(LANGUAGES).replace(/</g, '\\u003c');
   const supportUrl =
     process.env.SUPPORT_URL || 'https://github.com/sponsors/mwatney-mars';
-  const addonsDirectoryUrl = 'https://stremio-addons.net/addons/rosettasubs';
-  const githubRepoUrl = 'https://github.com/mwatney-mars/rosettasubs';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -937,7 +935,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       </div>
       <div class="topbar-meta">
         <span>org.stremio.rosettasubs • v1.1.4</span>
-        <a class="topbar-star-pill" href="${addonsDirectoryUrl}" target="_blank" rel="noopener noreferrer">★ Star on Stremio Addons</a>
+        <a class="topbar-star-pill" href="/go/star?src=topbar" target="_blank" rel="noopener noreferrer">★ Star on Stremio Addons</a>
         <a class="topbar-link" href="${supportUrl}" target="_blank" rel="noopener noreferrer">Sponsor</a>
       </div>
     </nav>
@@ -1176,7 +1174,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
         <div id="preInstallStarRow" class="pre-install-star">
           <span> Listed on Stremio Addons</span>
-          <a href="${addonsDirectoryUrl}" target="_blank" rel="noopener noreferrer">★ Give it a star &nearr;</a>
+          <a href="/go/star?src=pre" target="_blank" rel="noopener noreferrer">★ Give it a star &nearr;</a>
         </div>
 
         <div id="starCalloutCard" class="star-callout" role="status" aria-live="polite">
@@ -1185,12 +1183,12 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
             <span id="starCalloutHeadline">Add-on ready in Stremio!</span>
           </div>
           <p class="star-callout-desc">Help other Stremio users find RosettaSubs — it takes 2 seconds to star it on the community directory:</p>
-          <a class="btn-star" href="${addonsDirectoryUrl}" target="_blank" rel="noopener noreferrer">
+          <a class="btn-star" href="/go/star?src=post" target="_blank" rel="noopener noreferrer">
             <span>★ Star RosettaSubs on Stremio Addons</span>
           </a>
           <div class="star-sub-links">
             <span>Free &amp; open-source</span>
-            <a href="${githubRepoUrl}" target="_blank" rel="noopener noreferrer">★ Star on GitHub &nearr;</a>
+            <a href="/go/star?src=github" target="_blank" rel="noopener noreferrer">★ Star on GitHub &nearr;</a>
           </div>
         </div>
       </div>
