@@ -130,6 +130,9 @@ export function createApp() {
     if (
       req.path === '/health' ||
       req.path === '/logo.svg' ||
+      req.path === '/logo.png' ||
+      req.path === '/icon.png' ||
+      req.path === '/apple-touch-icon.png' ||
       req.path === '/robots.txt' ||
       req.path === '/favicon.ico' ||
       req.path.startsWith('/stats') ||
@@ -151,8 +154,9 @@ export function createApp() {
         bytesReceived: reqBytes
       });
       const ua = req.headers['user-agent'] || '-';
+      const compactUrl = req.originalUrl.replace(/^\/eyJ[A-Za-z0-9+/=_-]{20,}(?=\/)/, '/<cfg>');
       const shortPath =
-        req.originalUrl.length > 140 ? `${req.originalUrl.slice(0, 140)}...` : req.originalUrl;
+        compactUrl.length > 140 ? `${compactUrl.slice(0, 140)}...` : compactUrl;
       logEvent(
         `[HTTP] ${req.method} ${shortPath} -> ${res.statusCode} (${durationMs}ms) ua="${ua}"`
       );
@@ -195,19 +199,29 @@ export function createApp() {
     res.json(metrics.snapshot());
   });
 
-  app.get('/logo.svg', (_req: Request, res: Response) => {
+  app.get(['/logo.svg', '/:config/logo.svg'], (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.send(LOGO_SVG);
   });
 
-  app.get(['/logo.png', '/icon.png', '/apple-touch-icon.png'], (_req: Request, res: Response) => {
-    res.setHeader('Content-Type', 'image/png');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-    res.send(LOGO_PNG);
-  });
+  app.get(
+    [
+      '/logo.png',
+      '/icon.png',
+      '/apple-touch-icon.png',
+      '/:config/logo.png',
+      '/:config/icon.png',
+      '/:config/apple-touch-icon.png'
+    ],
+    (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(LOGO_PNG);
+    }
+  );
 
-  app.get('/favicon.ico', (_req: Request, res: Response) => {
+  app.get(['/favicon.ico', '/:config/favicon.ico'], (_req: Request, res: Response) => {
     res.redirect(301, '/logo.svg');
   });
 

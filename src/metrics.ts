@@ -417,8 +417,15 @@ class MetricsCollector {
     if (
       req.path === '/health' ||
       req.path === '/logo.svg' ||
+      req.path === '/logo.png' ||
+      req.path === '/icon.png' ||
+      req.path === '/apple-touch-icon.png' ||
       req.path === '/robots.txt' ||
       req.path === '/favicon.ico' ||
+      req.path.endsWith('/logo.svg') ||
+      req.path.endsWith('/logo.png') ||
+      req.path.endsWith('/icon.png') ||
+      req.path.endsWith('/favicon.ico') ||
       req.path.startsWith('/stats') ||
       req.path.startsWith('/api/stats')
     ) {
@@ -500,8 +507,9 @@ class MetricsCollector {
       this.recentLatencies.shift();
     }
 
+    const compactUrl = req.originalUrl.replace(/^\/eyJ[A-Za-z0-9+/=_-]{20,}(?=\/)/, '/<cfg>');
     const shortPath =
-      req.originalUrl.length > 180 ? `${req.originalUrl.slice(0, 180)}...` : req.originalUrl;
+      compactUrl.length > 180 ? `${compactUrl.slice(0, 180)}...` : compactUrl;
     const ev: RecentRequestEvent = {
       ts: new Date(now).toISOString(),
       method: req.method,
