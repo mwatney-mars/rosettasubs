@@ -164,9 +164,15 @@ export async function fetchRawSubtitles(
     }
   }
 
-  // Only consume server-level fallback SUBDL_API_KEY during search if primary providers returned 0 live results
+  // Only consume server-level fallback SUBDL_API_KEY during search if primary providers returned 0 live results for requested languages
+  const requestedSet = new Set(query.languages);
+  if (requestedSet.has('pob') || requestedSet.has('por')) {
+    requestedSet.add('pob');
+    requestedSet.add('por');
+  }
+  const hasRequestedLiveResult = combined.some((sub) => requestedSet.has(sub.lang));
   if (
-    combined.length === 0 &&
+    !hasRequestedLiveResult &&
     !userSubdlKey &&
     fallbackSubdlKey &&
     config.providers.includes('subdl')
@@ -289,8 +295,7 @@ export async function getStremioSubtitles(
 
   const rawResults = await fetchRawSubtitles(effectiveQuery, config);
 
-  const liveResults = rawResults.filter((r) => !deadUrlCache.get(r.downloadUrl));
-  const activePool = liveResults.length > 0 ? liveResults : rawResults;
+  const activePool = rawResults.filter((r) => !deadUrlCache.get(r.downloadUrl));
 
   const filtered = config.includeHearingImpaired
     ? activePool

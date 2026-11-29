@@ -858,6 +858,16 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(subRes.status).toBe(200);
       expect(subRes.text).toContain('Rescued from SubDL fallback!');
       expect(subdlApiCalls).toBe(1);
+
+      // Even a legacy token without payload.id recovers context from searchCache and rescues via SubDL
+      const legacyToken = encodeProxyToken({
+        u: 'https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1924200010',
+        f: 'srt'
+      });
+      subtitleContentCache.clear();
+      const legacyRes = await request(app).get(`/sub/${legacyToken}.srt`);
+      expect(legacyRes.status).toBe(200);
+      expect(legacyRes.text).toContain('Rescued from SubDL fallback!');
     } finally {
       delete process.env.SUBDL_API_KEY;
     }

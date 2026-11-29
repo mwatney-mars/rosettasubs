@@ -11,8 +11,11 @@ interface SubdlSubtitleItem {
   language?: string;
   url?: string;
   hi?: boolean;
-  season?: number;
-  episode?: number;
+  season?: number | null;
+  episode?: number | null;
+  episode_from?: number | null;
+  episode_end?: number | null;
+  full_season?: boolean;
 }
 
 interface SubdlResponse {
@@ -126,6 +129,24 @@ export async function searchSubdl(
       let score = 82 - Math.min(langIdx, 30);
       score += scoreReleaseMatch(query.filename, releaseName);
 
+      if (query.type === 'series' && query.episode !== undefined) {
+        if (sub.episode === query.episode) {
+          score += 20;
+        } else if (typeof sub.episode === 'number' && sub.episode !== query.episode && !sub.episode_end) {
+          score -= 35;
+        }
+        const combinedName = `${sub.name || ''} ${sub.release_name || ''}`;
+        const epMatch = combinedName.match(/S\d{1,2}E(\d{1,3})\b/i);
+        if (epMatch) {
+          const parsedEp = Number(epMatch[1]);
+          if (parsedEp === query.episode) {
+            score += 15;
+          } else {
+            score -= 40;
+          }
+        }
+      }
+
       results.push({
         id: `subdl-${i}-${lang}`,
         provider: 'subdl',
@@ -140,6 +161,8 @@ export async function searchSubdl(
         score
       });
     }
+
+    results.sort((a, b) => b.score - a.score);
 
     if (results.length > 0) {
       const sharedKey = `subdl-shared:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}`;

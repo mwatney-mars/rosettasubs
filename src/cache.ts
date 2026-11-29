@@ -69,6 +69,17 @@ export class TTLCache<T> {
     this.misses = 0;
   }
 
+  entries(): Array<[string, T]> {
+    const now = Date.now();
+    const result: Array<[string, T]> = [];
+    for (const [k, entry] of this.store.entries()) {
+      if (entry.expiresAt > now) {
+        result.push([k, entry.value]);
+      }
+    }
+    return result;
+  }
+
   stats(): CacheStats {
     return {
       size: this.store.size,

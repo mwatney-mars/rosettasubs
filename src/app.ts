@@ -360,7 +360,14 @@ export function createApp() {
     let job = inFlightJobs.get(cacheKey);
     if (!job) {
       job = (async () => {
-        const sourceSrt = await fetchAndNormalizeSubtitle(payload.src);
+        const sourceSrt = await fetchAndNormalizeSubtitle(
+          {
+            ...payload.src,
+            l: payload.src.l || payload.fromLang
+          },
+          12000,
+          { allowAnyLangRescue: true }
+        );
         const translatedSrt = await translateSrtContent({
           srtContent: sourceSrt,
           fromLang: payload.fromLang,
@@ -444,11 +451,20 @@ export function createApp() {
 
         if (payload.primary && payload.secondary) {
           [primarySrt, secondarySrt] = await Promise.all([
-            fetchAndNormalizeSubtitle(payload.primary),
-            fetchAndNormalizeSubtitle(payload.secondary)
+            fetchAndNormalizeSubtitle({
+              ...payload.primary,
+              l: payload.primary.l || payload.primaryLang
+            }),
+            fetchAndNormalizeSubtitle({
+              ...payload.secondary,
+              l: payload.secondary.l || payload.secondaryLang
+            })
           ]);
         } else if (payload.primary) {
-          primarySrt = await fetchAndNormalizeSubtitle(payload.primary);
+          primarySrt = await fetchAndNormalizeSubtitle({
+            ...payload.primary,
+            l: payload.primary.l || payload.primaryLang
+          });
           secondarySrt = await translateSrtContent({
             srtContent: primarySrt,
             fromLang: payload.primaryLang,
@@ -459,7 +475,10 @@ export function createApp() {
             baseUrl: payload.aiBaseUrl
           });
         } else if (payload.secondary) {
-          secondarySrt = await fetchAndNormalizeSubtitle(payload.secondary);
+          secondarySrt = await fetchAndNormalizeSubtitle({
+            ...payload.secondary,
+            l: payload.secondary.l || payload.secondaryLang
+          });
           primarySrt = await translateSrtContent({
             srtContent: secondarySrt,
             fromLang: payload.secondaryLang,
