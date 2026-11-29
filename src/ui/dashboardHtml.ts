@@ -170,12 +170,18 @@ export function renderDashboardPage(): string {
     /* Main Chart + Route Table */
     .main-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1.85fr) minmax(320px, 1fr);
+      grid-template-columns: minmax(0, 1.35fr) minmax(460px, 1fr);
       gap: 16px;
       margin-bottom: 16px;
+      align-items: stretch;
     }
 
-    @media (max-width: 1080px) {
+    .card-chart {
+      display: flex;
+      flex-direction: column;
+    }
+
+    @media (max-width: 1120px) {
       .main-grid {
         grid-template-columns: minmax(0, 1fr);
       }
@@ -198,7 +204,8 @@ export function renderDashboardPage(): string {
       display: flex;
       align-items: flex-end;
       gap: clamp(2px, 0.35vw, 4px);
-      height: clamp(160px, 26vh, 260px);
+      flex: 1 1 auto;
+      min-height: 210px;
       padding-top: 16px;
       border-bottom: 1px solid var(--hairline);
       background-image: linear-gradient(to bottom, var(--hairline) 1px, transparent 1px);
@@ -320,9 +327,19 @@ export function renderDashboardPage(): string {
     th, td {
       text-align: left;
       height: 36px;
-      padding: 0 8px;
+      padding: 0 6px;
       border-bottom: 1px solid var(--hairline);
       white-space: nowrap;
+    }
+
+    th:first-child,
+    td:first-child {
+      padding-left: 0;
+    }
+
+    th:last-child,
+    td:last-child {
+      padding-right: 0;
     }
 
     th.path-col,
@@ -479,7 +496,7 @@ export function renderDashboardPage(): string {
     </div>
 
     <div class="main-grid">
-      <div class="card">
+      <div class="card card-chart">
         <h2>
           <span>Requests per minute (last 60 minutes)</span>
           <span class="chart-meta">
@@ -620,7 +637,7 @@ export function renderDashboardPage(): string {
       dual: 'Dual track (/dual)',
       translate: 'AI translate (/translate)',
       configure: 'Configure (/configure)',
-      manifest: 'Manifest (/manifest.json)',
+      manifest: 'Manifest (/manifest)',
       transcribe: 'Transcribe (/api)',
       other: 'Other (404)'
     };
