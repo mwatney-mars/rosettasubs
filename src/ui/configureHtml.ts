@@ -128,7 +128,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       border-color: var(--accent);
     }
 
-    .ui-lang-select {
+    select.ui-lang-select {
       height: 28px;
       padding: 0 8px;
       border-radius: 6px;
@@ -141,7 +141,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       cursor: pointer;
     }
 
-    .ui-lang-select:hover {
+    select.ui-lang-select:hover {
       border-color: var(--hairline-strong);
       color: var(--text);
     }
@@ -2219,7 +2219,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const uiLangSelect = document.getElementById('uiLangSelect');
 
     const hasEncodedUrlToken = Boolean(
-      window.location.pathname.replace(/\/configure\/?$/, '').replace(/^\/+|\/+$/g, '')
+      window.location.pathname.replace(/\\/configure\\/?$/, '').replace(/^\\/+|\\/+$/g, '')
     );
     const initialLangList = Array.isArray(INITIAL_CONFIG.languages) && INITIAL_CONFIG.languages.length
       ? INITIAL_CONFIG.languages.slice()
@@ -2369,10 +2369,21 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
     if (uiLangSelect) {
       uiLangSelect.addEventListener('change', () => {
+        const chosenUi = uiLangSelect.value;
         try {
-          localStorage.setItem('rosettasubs_ui_lang', uiLangSelect.value);
+          localStorage.setItem('rosettasubs_ui_lang', chosenUi);
         } catch (_e) {}
-        applyUiLanguage(uiLangSelect.value);
+        const mappedSub = BROWSER_TO_SUB_LANG[chosenUi];
+        if (mappedSub && langByCode.has(mappedSub)) {
+          selectedLangs.add(mappedSub);
+          const pillObj = pillElements.get(mappedSub);
+          if (pillObj) {
+            pillObj.cb.checked = true;
+            pillObj.lbl.classList.add('active');
+          }
+          dualSubtitlesNativeLang.value = mappedSub;
+        }
+        applyUiLanguage(chosenUi);
       });
     }
 
