@@ -9,7 +9,7 @@ import { deadUrlCache, searchCache } from '../cache';
 import { encodeDualToken, encodeProxyToken, encodeTranslateToken } from '../config';
 import { searchWyzie } from './wyzie';
 import { searchOpenSubtitles } from './opensubtitles';
-import { searchSubdl } from './subdl';
+import { isSubdlDownloadRateLimited, searchSubdl } from './subdl';
 import { summarizeRelease } from './releaseScorer';
 
 const LANG_SHORT_LABELS: Record<string, string> = {
@@ -137,16 +137,8 @@ export async function fetchRawSubtitles(
   if (config.providers.includes('opensubtitles') && osKey) {
     tasks.push(searchOpenSubtitles(query, osKey));
   }
-  if (config.providers.includes('subdl')) {
-    if (userSubdlKey) {
-      tasks.push(searchSubdl(query, userSubdlKey));
-    } else {
-      const sharedKey = `subdl-shared:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}`;
-      const sharedSubdl = searchCache.get(sharedKey) as RawSubtitleResult[] | undefined;
-      if (sharedSubdl && sharedSubdl.length > 0) {
-        tasks.push(Promise.resolve(sharedSubdl));
-      }
-    }
+  if (config.providers.includes('subdl') && userSubdlKey && !isSubdlDownloadRateLimited()) {
+    tasks.push(searchSubdl(query, userSubdlKey));
   }
 
   const settled = await Promise.allSettled(tasks);
@@ -164,7 +156,7 @@ export async function fetchRawSubtitles(
     }
   }
 
-  // Only consume server-level fallback SUBDL_API_KEY during search if primary providers returned 0 live results for requested languages
+  // Only consume server-level fallback SUBDL_API_KEY (or shared SubDL cache) during search if primary providers returned 0 live results for requested languages and dl.subdl.com is not rate-limited
   const requestedSet = new Set(query.languages);
   if (requestedSet.has('pob') || requestedSet.has('por')) {
     requestedSet.add('pob');
@@ -175,7 +167,8 @@ export async function fetchRawSubtitles(
     !hasRequestedLiveResult &&
     !userSubdlKey &&
     fallbackSubdlKey &&
-    config.providers.includes('subdl')
+    config.providers.includes('subdl') &&
+    !isSubdlDownloadRateLimited()
   ) {
     const fallbackSubs = await searchSubdl(query, fallbackSubdlKey);
     for (const sub of fallbackSubs) {
@@ -237,12 +230,16 @@ function pickFallbackSubs(
   maxCount = 4
 ): RawSubtitleResult[] {
   const distinct = directCandidates.filter(
-    (c) => c.downloadUrl !== primary.downloadUrl && !deadUrlCache.get(c.downloadUrl)
+    (c) =>
+      c.downloadUrl !== primary.downloadUrl &&
+      !deadUrlCache.get(c.downloadUrl) &&
+      (!isSubdlDownloadRateLimited() || !c.downloadUrl.includes('dl.subdl.com'))
   );
   if (distinct.length === 0) return [];
-  const crossProvider = distinct.filter((c) => c.provider !== primary.provider);
-  const sameProvider = distinct.filter((c) => c.provider === primary.provider);
-  const ordered = [...crossProvider, ...sameProvider];
+  // Prefer non-SubDL fallbacks first to conserve dl.subdl.com's 300/day IP download cap
+  const nonSubdl = distinct.filter((c) => c.provider !== 'subdl');
+  const subdlOnly = distinct.filter((c) => c.provider === 'subdl');
+  const ordered = [...nonSubdl, ...subdlOnly];
   const result: RawSubtitleResult[] = [];
   for (let i = 0; i < Math.min(maxCount, ordered.length); i++) {
     result.push(ordered[(offset + i) % ordered.length]);
@@ -295,7 +292,13 @@ export async function getStremioSubtitles(
 
   const rawResults = await fetchRawSubtitles(effectiveQuery, config);
 
-  const activePool = rawResults.filter((r) => !deadUrlCache.get(r.downloadUrl));
+  const nonSubdlAlive = rawResults.filter(
+    (r) => !deadUrlCache.get(r.downloadUrl) && !r.downloadUrl.includes('dl.subdl.com')
+  );
+  const activePool =
+    isSubdlDownloadRateLimited() && nonSubdlAlive.length > 0
+      ? nonSubdlAlive
+      : rawResults.filter((r) => !deadUrlCache.get(r.downloadUrl));
 
   const filtered = config.includeHearingImpaired
     ? activePool

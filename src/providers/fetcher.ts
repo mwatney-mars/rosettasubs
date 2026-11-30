@@ -9,10 +9,13 @@ import {
 } from '../subtitleConverter';
 import { resolveOpenSubtitlesDownloadUrl } from './opensubtitles';
 import {
+  isSubdlDownloadRateLimited,
   isSubdlFallbackCoolingDown,
+  markSubdlDownloadRateLimited,
   searchSubdl,
   searchSubdlByFilmName
 } from './subdl';
+import { searchWyzie } from './wyzie';
 import { translateSrtContent } from '../ai/multimodal';
 
 interface CachedUrlContext {
@@ -40,21 +43,24 @@ function extractCleanTitleFromRelease(releaseName?: string): string | undefined 
 
 function lookupUrlContextInSearchCache(
   targetUrl: string,
-  hintLang?: string
+  hintLang?: string,
+  hintImdbId?: string,
+  hintSe?: number,
+  hintEp?: number
 ): CachedUrlContext {
-  let imdbId: string | undefined;
-  let season: number | undefined;
-  let episode: number | undefined;
+  let imdbId: string | undefined = hintImdbId;
+  let season: number | undefined = hintSe;
+  let episode: number | undefined = hintEp;
   let detectedLang = hintLang;
   let releaseName: string | undefined;
   const sameLangCandidates: Array<{ u: string; f?: string }> = [];
   const engCandidates: Array<{ u: string; f?: string }> = [];
 
   const entries = searchCache.entries();
-  // First pass: find imdbId/season/episode/lang for targetUrl
+  // First pass: find imdbId/season/episode/lang for targetUrl if not already known
   for (const [key, val] of entries) {
     if (!Array.isArray(val)) continue;
-    if (!key.startsWith('osv3-raw:') && !key.startsWith('raw:')) continue;
+    if (!key.startsWith('osv3-raw:') && !key.startsWith('raw:') && !key.startsWith('subdl-')) continue;
 
     for (const item of val as Array<Record<string, unknown>>) {
       const itemUrl = String(item.downloadUrl || item.url || '');
@@ -69,24 +75,27 @@ function lookupUrlContextInSearchCache(
           }
         }
         if (key.startsWith('raw:')) {
-          // raw:<type>:<imdbId>:<season>:<episode>:...
           const parts = key.split(':');
-          if (parts[2]) imdbId = parts[2];
-          if (parts[3]) season = Number(parts[3]);
-          if (parts[4]) episode = Number(parts[4]);
+          if (!imdbId && parts[2]) imdbId = parts[2];
+          if (season === undefined && parts[3]) season = Number(parts[3]);
+          if (episode === undefined && parts[4]) episode = Number(parts[4]);
         } else if (key.startsWith('osv3-raw:')) {
-          // osv3-raw:<type>:<imdbId>[:<season>:<episode>]:<hash>
           const parts = key.split(':');
-          if (parts[2]) imdbId = parts[2];
+          if (!imdbId && parts[2]) imdbId = parts[2];
           if (parts.length >= 6 && parts[3] && parts[4]) {
-            season = Number(parts[3]);
-            episode = Number(parts[4]);
+            if (season === undefined) season = Number(parts[3]);
+            if (episode === undefined) episode = Number(parts[4]);
           }
+        } else if (key.startsWith('subdl-q:') || key.startsWith('subdl-shared:')) {
+          const parts = key.split(':');
+          if (!imdbId && parts[2]) imdbId = parts[2];
+          if (season === undefined && parts[3]) season = Number(parts[3]);
+          if (episode === undefined && parts[4]) episode = Number(parts[4]);
         }
         break;
       }
     }
-    if (imdbId) break;
+    if (imdbId && releaseName) break;
   }
 
   if (!imdbId) {
@@ -120,7 +129,14 @@ function lookupUrlContextInSearchCache(
         }
       }
       const u = String(item.downloadUrl || item.url || '');
-      if (!u || u.startsWith('os://') || deadUrlCache.get(u)) continue;
+      if (
+        !u ||
+        u.startsWith('os://') ||
+        deadUrlCache.get(u) ||
+        (isSubdlDownloadRateLimited() && u.includes('dl.subdl.com'))
+      ) {
+        continue;
+      }
       const itemLang = item.lang ? toIso639_2(String(item.lang)) : '';
       const fmt = typeof item.format === 'string' ? item.format : 'srt';
 
@@ -134,6 +150,10 @@ function lookupUrlContextInSearchCache(
       }
     }
   }
+
+  // Sort non-SubDL candidates first so osv3 (subs5.strem.io) is tried before dl.subdl.com
+  sameLangCandidates.sort((a, b) => Number(a.u.includes('dl.subdl.com')) - Number(b.u.includes('dl.subdl.com')));
+  engCandidates.sort((a, b) => Number(a.u.includes('dl.subdl.com')) - Number(b.u.includes('dl.subdl.com')));
 
   return {
     imdbId,
@@ -160,6 +180,9 @@ async function downloadAndDecodeSingleUrl(
   }
   if (parsedUrl.hostname === 'dl.subdl.com') {
     parsedUrl.search = '';
+    if (isSubdlDownloadRateLimited()) {
+      throw new Error('Upstream subtitle fetch failed with HTTP 429 (SubDL download quota active)');
+    }
   }
   const cleanUrl = parsedUrl.toString();
 
@@ -184,11 +207,22 @@ async function downloadAndDecodeSingleUrl(
         if (res.status === 404 || res.status === 410 || res.status === 469) {
           deadUrlCache.set(cleanUrl, true);
         }
+        if (res.status === 429 && parsedUrl.hostname === 'dl.subdl.com') {
+          const retryAfter = Number(res.headers?.get?.('retry-after') || 0);
+          const remaining = res.headers?.get?.('x-ratelimit-remaining');
+          if (remaining === '0' || retryAfter > 60) {
+            markSubdlDownloadRateLimited(retryAfter || 3600);
+            throw new Error('Upstream subtitle fetch failed with HTTP 429');
+          }
+        }
         const err = new Error(`Upstream subtitle fetch failed with HTTP ${res.status}`);
         if ((res.status === 429 || res.status >= 500) && attempt === 0) {
           lastErr = err;
           await new Promise((r) => setTimeout(r, res.status === 429 ? 650 : 250));
           continue;
+        }
+        if (res.status === 429 && parsedUrl.hostname === 'dl.subdl.com') {
+          markSubdlDownloadRateLimited(900);
         }
         throw err;
       }
@@ -319,11 +353,20 @@ export async function fetchAndNormalizeSubtitle(
     }
 
     // Recover context (imdbId, season, episode, lang, and other cached candidates) even for older tokens without payload.id
-    const cachedCtx = lookupUrlContextInSearchCache(payload.u, payload.l);
+    const cachedCtx = lookupUrlContextInSearchCache(
+      payload.u,
+      payload.l,
+      payload.id,
+      payload.se,
+      payload.ep
+    );
     const effectiveImdbId = payload.id || cachedCtx.imdbId;
     const effectiveSe = payload.se ?? cachedCtx.season;
     const effectiveEp = payload.ep ?? cachedCtx.episode;
     const targetLang = payload.l || cachedCtx.lang || 'eng';
+    const rescueLangs =
+      targetLang === 'pob' || targetLang === 'por' ? ['pob', 'por'] : [targetLang];
+    const queryType = effectiveSe !== undefined || effectiveEp !== undefined ? 'series' : 'movie';
 
     // Try any remaining alive same-language candidates from searchCache
     for (const cand of cachedCtx.sameLangCandidates.slice(0, 3)) {
@@ -345,14 +388,52 @@ export async function fetchAndNormalizeSubtitle(
       }
     }
 
-    // Last-resort on-demand rescue via server-level SUBDL_API_KEY when all subs5.strem.io candidates failed (e.g. HTTP 469)
+    // If primary was dl.subdl.com (or searchCache had no osv3 candidates yet) and we know imdbId, rescue via Stremio OpenSubtitles v3 (searchWyzie)
+    let osv3Results: RawSubtitleResult[] = [];
+    if (effectiveImdbId && (payload.u.includes('dl.subdl.com') || cachedCtx.sameLangCandidates.length === 0)) {
+      try {
+        osv3Results = await searchWyzie(
+          {
+            type: queryType,
+            imdbId: effectiveImdbId,
+            season: effectiveSe,
+            episode: effectiveEp,
+            languages: Array.from(new Set([...rescueLangs, 'eng']))
+          },
+          Math.min(timeoutMs, 4000)
+        );
+      } catch {
+        // ignore osv3 rescue error
+      }
+
+      const osv3SameLang = osv3Results
+        .filter((r) => rescueLangs.includes(r.lang) && !seenUrls.has(r.downloadUrl) && !deadUrlCache.get(r.downloadUrl))
+        .slice(0, 4);
+      for (const cand of osv3SameLang) {
+        if (seenUrls.has(cand.downloadUrl)) continue;
+        seenUrls.add(cand.downloadUrl);
+        try {
+          const srt = await downloadAndDecodeSingleUrl(
+            cand.downloadUrl,
+            cand.format || 'srt',
+            'UTF-8',
+            effectiveSe,
+            effectiveEp,
+            timeoutMs
+          );
+          subtitleContentCache.set(cacheKey, srt);
+          return srt;
+        } catch {
+          // try next osv3 candidate
+        }
+      }
+    }
+
+    // Last-resort on-demand rescue via server-level SUBDL_API_KEY when all subs5.strem.io candidates failed (e.g. HTTP 469) and dl.subdl.com is not rate-limited
     const fallbackSubdlKey = process.env.SUBDL_API_KEY?.trim();
-    if (fallbackSubdlKey && effectiveImdbId) {
-      const rescueLangs =
-        targetLang === 'pob' || targetLang === 'por' ? ['pob', 'por'] : [targetLang];
-      const queryType = effectiveSe !== undefined || effectiveEp !== undefined ? 'series' : 'movie';
+    let subdlResults: RawSubtitleResult[] = [];
+    if (fallbackSubdlKey && effectiveImdbId && !isSubdlDownloadRateLimited() && !payload.u.includes('dl.subdl.com')) {
       const combinedQueryLangs = Array.from(new Set([...rescueLangs, 'eng']));
-      let subdlResults: RawSubtitleResult[] = [];
       try {
         subdlResults = await searchSubdl(
           {
@@ -414,13 +495,24 @@ export async function fetchAndNormalizeSubtitle(
           // try next SubDL rescue candidate
         }
       }
+    }
 
-      // If targetLang !== 'eng' (or allowAnyLangRescue is set for /translate) and all native-language files are dead/missing,
-      // rescue via English or any available SubDL subtitle and auto-translate if needed
-      if (targetLang !== 'eng' || options?.allowAnyLangRescue) {
-        const crossLangPool: Array<{ u: string; f?: string; lang: string }> = [
-          ...cachedCtx.engCandidates.slice(0, 2).map((c) => ({ ...c, lang: 'eng' }))
-        ];
+    // If targetLang !== 'eng' (or allowAnyLangRescue is set for /translate) and all native-language files are dead/missing,
+    // rescue via English or any available OSv3 / SubDL subtitle and auto-translate if needed
+    if (effectiveImdbId && (targetLang !== 'eng' || options?.allowAnyLangRescue)) {
+      const crossLangPool: Array<{ u: string; f?: string; lang: string }> = [
+        ...cachedCtx.engCandidates.slice(0, 2).map((c) => ({ ...c, lang: 'eng' }))
+      ];
+      const engOsv3 = osv3Results.filter((r) => r.lang === 'eng' && !deadUrlCache.get(r.downloadUrl));
+      const otherOsv3 = osv3Results.filter(
+        (r) => r.lang !== 'eng' && !rescueLangs.includes(r.lang) && !deadUrlCache.get(r.downloadUrl)
+      );
+      for (const r of [...engOsv3, ...otherOsv3].slice(0, 3)) {
+        if (!seenUrls.has(r.downloadUrl)) {
+          crossLangPool.push({ u: r.downloadUrl, f: r.format, lang: r.lang });
+        }
+      }
+      if (!isSubdlDownloadRateLimited()) {
         const engSubdl = subdlResults.filter((r) => r.lang === 'eng');
         const otherSubdl = subdlResults.filter(
           (r) => r.lang !== 'eng' && !rescueLangs.includes(r.lang)
@@ -430,41 +522,42 @@ export async function fetchAndNormalizeSubtitle(
             crossLangPool.push({ u: r.downloadUrl, f: r.format, lang: r.lang });
           }
         }
+      }
 
-        for (const cand of crossLangPool) {
-          if (seenUrls.has(cand.u)) continue;
-          seenUrls.add(cand.u);
-          try {
-            const rawSrt = await downloadAndDecodeSingleUrl(
-              cand.u,
-              cand.f || 'srt',
-              'UTF-8',
-              effectiveSe,
-              effectiveEp,
-              timeoutMs
-            );
-            if (options?.allowAnyLangRescue || cand.lang === targetLang) {
-              subtitleContentCache.set(cacheKey, rawSrt);
-              return rawSrt;
-            }
-            const translated = await translateSrtContent({
-              srtContent: rawSrt,
-              fromLang: cand.lang,
-              toLang: targetLang,
-              aiProvider: 'gemini'
-            });
-            if (translated.trim()) {
-              subtitleContentCache.set(cacheKey, translated);
-              return translated;
-            }
-          } catch {
-            // try next candidate
+      for (const cand of crossLangPool) {
+        if (seenUrls.has(cand.u)) continue;
+        seenUrls.add(cand.u);
+        try {
+          const rawSrt = await downloadAndDecodeSingleUrl(
+            cand.u,
+            cand.f || 'srt',
+            'UTF-8',
+            effectiveSe,
+            effectiveEp,
+            timeoutMs
+          );
+          if (options?.allowAnyLangRescue || cand.lang === targetLang) {
+            subtitleContentCache.set(cacheKey, rawSrt);
+            return rawSrt;
           }
+          const translated = await translateSrtContent({
+            srtContent: rawSrt,
+            fromLang: cand.lang,
+            toLang: targetLang,
+            aiProvider: 'gemini'
+          });
+          if (translated.trim()) {
+            subtitleContentCache.set(cacheKey, translated);
+            return translated;
+          }
+        } catch {
+          // try next candidate
         }
       }
     }
 
-    if (!isSubdlFallbackCoolingDown()) {
+    const isRateLimitErr = primaryError?.message?.includes('HTTP 429');
+    if (!isSubdlFallbackCoolingDown() && !isSubdlDownloadRateLimited() && !isRateLimitErr) {
       // Negative-cache unrecoverable fetch for 2 minutes to absorb client retry bursts without locking out the title
       deadUrlCache.set(cacheKey, true, 2 * 60 * 1000);
     }

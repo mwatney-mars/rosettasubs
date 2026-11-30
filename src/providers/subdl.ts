@@ -27,9 +27,23 @@ const SUBDL_API_BASE = process.env.SUBDL_API_URL || 'https://api.subdl.com/api/v
 const SUBDL_DL_BASE = process.env.SUBDL_DL_URL || 'https://dl.subdl.com';
 
 let subdlFallbackCooldownUntil = 0;
+let subdlDownloadRateLimitedUntil = 0;
 
 export function isSubdlFallbackCoolingDown(): boolean {
   return Date.now() < subdlFallbackCooldownUntil;
+}
+
+export function isSubdlDownloadRateLimited(): boolean {
+  return Date.now() < subdlDownloadRateLimitedUntil;
+}
+
+export function markSubdlDownloadRateLimited(retryAfterSeconds?: number): void {
+  if (process.env.NODE_ENV === 'test') return;
+  const durationMs =
+    retryAfterSeconds && retryAfterSeconds > 0
+      ? Math.min(retryAfterSeconds * 1000, 6 * 3600 * 1000)
+      : 15 * 60 * 1000;
+  subdlDownloadRateLimitedUntil = Date.now() + durationMs;
 }
 
 export async function searchSubdl(
@@ -153,12 +167,12 @@ export async function searchSubdl(
         : `${SUBDL_DL_BASE}${cleanUrlPath.startsWith('/') ? '' : '/'}${cleanUrlPath}`;
 
       const releaseName = sub.release_name || sub.name;
-      let score = 82 - Math.min(langIdx, 30);
+      let score = 68 - Math.min(langIdx, 30);
       score += scoreReleaseMatch(query.filename, releaseName);
 
       if (query.type === 'series' && query.episode !== undefined) {
         if (sub.episode === query.episode) {
-          score += 20;
+          score += 8;
         } else if (typeof sub.episode === 'number' && sub.episode !== query.episode && !sub.episode_end) {
           score -= 35;
         }
@@ -167,7 +181,7 @@ export async function searchSubdl(
         if (epMatch) {
           const parsedEp = Number(epMatch[1]);
           if (parsedEp === query.episode) {
-            score += 15;
+            score += 6;
           } else {
             score -= 40;
           }
