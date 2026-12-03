@@ -990,4 +990,43 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(geminiCalls).toBe(geminiCallsAfterFirst);
     expect(gtxCalls).toBe(3);
   });
+
+  it('sorts OpenSubtitles v1 query params alphabetically to avoid 301 redirects and ignores non-IMDb IDs', async () => {
+    const calledUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('api.opensubtitles.com')) {
+        return new Response(JSON.stringify({ data: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('[]', { status: 200 });
+    });
+
+    const cfg = encodeConfig({
+      languages: ['spa', 'eng'],
+      providers: ['wyzie', 'opensubtitles', 'subdl'],
+      openSubtitlesApiKey: 'valid-os-key',
+      subdlApiKey: 'valid-subdl-key',
+      aiMode: 'off'
+    });
+
+    // Non-IMDb IDs (e.g. IPTV/Kitsu IDs) must not trigger upstream provider calls
+    const nonImdbRes = await request(app).get(`/${cfg}/subtitles/series/magmatv_178.json`);
+    expect(nonImdbRes.status).toBe(200);
+    expect(nonImdbRes.body.subtitles).toEqual([]);
+    expect(calledUrls).toHaveLength(0);
+
+    // Valid series IMDb ID must build canonical sorted query params for OpenSubtitles v1
+    const osRes = await request(app).get(
+      `/${cfg}/subtitles/series/tt0944947:1:2/videoHash=ABCDEF0123456789.json`
+    );
+    expect(osRes.status).toBe(200);
+    const osUrl = calledUrls.find((u) => u.includes('api.opensubtitles.com'));
+    expect(osUrl).toBe(
+      'https://api.opensubtitles.com/api/v1/subtitles?episode_number=2&languages=ea%2Cen%2Ces%2Csp&moviehash=abcdef0123456789&parent_imdb_id=944947&season_number=1'
+    );
+  });
 });

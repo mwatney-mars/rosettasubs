@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import {
   AddonConfig,
   ProxyTokenPayload,
@@ -103,22 +104,29 @@ export async function fetchRawSubtitles(
   query: SubtitleQuery,
   config: AddonConfig
 ): Promise<RawSubtitleResult[]> {
-  const osKey = config.openSubtitlesApiKey || process.env.OPENSUBTITLES_API_KEY;
+  if (!query.imdbId || !/^(?:tt)?\d+$/i.test(query.imdbId.trim())) {
+    return [];
+  }
+  const osKey = (config.openSubtitlesApiKey || process.env.OPENSUBTITLES_API_KEY)?.trim();
   const userSubdlKey = config.subdlApiKey?.trim();
   const fallbackSubdlKey = process.env.SUBDL_API_KEY?.trim();
-  const hasOsKey = Boolean(osKey);
-  const hasUserSubdlKey = Boolean(userSubdlKey);
+  const osTag = osKey
+    ? `os:${crypto.createHash('sha256').update(osKey).digest('hex').slice(0, 8)}`
+    : 'os0';
+  const sdTag = userSubdlKey
+    ? `sd:${crypto.createHash('sha256').update(userSubdlKey).digest('hex').slice(0, 8)}`
+    : 'sd0';
   const cacheKey = [
     'raw',
     query.type,
-    query.imdbId,
+    query.imdbId.trim().toLowerCase(),
     query.season ?? '',
     query.episode ?? '',
     query.videoHash ?? '',
     config.providers.slice().sort().join(','),
     query.languages.slice().sort().join(','),
-    hasOsKey ? 'os1' : 'os0',
-    hasUserSubdlKey ? 'sd1' : 'sd0'
+    osTag,
+    sdTag
   ].join(':');
 
   const cached = searchCache.get(cacheKey) as RawSubtitleResult[] | undefined;

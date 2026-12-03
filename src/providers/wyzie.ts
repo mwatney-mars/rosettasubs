@@ -30,58 +30,84 @@ const WYZIE_BASE_URL = process.env.WYZIE_API_URL || 'https://sub.wyzie.ru';
 const STREMIO_OSV3_BASE =
   process.env.STREMIO_OSV3_URL || 'https://opensubtitles-v3.strem.io';
 
+const inFlightOsv3 = new Map<string, Promise<StremioOsV3Item[]>>();
+
 async function searchStremioOsV3(
   query: SubtitleQuery,
-  timeoutMs = 4000
+  timeoutMs = 5000
 ): Promise<RawSubtitleResult[]> {
+  if (!query.imdbId || !/^tt\d+$/i.test(query.imdbId.trim())) {
+    return [];
+  }
+  const cleanImdb = query.imdbId.trim().toLowerCase();
   const idPart =
     query.type === 'series' && query.season !== undefined && query.episode !== undefined
-      ? `${query.imdbId}:${query.season}:${query.episode}`
-      : query.imdbId;
+      ? `${cleanImdb}:${query.season}:${query.episode}`
+      : cleanImdb;
 
   const osv3CacheKey = `osv3-raw:${query.type}:${idPart}:${query.videoHash ?? ''}`;
   let rawSubs = searchCache.get(osv3CacheKey) as StremioOsV3Item[] | undefined;
 
-  if (!rawSubs) {
-    const extraParts: string[] = [];
-    if (query.videoHash) extraParts.push(`videoHash=${encodeURIComponent(query.videoHash)}`);
-    if (query.videoSize) extraParts.push(`videoSize=${encodeURIComponent(String(query.videoSize))}`);
-    if (query.filename) extraParts.push(`filename=${encodeURIComponent(query.filename)}`);
-
-    const path =
-      extraParts.length > 0
-        ? `/subtitles/${query.type}/${encodeURIComponent(idPart)}/${extraParts.join('&')}.json`
-        : `/subtitles/${query.type}/${encodeURIComponent(idPart)}.json`;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const t0 = Date.now();
-
-    try {
-      const res = await fetch(`${STREMIO_OSV3_BASE}${path}`, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'RosettaSubs/1.0'
-        },
-        signal: controller.signal
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { subtitles?: StremioOsV3Item[] };
-        const list = Array.isArray(json.subtitles) ? json.subtitles : [];
-        metrics.recordProviderCall('osv3', Date.now() - t0, list.length, false);
-        if (list.length > 0) {
-          rawSubs = list;
-          searchCache.set(osv3CacheKey, rawSubs);
+  if (rawSubs === undefined) {
+    let inflight = inFlightOsv3.get(osv3CacheKey);
+    if (!inflight) {
+      inflight = (async (): Promise<StremioOsV3Item[]> => {
+        const extraParts: string[] = [];
+        if (query.videoHash) extraParts.push(`videoHash=${encodeURIComponent(query.videoHash)}`);
+        if (query.videoSize) {
+          extraParts.push(`videoSize=${encodeURIComponent(String(query.videoSize))}`);
         }
-      } else {
-        metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
-      }
-    } catch {
-      metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
-      return [];
-    } finally {
-      clearTimeout(timer);
+        if (query.filename) extraParts.push(`filename=${encodeURIComponent(query.filename)}`);
+
+        const path =
+          extraParts.length > 0
+            ? `/subtitles/${query.type}/${encodeURIComponent(idPart)}/${extraParts.join('&')}.json`
+            : `/subtitles/${query.type}/${encodeURIComponent(idPart)}.json`;
+
+        const t0 = Date.now();
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          try {
+            const res = await fetch(`${STREMIO_OSV3_BASE}${path}`, {
+              headers: {
+                Accept: 'application/json',
+                'User-Agent': 'RosettaSubs/1.0'
+              },
+              signal: controller.signal
+            });
+            if (res.ok) {
+              const json = (await res.json()) as { subtitles?: StremioOsV3Item[] };
+              const list = Array.isArray(json.subtitles) ? json.subtitles : [];
+              metrics.recordProviderCall('osv3', Date.now() - t0, list.length, false);
+              searchCache.set(osv3CacheKey, list, list.length > 0 ? undefined : 15 * 60 * 1000);
+              return list;
+            }
+            if (res.status >= 500 && attempt === 0) {
+              await new Promise((r) => setTimeout(r, 200));
+              continue;
+            }
+            metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
+            return [];
+          } catch {
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 200));
+              continue;
+            }
+            metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
+            return [];
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+        return [];
+      })();
+      inFlightOsv3.set(osv3CacheKey, inflight);
+      void inflight.finally(() => {
+        inFlightOsv3.delete(osv3CacheKey);
+      });
     }
+    rawSubs = await inflight;
   }
 
   if (!rawSubs || rawSubs.length === 0) return [];
@@ -124,9 +150,9 @@ let wyzieKeyMissingOrRejected = false;
 
 export async function searchWyzie(
   query: SubtitleQuery,
-  timeoutMs = 3500
+  timeoutMs = 5000
 ): Promise<RawSubtitleResult[]> {
-  if (!query.imdbId) return [];
+  if (!query.imdbId || !/^tt\d+$/i.test(query.imdbId.trim())) return [];
 
   const wyzieKey = process.env.WYZIE_API_KEY?.trim();
   const canCallWyzieDirect =

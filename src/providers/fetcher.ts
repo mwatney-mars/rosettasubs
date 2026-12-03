@@ -497,13 +497,18 @@ export async function fetchAndNormalizeSubtitle(
       }
     }
 
-    // If targetLang !== 'eng' (or allowAnyLangRescue is set for /translate) and all native-language files are dead/missing,
+    // If all native-language files are dead/missing/rate-limited,
     // rescue via English or any available OSv3 / SubDL subtitle and auto-translate if needed
-    if (effectiveImdbId && (targetLang !== 'eng' || options?.allowAnyLangRescue)) {
+    if (effectiveImdbId) {
       const crossLangPool: Array<{ u: string; f?: string; lang: string }> = [
-        ...cachedCtx.engCandidates.slice(0, 2).map((c) => ({ ...c, lang: 'eng' }))
+        ...(targetLang !== 'eng'
+          ? cachedCtx.engCandidates.slice(0, 2).map((c) => ({ ...c, lang: 'eng' }))
+          : [])
       ];
-      const engOsv3 = osv3Results.filter((r) => r.lang === 'eng' && !deadUrlCache.get(r.downloadUrl));
+      const engOsv3 =
+        targetLang !== 'eng'
+          ? osv3Results.filter((r) => r.lang === 'eng' && !deadUrlCache.get(r.downloadUrl))
+          : [];
       const otherOsv3 = osv3Results.filter(
         (r) => r.lang !== 'eng' && !rescueLangs.includes(r.lang) && !deadUrlCache.get(r.downloadUrl)
       );

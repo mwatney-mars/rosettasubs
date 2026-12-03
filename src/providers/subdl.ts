@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { RawSubtitleResult, SubtitleQuery } from '../types';
 import { toIso639_1, toIso639_2, toSubdlCode } from '../languages';
 import { searchCache } from '../cache';
@@ -28,6 +29,11 @@ const SUBDL_DL_BASE = process.env.SUBDL_DL_URL || 'https://dl.subdl.com';
 
 let subdlFallbackCooldownUntil = 0;
 let subdlDownloadRateLimitedUntil = 0;
+const invalidSubdlKeys = new Map<string, number>();
+
+function hashSubdlKey(apiKey: string): string {
+  return crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 16);
+}
 
 export function isSubdlFallbackCoolingDown(): boolean {
   return Date.now() < subdlFallbackCooldownUntil;
@@ -51,10 +57,25 @@ export async function searchSubdl(
   apiKey?: string,
   timeoutMs = 7000
 ): Promise<RawSubtitleResult[]> {
-  if (!apiKey || !query.imdbId) return [];
+  const cleanKey = apiKey?.trim();
+  if (!cleanKey || !query.imdbId || !/^(?:tt)?\d+$/i.test(query.imdbId.trim())) {
+    return [];
+  }
 
-  const sharedKey = `subdl-shared:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}`;
-  const isServerFallbackKey = apiKey === process.env.SUBDL_API_KEY?.trim();
+  const keyHash = hashSubdlKey(cleanKey);
+  if (process.env.NODE_ENV !== 'test') {
+    const invalidUntil = invalidSubdlKeys.get(keyHash);
+    if (invalidUntil) {
+      if (Date.now() < invalidUntil) return [];
+      invalidSubdlKeys.delete(keyHash);
+    }
+  }
+
+  const cleanImdb = query.imdbId.trim().startsWith('tt')
+    ? query.imdbId.trim().toLowerCase()
+    : `tt${query.imdbId.trim()}`;
+  const sharedKey = `subdl-shared:${query.type}:${cleanImdb}:${query.season ?? ''}:${query.episode ?? ''}`;
+  const isServerFallbackKey = cleanKey === process.env.SUBDL_API_KEY?.trim();
   const subdlLangs = new Set(query.languages.map((l) => toSubdlCode(l)));
   if (query.languages.includes('pob') || query.languages.includes('por')) {
     subdlLangs.add('BR_PT');
@@ -65,13 +86,14 @@ export async function searchSubdl(
     subdlLangs.add('ZH_BG');
   }
   const langParam = Array.from(subdlLangs).sort().join(',');
-  const exactQueryKey = `subdl-q:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}:${langParam}`;
+  const exactQueryKey = `subdl-q:${query.type}:${cleanImdb}:${query.season ?? ''}:${query.episode ?? ''}:${langParam}`;
+
+  const cachedExact = searchCache.get(exactQueryKey) as RawSubtitleResult[] | undefined;
+  if (cachedExact !== undefined) {
+    return cachedExact;
+  }
 
   if (isServerFallbackKey) {
-    const cachedExact = searchCache.get(exactQueryKey) as RawSubtitleResult[] | undefined;
-    if (cachedExact !== undefined) {
-      return cachedExact;
-    }
     const cachedShared = searchCache.get(sharedKey) as RawSubtitleResult[] | undefined;
     if (cachedShared && cachedShared.length > 0) {
       if (query.languages.length === 0) {
@@ -89,8 +111,8 @@ export async function searchSubdl(
   }
 
   const params = new URLSearchParams({
-    api_key: apiKey,
-    imdb_id: query.imdbId.startsWith('tt') ? query.imdbId : `tt${query.imdbId}`,
+    api_key: cleanKey,
+    imdb_id: cleanImdb,
     type: query.type === 'series' ? 'tv' : 'movie',
     subs_per_page: '30'
   });
@@ -128,6 +150,10 @@ export async function searchSubdl(
     }
 
     if (!res.ok) {
+      if (!isServerFallbackKey && (res.status === 400 || res.status === 401 || res.status === 403)) {
+        invalidSubdlKeys.set(keyHash, Date.now() + 6 * 60 * 60 * 1000);
+        return [];
+      }
       if (isServerFallbackKey) {
         if (res.status === 429) {
           subdlFallbackCooldownUntil = Date.now() + 20 * 1000;
@@ -236,18 +262,26 @@ export async function searchSubdlByFilmName(
   episode?: number
 ): Promise<RawSubtitleResult[]> {
   const cleanTitle = filmName.trim();
-  if (!apiKey || cleanTitle.length < 3) return [];
+  const cleanKey = apiKey?.trim();
+  if (!cleanKey || cleanTitle.length < 3) return [];
 
-  const exactKey = `subdl-film:${cleanTitle.toLowerCase()}:${season ?? ''}:${episode ?? ''}`;
-  const isServerFallbackKey = apiKey === process.env.SUBDL_API_KEY?.trim();
-  if (isServerFallbackKey) {
-    const cached = searchCache.get(exactKey) as RawSubtitleResult[] | undefined;
-    if (cached !== undefined) return cached;
-    if (isSubdlFallbackCoolingDown()) return [];
+  const keyHash = hashSubdlKey(cleanKey);
+  if (process.env.NODE_ENV !== 'test') {
+    const invalidUntil = invalidSubdlKeys.get(keyHash);
+    if (invalidUntil) {
+      if (Date.now() < invalidUntil) return [];
+      invalidSubdlKeys.delete(keyHash);
+    }
   }
 
+  const exactKey = `subdl-film:${cleanTitle.toLowerCase()}:${season ?? ''}:${episode ?? ''}`;
+  const isServerFallbackKey = cleanKey === process.env.SUBDL_API_KEY?.trim();
+  const cached = searchCache.get(exactKey) as RawSubtitleResult[] | undefined;
+  if (cached !== undefined) return cached;
+  if (isServerFallbackKey && isSubdlFallbackCoolingDown()) return [];
+
   const params = new URLSearchParams({
-    api_key: apiKey,
+    api_key: cleanKey,
     film_name: cleanTitle,
     subs_per_page: '30'
   });
@@ -277,6 +311,10 @@ export async function searchSubdlByFilmName(
     }
 
     if (!res.ok) {
+      if (!isServerFallbackKey && (res.status === 400 || res.status === 401 || res.status === 403)) {
+        invalidSubdlKeys.set(keyHash, Date.now() + 6 * 60 * 60 * 1000);
+        return [];
+      }
       if (isServerFallbackKey) {
         if (res.status === 429) {
           subdlFallbackCooldownUntil = Date.now() + 20 * 1000;
