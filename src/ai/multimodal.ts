@@ -4,6 +4,8 @@ import { normalizeToSrt, parseSrt, serializeSrt } from '../subtitleConverter';
 import { subtitleContentCache } from '../cache';
 import { metrics } from '../metrics';
 
+const LLM_REQUEST_TIMEOUT_MS = 18_000;
+
 export interface TranslateOptions {
   srtContent: string;
   fromLang: string;
@@ -103,14 +105,21 @@ async function callGeminiEndpoint(
     generationConfig.thinkingConfig = { thinkingBudget: 0 };
   }
 
-  return fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig
-    })
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LLM_REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig
+      }),
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function callGeminiJson(
@@ -131,8 +140,9 @@ async function callGeminiJson(
     ])
   );
   const readyModels = allCandidates.filter((m) => !isModelOnCooldown(apiKey, m));
-  const cooledModels = allCandidates.filter((m) => isModelOnCooldown(apiKey, m));
-  const fallbackModels = [...readyModels, ...cooledModels];
+  if (readyModels.length === 0) {
+    throw new Error('Gemini API error (429): All candidate models are currently on cooldown');
+  }
 
   const baseUrls = baseUrl
     ? [baseUrl]
@@ -147,7 +157,10 @@ async function callGeminiJson(
   let lastErrText = '';
 
   for (const bUrl of baseUrls) {
-    for (const candidateModel of fallbackModels) {
+    for (const candidateModel of readyModels) {
+      if (isModelOnCooldown(apiKey, candidateModel)) {
+        continue;
+      }
       let res: Response;
       try {
         res = await callGeminiEndpoint(prompt, apiKey, candidateModel, bUrl);
@@ -193,25 +206,33 @@ async function callOpenAiJson(
   baseUrl = 'https://api.openai.com/v1'
 ): Promise<string> {
   const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0.2,
-      messages: [
-        {
-          role: 'system',
-          content:
-            'You are a professional subtitle translator. Always respond with valid JSON only.'
-        },
-        { role: 'user', content: prompt }
-      ]
-    })
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LLM_REQUEST_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are a professional subtitle translator. Always respond with valid JSON only.'
+          },
+          { role: 'user', content: prompt }
+        ]
+      }),
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -272,52 +293,58 @@ async function translateBatchViaGoogleFree(
 ): Promise<Map<number, string>> {
   const sl = toIso639_1(fromLang);
   const tl = toIso639_1(toLang);
-  const chunkSize = 125;
+  const chunkSize = 150;
   const map = new Map<number, string>();
 
+  const chunks: SrtCue[][] = [];
   for (let i = 0; i < batch.length; i += chunkSize) {
-    const chunk = batch.slice(i, i + chunkSize);
-    const body = new URLSearchParams();
-    for (const cue of chunk) {
-      body.append('q', cue.text);
-    }
-    const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12_000);
-    let res: Response;
-    try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-        },
-        body: body.toString(),
-        signal: controller.signal
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-    if (!res.ok) {
-      throw new Error(`Fallback translation HTTP ${res.status}`);
-    }
-    const data = (await res.json()) as unknown;
-    if (!Array.isArray(data) || data.length === 0) {
-      throw new Error('Invalid fallback translation payload');
-    }
-    for (let j = 0; j < chunk.length && j < data.length; j++) {
-      const item = data[j];
-      const translated =
-        typeof item === 'string'
-          ? item
-          : Array.isArray(item) && typeof item[0] === 'string'
-            ? item[0]
-            : '';
-      if (translated.trim()) {
-        map.set(chunk[j].index, translated);
-      }
-    }
+    chunks.push(batch.slice(i, i + chunkSize));
   }
+
+  await Promise.all(
+    chunks.map(async (chunk) => {
+      const body = new URLSearchParams();
+      for (const cue of chunk) {
+        body.append('q', cue.text);
+      }
+      const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12_000);
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+          },
+          body: body.toString(),
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok) {
+        throw new Error(`Fallback translation HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as unknown;
+      if (!Array.isArray(data) || data.length === 0) {
+        throw new Error('Invalid fallback translation payload');
+      }
+      for (let j = 0; j < chunk.length && j < data.length; j++) {
+        const item = data[j];
+        const translated =
+          typeof item === 'string'
+            ? item
+            : Array.isArray(item) && typeof item[0] === 'string'
+              ? item[0]
+              : '';
+        if (translated.trim()) {
+          map.set(chunk[j].index, translated);
+        }
+      }
+    })
+  );
 
   if (map.size === 0 && batch.length > 0) {
     throw new Error('Fallback translation returned empty output');
@@ -413,17 +440,44 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
   const cues = parseSrt(options.srtContent);
   if (cues.length === 0) return options.srtContent;
 
+  const uniqueCues: SrtCue[] = [];
+  const repByText = new Map<string, number>();
+  const cueGroupByRepIndex = new Map<number, number[]>();
+
+  for (const cue of cues) {
+    const plain = cue.text.replace(/<[^>]+>/g, '');
+    if (!/\p{L}/u.test(plain)) {
+      continue;
+    }
+    const existingRep = repByText.get(cue.text);
+    if (existingRep !== undefined) {
+      cueGroupByRepIndex.get(existingRep)!.push(cue.index);
+    } else {
+      repByText.set(cue.text, cue.index);
+      cueGroupByRepIndex.set(cue.index, [cue.index]);
+      uniqueCues.push(cue);
+    }
+  }
+
+  if (uniqueCues.length === 0) return serializeSrt(cues);
+
   const fromName = getLanguageName(options.fromLang);
   const toName = getLanguageName(options.toLang);
-  const batchSize = options.batchSize ?? 250;
+  const hasApiKey = Boolean(
+    options.apiKey ||
+      (options.aiProvider === 'openai'
+        ? process.env.OPENAI_API_KEY
+        : process.env.GEMINI_API_KEY)
+  );
+  const batchSize = options.batchSize ?? (hasApiKey ? 120 : 150);
 
   const batches: SrtCue[][] = [];
-  for (let i = 0; i < cues.length; i += batchSize) {
-    batches.push(cues.slice(i, i + batchSize));
+  for (let i = 0; i < uniqueCues.length; i += batchSize) {
+    batches.push(uniqueCues.slice(i, i + batchSize));
   }
 
   const translatedMap = new Map<number, string>();
-  const concurrency = 3;
+  const concurrency = hasApiKey ? 6 : 8;
   let firstError: Error | undefined;
   let succeededBatches = 0;
 
@@ -447,9 +501,19 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
     }
   }
 
+  const expandedMap = new Map<number, string>();
+  for (const [repIdx, indices] of cueGroupByRepIndex.entries()) {
+    const translatedText = translatedMap.get(repIdx);
+    if (translatedText !== undefined) {
+      for (const idx of indices) {
+        expandedMap.set(idx, translatedText);
+      }
+    }
+  }
+
   const translatedCues: SrtCue[] = cues.map((cue) => ({
     ...cue,
-    text: translatedMap.get(cue.index) || cue.text
+    text: expandedMap.get(cue.index) || cue.text
   }));
 
   return serializeSrt(translatedCues);

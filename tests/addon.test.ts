@@ -33,6 +33,7 @@ import {
 } from '../src/subtitleConverter';
 import { parseStremioSubtitleRequest } from '../src/providers';
 import { scoreReleaseMatch } from '../src/providers/releaseScorer';
+import { clearModelCooldowns, translateSrtContent } from '../src/ai/multimodal';
 
 function createMockZip(filename: string, content: string): Buffer {
   const fileData = Buffer.from(content, 'utf8');
@@ -243,6 +244,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     searchCache.clear();
     subtitleContentCache.clear();
     deadUrlCache.clear();
+    clearModelCooldowns();
   });
 
   afterEach(() => {
@@ -877,5 +879,115 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     } finally {
       delete process.env.SUBDL_API_KEY;
     }
+  });
+
+  it('deduplicates repeated cues, skips non-letter cues, and skips cooled-down Gemini models immediately', async () => {
+    const sentTexts: string[] = [];
+    let geminiCalls = 0;
+    let gtxCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === 'https://example.com/cooldown-src.srt') {
+        return new Response(
+          [
+            '1',
+            '00:00:01,000 --> 00:00:02,000',
+            'Hello.',
+            '',
+            '2',
+            '00:00:03,000 --> 00:00:04,000',
+            '♪ ♪',
+            '',
+            '3',
+            '00:00:05,000 --> 00:00:06,000',
+            '...',
+            '',
+            '4',
+            '00:00:07,000 --> 00:00:08,000',
+            'Hello.'
+          ].join('\n'),
+          { status: 200 }
+        );
+      }
+      if (url.includes('generativelanguage.googleapis.com')) {
+        geminiCalls++;
+        return new Response(
+          JSON.stringify({
+            error: { code: 429, message: 'Quota exceeded' }
+          }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('clients5.google.com/translate_a/t')) {
+        gtxCalls++;
+        const params = new URLSearchParams(String(init?.body || ''));
+        const qs = params.getAll('q');
+        sentTexts.push(...qs);
+        return new Response(JSON.stringify(qs.map((q) => (q === 'Hello.' ? 'Olá.' : q))), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const sampleSrt = [
+      '1',
+      '00:00:01,000 --> 00:00:02,000',
+      'Hello.',
+      '',
+      '2',
+      '00:00:03,000 --> 00:00:04,000',
+      '♪ ♪',
+      '',
+      '3',
+      '00:00:05,000 --> 00:00:06,000',
+      '...',
+      '',
+      '4',
+      '00:00:07,000 --> 00:00:08,000',
+      'Hello.'
+    ].join('\n');
+
+    const directOut = await translateSrtContent({
+      srtContent: sampleSrt,
+      fromLang: 'eng',
+      toLang: 'por',
+      aiProvider: 'gemini'
+    });
+    expect(sentTexts).toEqual(['Hello.']);
+    const directCues = parseSrt(directOut);
+    expect(directCues).toHaveLength(4);
+    expect(directCues[0].text).toBe('Olá.');
+    expect(directCues[1].text).toBe('♪ ♪');
+    expect(directCues[2].text).toBe('...');
+    expect(directCues[3].text).toBe('Olá.');
+
+    // First request with exhausted Gemini key puts candidate models on cooldown and falls back
+    const token1 = encodeTranslateToken({
+      src: { u: 'https://example.com/cooldown-src.srt', f: 'srt' },
+      fromLang: 'eng',
+      toLang: 'spa',
+      aiProvider: 'gemini',
+      aiApiKey: 'AIzaSy_cooldown_fast_skip_test'
+    });
+    const res1 = await request(app).get(`/translate/${token1}.srt`);
+    expect(res1.status).toBe(200);
+    const geminiCallsAfterFirst = geminiCalls;
+    expect(geminiCallsAfterFirst).toBeGreaterThan(0);
+
+    // Second request with the same key and different target language skips cooled-down Gemini models completely
+    const token2 = encodeTranslateToken({
+      src: { u: 'https://example.com/cooldown-src.srt', f: 'srt' },
+      fromLang: 'eng',
+      toLang: 'fre',
+      aiProvider: 'gemini',
+      aiApiKey: 'AIzaSy_cooldown_fast_skip_test'
+    });
+    const res2 = await request(app).get(`/translate/${token2}.srt`);
+    expect(res2.status).toBe(200);
+    expect(geminiCalls).toBe(geminiCallsAfterFirst);
+    expect(gtxCalls).toBe(3);
   });
 });

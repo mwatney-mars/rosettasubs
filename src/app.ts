@@ -16,6 +16,7 @@ import { annotateSrtIdioms, transcribeMediaToSrt, translateSrtContent } from './
 import { mergeDualSrt } from './subtitleConverter';
 import { searchCache, subtitleContentCache } from './cache';
 import { isPrivateLanRequest, metrics } from './metrics';
+import { TranslateTokenPayload } from './types';
 
 function resolveBaseUrl(req: Request): string {
   const configuredUrl = process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL;
@@ -299,6 +300,59 @@ export function createApp() {
     }
   );
 
+  const inFlightJobs = new Map<string, Promise<string>>();
+  let activePrewarms = 0;
+  const MAX_CONCURRENT_PREWARMS = 3;
+
+  const prepareTranslationJob = (payload: TranslateTokenPayload) => {
+    const cacheKey = `tr:${payload.aiProvider}:${payload.aiModel ?? ''}:${payload.fromLang}:${payload.toLang}:${payload.src.u}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
+    const sharedKey = `tr:shared:${payload.fromLang}:${payload.toLang}:${payload.src.u}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
+    const cached =
+      subtitleContentCache.get(cacheKey) ||
+      (!payload.aiApiKey ? subtitleContentCache.get(sharedKey) : undefined);
+    const jobKey = payload.aiApiKey ? cacheKey : sharedKey;
+
+    const getOrStartJob = (): Promise<string> => {
+      let job = inFlightJobs.get(jobKey);
+      if (!job) {
+        job = (async () => {
+          const sourceSrt = await fetchAndNormalizeSubtitle(
+            {
+              ...payload.src,
+              l: payload.src.l || payload.fromLang
+            },
+            12000,
+            { allowAnyLangRescue: true }
+          );
+          const translatedSrt = await translateSrtContent({
+            srtContent: sourceSrt,
+            fromLang: payload.fromLang,
+            toLang: payload.toLang,
+            aiProvider: payload.aiProvider,
+            apiKey: payload.aiApiKey,
+            model: payload.aiModel,
+            baseUrl: payload.aiBaseUrl
+          });
+
+          if (translatedSrt.trim()) {
+            subtitleContentCache.set(sharedKey, translatedSrt);
+            if (payload.aiApiKey) {
+              subtitleContentCache.set(cacheKey, translatedSrt);
+            }
+          }
+          return translatedSrt;
+        })();
+        inFlightJobs.set(jobKey, job);
+        void job.catch(() => {}).finally(() => {
+          inFlightJobs.delete(jobKey);
+        });
+      }
+      return job;
+    };
+
+    return { cached, jobKey, getOrStartJob };
+  };
+
   const handleSubtitles = async (req: Request, res: Response) => {
     try {
       const config = resolveRequestConfig(req);
@@ -315,6 +369,36 @@ export function createApp() {
         descriptiveLang,
         viaRender
       });
+
+      if (
+        process.env.NODE_ENV !== 'test' &&
+        Boolean(query.videoHash) &&
+        !config.aiApiKey &&
+        config.aiMode === 'fallback' &&
+        activePrewarms < MAX_CONCURRENT_PREWARMS
+      ) {
+        const firstTranslateSub = subtitles.find((s) => s.url.includes('/translate/'));
+        const tokenMatch = firstTranslateSub?.url.match(
+          /\/translate\/([^/?]+?)(?:\.srt)?(?:$|\?)/
+        );
+        const prewarmPayload = tokenMatch ? decodeTranslateToken(tokenMatch[1]) : null;
+        if (prewarmPayload && prewarmPayload.src && prewarmPayload.toLang) {
+          const { cached, jobKey, getOrStartJob } = prepareTranslationJob(prewarmPayload);
+          if (!cached && !inFlightJobs.has(jobKey)) {
+            activePrewarms++;
+            void getOrStartJob()
+              .then(() =>
+                logEvent(
+                  `[PREWARM-OK] ${prewarmPayload.fromLang}->${prewarmPayload.toLang} u=${prewarmPayload.src.u}`
+                )
+              )
+              .catch(() => {})
+              .finally(() => {
+                activePrewarms = Math.max(0, activePrewarms - 1);
+              });
+          }
+        }
+      }
 
       logEvent(
         `[SUBTITLES] type=${type} id=${rawId} extra=${rawExtra || '-'} langs=${config.languages.join(',')} count=${subtitles.length} sample=${subtitles
@@ -385,8 +469,6 @@ export function createApp() {
     }
   });
 
-  const inFlightJobs = new Map<string, Promise<string>>();
-
   app.get('/translate/:token', async (req: Request, res: Response) => {
     const payload = decodeTranslateToken(req.params.token);
     if (!payload || !payload.src || !payload.toLang) {
@@ -394,11 +476,7 @@ export function createApp() {
       return;
     }
 
-    const cacheKey = `tr:${payload.aiProvider}:${payload.aiModel ?? ''}:${payload.fromLang}:${payload.toLang}:${payload.src.u}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
-    const sharedKey = `tr:shared:${payload.fromLang}:${payload.toLang}:${payload.src.u}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
-    const cached =
-      subtitleContentCache.get(cacheKey) ||
-      (!payload.aiApiKey ? subtitleContentCache.get(sharedKey) : undefined);
+    const { cached, getOrStartJob } = prepareTranslationJob(payload);
     if (cached) {
       metrics.recordTranslation('cacheHit', 1, false);
       res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
@@ -407,41 +485,8 @@ export function createApp() {
       return;
     }
 
-    let job = inFlightJobs.get(cacheKey);
-    if (!job) {
-      job = (async () => {
-        const sourceSrt = await fetchAndNormalizeSubtitle(
-          {
-            ...payload.src,
-            l: payload.src.l || payload.fromLang
-          },
-          12000,
-          { allowAnyLangRescue: true }
-        );
-        const translatedSrt = await translateSrtContent({
-          srtContent: sourceSrt,
-          fromLang: payload.fromLang,
-          toLang: payload.toLang,
-          aiProvider: payload.aiProvider,
-          apiKey: payload.aiApiKey,
-          model: payload.aiModel,
-          baseUrl: payload.aiBaseUrl
-        });
-
-        if (translatedSrt.trim()) {
-          subtitleContentCache.set(cacheKey, translatedSrt);
-          subtitleContentCache.set(sharedKey, translatedSrt);
-        }
-        return translatedSrt;
-      })();
-      inFlightJobs.set(cacheKey, job);
-      void job.catch(() => {}).finally(() => {
-        inFlightJobs.delete(cacheKey);
-      });
-    }
-
     try {
-      const translatedSrt = await job;
+      const translatedSrt = await getOrStartJob();
 
       logEvent(
         `[TRANSLATE-OK] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${payload.src.u} bytes=${Buffer.byteLength(translatedSrt, 'utf8')}`

@@ -205,28 +205,58 @@ export class PersistentSubtitleCache extends TTLCache<string> {
     const loc = this.getFilePath(key);
     if (!loc || !value) return;
 
-    try {
-      fs.mkdirSync(loc.dir, { recursive: true });
-      let prevSize = 0;
-      const existed = fs.existsSync(loc.file);
-      if (existed) {
-        try {
-          prevSize = fs.statSync(loc.file).size;
-        } catch {
-          prevSize = 0;
+    if (process.env.NODE_ENV === 'test') {
+      try {
+        fs.mkdirSync(loc.dir, { recursive: true });
+        let prevSize = 0;
+        const existed = fs.existsSync(loc.file);
+        if (existed) {
+          try {
+            prevSize = fs.statSync(loc.file).size;
+          } catch {
+            prevSize = 0;
+          }
         }
+        const gz = zlib.gzipSync(Buffer.from(value, 'utf8'), { level: 1 });
+        const tmpFile = `${loc.file}.${process.pid}.tmp`;
+        fs.writeFileSync(tmpFile, gz);
+        fs.renameSync(tmpFile, loc.file);
+        if (!existed) {
+          this.diskFiles++;
+        }
+        this.diskBytes = Math.max(0, this.diskBytes - prevSize + gz.length);
+      } catch {
+        // ignore disk write error
       }
-      const gz = zlib.gzipSync(Buffer.from(value, 'utf8'), { level: 1 });
-      const tmpFile = `${loc.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmpFile, gz);
-      fs.renameSync(tmpFile, loc.file);
-      if (!existed) {
-        this.diskFiles++;
-      }
-      this.diskBytes = Math.max(0, this.diskBytes - prevSize + gz.length);
-    } catch {
-      // ignore disk write error
+      return;
     }
+
+    zlib.gzip(Buffer.from(value, 'utf8'), { level: 1 }, (gzErr, gz) => {
+      if (gzErr || !gz) return;
+      void (async () => {
+        try {
+          await fs.promises.mkdir(loc.dir, { recursive: true });
+          let prevSize = 0;
+          let existed = false;
+          try {
+            const st = await fs.promises.stat(loc.file);
+            prevSize = st.size;
+            existed = true;
+          } catch {
+            prevSize = 0;
+          }
+          const tmpFile = `${loc.file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+          await fs.promises.writeFile(tmpFile, gz);
+          await fs.promises.rename(tmpFile, loc.file);
+          if (!existed) {
+            this.diskFiles++;
+          }
+          this.diskBytes = Math.max(0, this.diskBytes - prevSize + gz.length);
+        } catch {
+          // ignore disk write error
+        }
+      })();
+    });
   }
 
   override clear(): void {
