@@ -1,3 +1,4 @@
+import { setMaxListeners } from 'events';
 import { AIProviderName, SrtCue } from '../types';
 import { getLanguageName, toIso639_1 } from '../languages';
 import { normalizeToSrt, parseSrt, serializeSrt } from '../subtitleConverter';
@@ -555,6 +556,7 @@ async function translateCuesViaGoogleFree(
 
   const map = new Map<number, string>();
   const groupController = new AbortController();
+  setMaxListeners(GOOGLE_FREE_CONCURRENCY * 3, groupController.signal);
   const onRateLimit = () => groupController.abort();
   let firstError: Error | undefined;
 

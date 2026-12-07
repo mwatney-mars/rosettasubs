@@ -1171,6 +1171,45 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     } finally {
       vi.useRealTimers();
     }
+
+    // 16-chunk wave (800 unique cues) must not emit MaxListenersExceededWarning on AbortSignal
+    vi.restoreAllMocks();
+    clearModelCooldowns();
+    const warnSpy = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.includes('clients5.google.com/translate_a/t')) {
+          await new Promise((r) => setTimeout(r, 10));
+          const params = new URLSearchParams(String(init?.body || ''));
+          const qs = params.getAll('q');
+          return new Response(JSON.stringify(qs.map((q) => `ES:${q}`)), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        return new Response('', { status: 404 });
+      });
+
+      const cues800 = Array.from(
+        { length: 800 },
+        (_, i) => `${i + 1}\n00:00:01,000 --> 00:00:02,000\nWave line ${i + 1}`
+      ).join('\n\n');
+
+      const out800 = await translateSrtContent({
+        srtContent: cues800,
+        fromLang: 'eng',
+        toLang: 'spa',
+        aiProvider: 'gemini'
+      });
+      expect(out800).toContain('ES:Wave line 800');
+      const maxListenerWarnings = warnSpy.mock.calls.filter((args) =>
+        args.some((a) => String(a).includes('MaxListenersExceededWarning') || String(a).includes('abort listeners'))
+      );
+      expect(maxListenerWarnings).toHaveLength(0);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('fails over from primary upstream 503 to fallback without retrying primary when fallbacks exist', async () => {
