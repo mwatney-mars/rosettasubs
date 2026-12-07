@@ -15,8 +15,15 @@ import { fetchAndNormalizeSubtitle } from './providers/fetcher';
 import { annotateSrtIdioms, transcribeMediaToSrt, translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt } from './subtitleConverter';
 import { searchCache, subtitleContentCache } from './cache';
-import { isPrivateLanRequest, metrics } from './metrics';
-import { TranslateTokenPayload } from './types';
+import {
+  compactRequestPathForLog,
+  isPrivateLanRequest,
+  metrics,
+  sanitizeErrorMessageForLog,
+  sanitizeUpstreamUrlForLog
+} from './metrics';
+import { DualTokenPayload, TranslateTokenPayload } from './types';
+import { UnsafeUrlError } from './urlSafety';
 
 function resolveBaseUrl(req: Request): string {
   const configuredUrl = process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL;
@@ -28,15 +35,16 @@ function resolveBaseUrl(req: Request): string {
   return `${proto}://${host}`;
 }
 
-export function createApp() {
+export function createApp(options?: { enablePrewarm?: boolean }) {
   const app = express();
+  const prewarmEnabled = options?.enablePrewarm ?? process.env.NODE_ENV !== 'test';
   const recentLogs: string[] = [];
   const logEvent = (msg: string) => {
     const entry = `${new Date().toISOString()} ${msg}`;
     recentLogs.push(entry);
     if (recentLogs.length > 100) recentLogs.shift();
     if (process.env.NODE_ENV !== 'test') {
-      console.log(entry);
+      process.stdout.write(`${entry}\n`);
     }
   };
 
@@ -155,7 +163,7 @@ export function createApp() {
         bytesReceived: reqBytes
       });
       const ua = req.headers['user-agent'] || '-';
-      const compactUrl = req.originalUrl.replace(/^\/eyJ[A-Za-z0-9+/=_-]{20,}(?=\/)/, '/<cfg>');
+      const compactUrl = compactRequestPathForLog(req.originalUrl);
       const shortPath =
         compactUrl.length > 140 ? `${compactUrl.slice(0, 140)}...` : compactUrl;
       logEvent(
@@ -308,8 +316,7 @@ export function createApp() {
     const cacheKey = `tr:${payload.aiProvider}:${payload.aiModel ?? ''}:${payload.fromLang}:${payload.toLang}:${payload.src.u}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
     const sharedKey = `tr:shared:${payload.fromLang}:${payload.toLang}:${payload.src.u}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
     const cached =
-      subtitleContentCache.get(cacheKey) ||
-      (!payload.aiApiKey ? subtitleContentCache.get(sharedKey) : undefined);
+      subtitleContentCache.get(sharedKey) || subtitleContentCache.get(cacheKey);
     const jobKey = payload.aiApiKey ? cacheKey : sharedKey;
 
     const getOrStartJob = (): Promise<string> => {
@@ -321,7 +328,7 @@ export function createApp() {
               ...payload.src,
               l: payload.src.l || payload.fromLang
             },
-            12000,
+            8000,
             { allowAnyLangRescue: true }
           );
           const translatedSrt = await translateSrtContent({
@@ -353,6 +360,110 @@ export function createApp() {
     return { cached, jobKey, getOrStartJob };
   };
 
+  const prepareDualJob = (payload: DualTokenPayload) => {
+    const cacheKey = [
+      'dual',
+      payload.primary?.u ?? '',
+      payload.secondary?.u ?? '',
+      payload.primaryLang,
+      payload.secondaryLang,
+      payload.annotate ? 'ann1' : 'ann0',
+      payload.annotate ? (payload.aiProvider ?? '') : '',
+      payload.annotate ? (payload.aiModel ?? '') : '',
+      payload.primary?.se ?? payload.secondary?.se ?? '',
+      payload.primary?.ep ?? payload.secondary?.ep ?? ''
+    ].join(':');
+    const cached = subtitleContentCache.get(cacheKey);
+    const jobKey =
+      payload.aiApiKey && payload.annotate
+        ? `${cacheKey}:${payload.aiApiKey.slice(-8)}`
+        : cacheKey;
+
+    const getOrStartJob = (): Promise<string> => {
+      let job = inFlightJobs.get(jobKey);
+      if (!job) {
+        job = (async () => {
+          const aiProvider = payload.aiProvider || 'gemini';
+          let primarySrt = '';
+          let secondarySrt = '';
+
+          if (payload.primary && payload.secondary) {
+            [primarySrt, secondarySrt] = await Promise.all([
+              fetchAndNormalizeSubtitle({
+                ...payload.primary,
+                l: payload.primary.l || payload.primaryLang
+              }),
+              fetchAndNormalizeSubtitle({
+                ...payload.secondary,
+                l: payload.secondary.l || payload.secondaryLang
+              })
+            ]);
+          } else if (payload.primary) {
+            primarySrt = await fetchAndNormalizeSubtitle({
+              ...payload.primary,
+              l: payload.primary.l || payload.primaryLang
+            });
+            secondarySrt = await translateSrtContent({
+              srtContent: primarySrt,
+              fromLang: payload.primaryLang,
+              toLang: payload.secondaryLang,
+              aiProvider,
+              apiKey: payload.aiApiKey,
+              model: payload.aiModel,
+              baseUrl: payload.aiBaseUrl
+            });
+          } else if (payload.secondary) {
+            secondarySrt = await fetchAndNormalizeSubtitle({
+              ...payload.secondary,
+              l: payload.secondary.l || payload.secondaryLang
+            });
+            primarySrt = await translateSrtContent({
+              srtContent: secondarySrt,
+              fromLang: payload.secondaryLang,
+              toLang: payload.primaryLang,
+              aiProvider,
+              apiKey: payload.aiApiKey,
+              model: payload.aiModel,
+              baseUrl: payload.aiBaseUrl
+            });
+          }
+
+          if (payload.annotate) {
+            try {
+              primarySrt = await annotateSrtIdioms({
+                srtContent: primarySrt,
+                fromLang: payload.primaryLang,
+                toLang: payload.secondaryLang,
+                aiProvider,
+                apiKey: payload.aiApiKey,
+                model: payload.aiModel,
+                baseUrl: payload.aiBaseUrl
+              });
+            } catch (annErr) {
+              const annMsg = annErr instanceof Error ? annErr.message : String(annErr);
+              logEvent(
+                `[DUAL-WARN] annotate failed (${payload.primaryLang}->${payload.secondaryLang}), serving unannotated dual track: "${annMsg.replace(/\s+/g, ' ').slice(0, 200)}"`
+              );
+            }
+          }
+
+          const merged = mergeDualSrt(primarySrt, secondarySrt);
+          if (merged.trim()) {
+            subtitleContentCache.set(cacheKey, merged);
+          }
+          return merged;
+        })();
+        inFlightJobs.set(jobKey, job);
+        void job.catch(() => {}).finally(() => {
+          inFlightJobs.delete(jobKey);
+        });
+      }
+      return job;
+    };
+
+    return { cached, jobKey, getOrStartJob };
+  };
+
   const handleSubtitles = async (req: Request, res: Response) => {
     try {
       const config = resolveRequestConfig(req);
@@ -371,12 +482,45 @@ export function createApp() {
       });
 
       if (
-        process.env.NODE_ENV !== 'test' &&
+        prewarmEnabled &&
         Boolean(query.videoHash) &&
-        !config.aiApiKey &&
-        config.aiMode === 'fallback' &&
+        (config.aiMode !== 'off' || config.dualSubtitles) &&
         activePrewarms < MAX_CONCURRENT_PREWARMS
       ) {
+        const tryStartPrewarm = (
+          jobKey: string,
+          cached: string | undefined,
+          startFn: () => Promise<string>,
+          logLabel: string
+        ) => {
+          if (!cached && !inFlightJobs.has(jobKey) && activePrewarms < MAX_CONCURRENT_PREWARMS) {
+            activePrewarms++;
+            void startFn()
+              .then(() => logEvent(`[PREWARM-OK] ${logLabel}`))
+              .catch(() => {})
+              .finally(() => {
+                activePrewarms = Math.max(0, activePrewarms - 1);
+              });
+          }
+        };
+
+        const firstDualSub = subtitles.find((s) => s.url.includes('/dual/'));
+        const dualTokenMatch = firstDualSub?.url.match(/\/dual\/([^/?]+?)(?:\.srt)?(?:$|\?)/);
+        const prewarmDualPayload = dualTokenMatch ? decodeDualToken(dualTokenMatch[1]) : null;
+        if (
+          prewarmDualPayload &&
+          (prewarmDualPayload.primary || prewarmDualPayload.secondary) &&
+          !prewarmDualPayload.annotate
+        ) {
+          const { cached, jobKey, getOrStartJob } = prepareDualJob(prewarmDualPayload);
+          tryStartPrewarm(
+            jobKey,
+            cached,
+            getOrStartJob,
+            `dual ${prewarmDualPayload.primaryLang}+${prewarmDualPayload.secondaryLang}`
+          );
+        }
+
         const firstTranslateSub = subtitles.find((s) => s.url.includes('/translate/'));
         const tokenMatch = firstTranslateSub?.url.match(
           /\/translate\/([^/?]+?)(?:\.srt)?(?:$|\?)/
@@ -384,19 +528,12 @@ export function createApp() {
         const prewarmPayload = tokenMatch ? decodeTranslateToken(tokenMatch[1]) : null;
         if (prewarmPayload && prewarmPayload.src && prewarmPayload.toLang) {
           const { cached, jobKey, getOrStartJob } = prepareTranslationJob(prewarmPayload);
-          if (!cached && !inFlightJobs.has(jobKey)) {
-            activePrewarms++;
-            void getOrStartJob()
-              .then(() =>
-                logEvent(
-                  `[PREWARM-OK] ${prewarmPayload.fromLang}->${prewarmPayload.toLang} u=${prewarmPayload.src.u}`
-                )
-              )
-              .catch(() => {})
-              .finally(() => {
-                activePrewarms = Math.max(0, activePrewarms - 1);
-              });
-          }
+          tryStartPrewarm(
+            jobKey,
+            cached,
+            getOrStartJob,
+            `${prewarmPayload.fromLang}->${prewarmPayload.toLang} u=${sanitizeUpstreamUrlForLog(prewarmPayload.src.u)}`
+          );
         }
       }
 
@@ -449,7 +586,7 @@ export function createApp() {
   app.get('/sub/:token', async (req: Request, res: Response) => {
     const payload = decodeProxyToken(req.params.token);
     if (!payload || !payload.u) {
-      logEvent(`[SUB-400] invalid token=${req.params.token.slice(0, 30)}`);
+      logEvent(`[SUB-400] invalid token (len=${req.params.token.length})`);
       res.status(400).send('Invalid subtitle token');
       return;
     }
@@ -457,15 +594,19 @@ export function createApp() {
     try {
       const srt = await fetchAndNormalizeSubtitle(payload);
       logEvent(
-        `[SUB-OK] u=${payload.u} fb=${payload.fb || '-'} bytes=${Buffer.byteLength(srt, 'utf8')} se=${payload.se ?? '-'} ep=${payload.ep ?? '-'}`
+        `[SUB-OK] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} bytes=${Buffer.byteLength(srt, 'utf8')} se=${payload.se ?? '-'} ep=${payload.ep ?? '-'}`
       );
       res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, immutable');
       res.send(srt);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Subtitle fetch failed';
-      logEvent(`[SUB-ERR] u=${payload.u} fb=${payload.fb || '-'} err="${msg}"`);
-      res.status(502).send(msg);
+      const rawMsg = err instanceof Error ? err.message : 'Subtitle fetch failed';
+      const msg = sanitizeErrorMessageForLog(rawMsg);
+      const status = err instanceof UnsafeUrlError ? 400 : 502;
+      logEvent(
+        `[SUB-ERR] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} err="${msg}"`
+      );
+      res.status(status).send(msg);
     }
   });
 
@@ -489,17 +630,19 @@ export function createApp() {
       const translatedSrt = await getOrStartJob();
 
       logEvent(
-        `[TRANSLATE-OK] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${payload.src.u} bytes=${Buffer.byteLength(translatedSrt, 'utf8')}`
+        `[TRANSLATE-OK] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} bytes=${Buffer.byteLength(translatedSrt, 'utf8')}`
       );
       res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.send(translatedSrt);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Subtitle translation failed';
+      const rawMsg = err instanceof Error ? err.message : 'Subtitle translation failed';
+      const msg = sanitizeErrorMessageForLog(rawMsg);
+      const status = err instanceof UnsafeUrlError ? 400 : 502;
       logEvent(
-        `[TRANSLATE-ERR] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${payload.src.u} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
+        `[TRANSLATE-ERR] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
       );
-      res.status(502).send(msg);
+      res.status(status).send(msg);
     }
   });
 
@@ -515,20 +658,7 @@ export function createApp() {
       return;
     }
 
-    const cacheKey = [
-      'dual',
-      payload.primary?.u ?? '',
-      payload.secondary?.u ?? '',
-      payload.primaryLang,
-      payload.secondaryLang,
-      payload.annotate ? 'ann1' : 'ann0',
-      payload.aiProvider ?? '',
-      payload.aiModel ?? '',
-      payload.primary?.se ?? payload.secondary?.se ?? '',
-      payload.primary?.ep ?? payload.secondary?.ep ?? ''
-    ].join(':');
-
-    const cached = subtitleContentCache.get(cacheKey);
+    const { cached, getOrStartJob } = prepareDualJob(payload);
     if (cached) {
       metrics.recordTranslation('cacheHit', 1, false);
       res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
@@ -537,87 +667,8 @@ export function createApp() {
       return;
     }
 
-    let job = inFlightJobs.get(cacheKey);
-    if (!job) {
-      job = (async () => {
-        const aiProvider = payload.aiProvider || 'gemini';
-        let primarySrt = '';
-        let secondarySrt = '';
-
-        if (payload.primary && payload.secondary) {
-          [primarySrt, secondarySrt] = await Promise.all([
-            fetchAndNormalizeSubtitle({
-              ...payload.primary,
-              l: payload.primary.l || payload.primaryLang
-            }),
-            fetchAndNormalizeSubtitle({
-              ...payload.secondary,
-              l: payload.secondary.l || payload.secondaryLang
-            })
-          ]);
-        } else if (payload.primary) {
-          primarySrt = await fetchAndNormalizeSubtitle({
-            ...payload.primary,
-            l: payload.primary.l || payload.primaryLang
-          });
-          secondarySrt = await translateSrtContent({
-            srtContent: primarySrt,
-            fromLang: payload.primaryLang,
-            toLang: payload.secondaryLang,
-            aiProvider,
-            apiKey: payload.aiApiKey,
-            model: payload.aiModel,
-            baseUrl: payload.aiBaseUrl
-          });
-        } else if (payload.secondary) {
-          secondarySrt = await fetchAndNormalizeSubtitle({
-            ...payload.secondary,
-            l: payload.secondary.l || payload.secondaryLang
-          });
-          primarySrt = await translateSrtContent({
-            srtContent: secondarySrt,
-            fromLang: payload.secondaryLang,
-            toLang: payload.primaryLang,
-            aiProvider,
-            apiKey: payload.aiApiKey,
-            model: payload.aiModel,
-            baseUrl: payload.aiBaseUrl
-          });
-        }
-
-        if (payload.annotate) {
-          try {
-            primarySrt = await annotateSrtIdioms({
-              srtContent: primarySrt,
-              fromLang: payload.primaryLang,
-              toLang: payload.secondaryLang,
-              aiProvider,
-              apiKey: payload.aiApiKey,
-              model: payload.aiModel,
-              baseUrl: payload.aiBaseUrl
-            });
-          } catch (annErr) {
-            const annMsg = annErr instanceof Error ? annErr.message : String(annErr);
-            logEvent(
-              `[DUAL-WARN] annotate failed (${payload.primaryLang}->${payload.secondaryLang}), serving unannotated dual track: "${annMsg.replace(/\s+/g, ' ').slice(0, 200)}"`
-            );
-          }
-        }
-
-        const merged = mergeDualSrt(primarySrt, secondarySrt);
-        if (merged.trim()) {
-          subtitleContentCache.set(cacheKey, merged);
-        }
-        return merged;
-      })();
-      inFlightJobs.set(cacheKey, job);
-      void job.catch(() => {}).finally(() => {
-        inFlightJobs.delete(cacheKey);
-      });
-    }
-
     try {
-      const merged = await job;
+      const merged = await getOrStartJob();
 
       logEvent(
         `[DUAL-OK] ${payload.primaryLang}+${payload.secondaryLang} bytes=${Buffer.byteLength(merged, 'utf8')}`
@@ -626,11 +677,13 @@ export function createApp() {
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.send(merged);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Dual subtitle generation failed';
+      const rawMsg = err instanceof Error ? err.message : 'Dual subtitle generation failed';
+      const msg = sanitizeErrorMessageForLog(rawMsg);
+      const status = err instanceof UnsafeUrlError ? 400 : 502;
       logEvent(
-        `[DUAL-ERR] ${payload.primaryLang}+${payload.secondaryLang} u=${payload.primary?.u || payload.secondary?.u || '-'} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
+        `[DUAL-ERR] ${payload.primaryLang}+${payload.secondaryLang} u=${sanitizeUpstreamUrlForLog(payload.primary?.u || payload.secondary?.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
       );
-      res.status(502).send(msg);
+      res.status(status).send(msg);
     }
   });
 
@@ -652,8 +705,10 @@ export function createApp() {
       });
       res.json({ srt });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Multimodal transcription failed';
-      res.status(502).json({ error: msg });
+      const rawMsg = err instanceof Error ? err.message : 'Multimodal transcription failed';
+      const msg = sanitizeErrorMessageForLog(rawMsg);
+      const status = err instanceof UnsafeUrlError ? 400 : 502;
+      res.status(status).json({ error: msg });
     }
   });
 

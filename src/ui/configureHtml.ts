@@ -652,6 +652,59 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       opacity: 0.4;
     }
 
+    .byok-drawer {
+      margin-top: 16px;
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      background: var(--bg);
+      transition: opacity 150ms var(--ease), border-color 150ms var(--ease);
+    }
+
+    .byok-drawer.disabled {
+      opacity: 0.4;
+    }
+
+    .byok-summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      font-size: 13px;
+      line-height: 20px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      user-select: none;
+    }
+
+    .byok-summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .byok-summary::after {
+      content: '+';
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 14px;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .byok-drawer[open] .byok-summary::after {
+      content: '−';
+      color: var(--accent);
+    }
+
+    .byok-summary:hover {
+      color: var(--text);
+    }
+
+    .byok-body {
+      padding: 0 14px 14px;
+      border-top: 1px solid var(--hairline);
+    }
+
     /* Switch rows */
     .switch-grid {
       display: grid;
@@ -1087,46 +1140,52 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
           <div class="card-header">
             <div>
               <h2 class="step-title"><span class="step-num">03</span> <span data-i18n="step3Title">AI translation fallback</span></h2>
-              <p class="hint" data-i18n="step3Hint">Works out of the box when your language is missing — add an optional API key for higher-quality LLM translation</p>
+              <p class="hint" data-i18n="step3Hint">Instant built-in translation works out of the box — no API key needed</p>
             </div>
+            <span class="tag tag-free" data-i18n="noKeyRequired">No key required</span>
           </div>
 
-          <div class="field-grid">
-            <label class="field">
-              <span data-i18n="aiTriggerLabel">Translation trigger</span>
-              <select id="aiMode">
-                <option value="fallback" data-i18n="aiModeFallback">Fallback only when native subtitles are missing</option>
-                <option value="always" data-i18n="aiModeAlways">Always include an AI-translated track</option>
-                <option value="off" data-i18n="aiModeOff">Off</option>
-              </select>
-            </label>
+          <label class="field">
+            <span data-i18n="aiTriggerLabel">Translation trigger</span>
+            <select id="aiMode">
+              <option value="fallback" data-i18n="aiModeFallback">Fallback only when native subtitles are missing</option>
+              <option value="always" data-i18n="aiModeAlways">Always include an AI-translated track</option>
+              <option value="off" data-i18n="aiModeOff">Off</option>
+            </select>
+          </label>
 
-            <label class="field">
-              <span data-i18n="aiProviderLabel">AI provider (optional upgrade)</span>
-              <select id="aiProvider">
-                <option value="gemini">Google Gemini</option>
-                <option value="openai">OpenAI compatible</option>
-              </select>
-            </label>
-          </div>
+          <details id="byokDrawer" class="byok-drawer">
+            <summary class="byok-summary">
+              <span data-i18n="advancedByokToggle">Optional: Bring Your Own AI Key (B2/C1 idiom notes &amp; rate-limit backup)</span>
+            </summary>
+            <div id="aiDetails" class="byok-body ai-details">
+              <div class="field-grid">
+                <label class="field">
+                  <span data-i18n="aiProviderLabel">AI provider (optional upgrade)</span>
+                  <select id="aiProvider">
+                    <option value="gemini">Google Gemini</option>
+                    <option value="openai">OpenAI compatible</option>
+                  </select>
+                </label>
 
-          <div id="aiDetails" class="field-grid ai-details">
-            <label class="field">
-              <div class="field-label-row">
-                <span data-i18n="aiKeyLabel">Provider API key (optional)</span>
-                <a id="aiKeyHelpLink" class="ext-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get Gemini key &nearr;</a>
+                <label class="field">
+                  <div class="field-label-row">
+                    <span data-i18n="aiKeyLabel">Provider API key (optional)</span>
+                    <a id="aiKeyHelpLink" class="ext-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get Gemini key &nearr;</a>
+                  </div>
+                  <div class="input-with-toggle">
+                    <input type="password" id="aiApiKey" placeholder="Optional — leave blank for built-in translation" data-i18n-placeholder="aiKeyPlaceholder" autocomplete="off" />
+                    <button type="button" class="eye-btn" data-target="aiApiKey">Show</button>
+                  </div>
+                </label>
+
+                <label class="field">
+                  <span data-i18n="modelOverrideLabel">Model override</span>
+                  <input type="text" id="aiModel" placeholder="gemini-2.5-flash" />
+                </label>
               </div>
-              <div class="input-with-toggle">
-                <input type="password" id="aiApiKey" placeholder="Optional — leave blank for built-in translation" data-i18n-placeholder="aiKeyPlaceholder" autocomplete="off" />
-                <button type="button" class="eye-btn" data-target="aiApiKey">Show</button>
-              </div>
-            </label>
-
-            <label class="field">
-              <span data-i18n="modelOverrideLabel">Model override</span>
-              <input type="text" id="aiModel" placeholder="gemini-2.5-flash" />
-            </label>
-          </div>
+            </div>
+          </details>
         </div>
 
         <!-- STEP 4: PLAYBACK & FORMATTING -->
@@ -1241,7 +1300,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
   <script>
     const INITIAL_CONFIG = ${initialConfigJson};
     const LANGUAGES = ${languagesJson};
-    const BASE_URL = ${JSON.stringify(baseUrl.replace(/\/+$/, ''))} || window.location.origin;
+    const BASE_URL = ${JSON.stringify(baseUrl.replace(/\/+$/, '')).replace(/</g, '\\u003c')} || window.location.origin;
 
     const UI_TRANSLATIONS = {
       en: {
@@ -1263,7 +1322,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Direct OpenSubtitles.com REST queries with exact video hash matching',
         subdlDesc: 'Movie and TV season pack archive with automatic ZIP episode extraction',
         step3Title: 'AI translation fallback',
-        step3Hint: 'Works out of the box when your language is missing — add an optional API key for higher-quality LLM translation',
+        step3Hint: 'Instant built-in translation works out of the box — no API key needed',
+        advancedByokToggle: 'Optional: Bring Your Own AI Key (B2/C1 idiom notes & rate-limit backup)',
         aiTriggerLabel: 'Translation trigger',
         aiModeFallback: 'Fallback only when native subtitles are missing',
         aiModeAlways: 'Always include an AI-translated track',
@@ -1336,7 +1396,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Consultas REST directas a OpenSubtitles.com con coincidencia exacta de hash',
         subdlDesc: 'Archivo de películas y paquetes de temporadas de TV con extracción automática ZIP',
         step3Title: 'Traducción IA de respaldo',
-        step3Hint: 'Funciona sin configuración cuando falta tu idioma — añade una clave opcional para traducción LLM superior',
+        step3Hint: 'La traducción integrada instantánea funciona sin clave — no necesitas API key',
+        advancedByokToggle: 'Opcional: usa tu propia clave IA (notas de modismos B2/C1 y respaldo)',
         aiTriggerLabel: 'Activación de traducción',
         aiModeFallback: 'Respaldo solo cuando faltan subtítulos nativos',
         aiModeAlways: 'Incluir siempre una pista traducida con IA',
@@ -1409,7 +1470,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Consultas REST diretas ao OpenSubtitles.com com correspondência exata de hash',
         subdlDesc: 'Arquivo de filmes e pacotes de temporadas de TV com extração automática ZIP',
         step3Title: 'Tradução IA de reserva',
-        step3Hint: 'Funciona automaticamente quando falta seu idioma — adicione uma chave opcional para tradução LLM superior',
+        step3Hint: 'A tradução integrada instantânea funciona direto — sem precisar de chave API',
+        advancedByokToggle: 'Opcional: usar sua própria chave IA (notas B2/C1 e reserva)',
         aiTriggerLabel: 'Gatilho de tradução',
         aiModeFallback: 'Apenas quando faltarem legendas nativas',
         aiModeAlways: 'Sempre incluir uma faixa traduzida por IA',
@@ -1482,7 +1544,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Requêtes REST directes vers OpenSubtitles.com avec correspondance exacte du hash',
         subdlDesc: 'Archives de films et packs de saisons TV avec extraction ZIP automatique',
         step3Title: 'Traduction IA de secours',
-        step3Hint: 'Fonctionne immédiatement si votre langue est absente — ajoutez une clé API optionnelle pour une traduction LLM supérieure',
+        step3Hint: 'La traduction intégrée instantanée fonctionne immédiatement — aucune clé requise',
+        advancedByokToggle: 'Optionnel : votre propre clé IA (notes B2/C1 et secours)',
         aiTriggerLabel: 'Déclenchement de la traduction',
         aiModeFallback: 'Secours uniquement si les sous-titres natifs manquent',
         aiModeAlways: 'Toujours inclure une piste traduite par IA',
@@ -1555,7 +1618,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Direkte OpenSubtitles.com REST-Abfragen mit exaktem Video-Hash-Abgleich',
         subdlDesc: 'Film- und Serienstaffel-Archiv mit automatischem ZIP-Entpacken',
         step3Title: 'KI-Übersetzungs-Fallback',
-        step3Hint: 'Funktioniert sofort, wenn deine Sprache fehlt — optionaler API-Schlüssel für noch bessere LLM-Übersetzungen',
+        step3Hint: 'Sofortige integrierte Übersetzung funktioniert direkt — kein API-Schlüssel nötig',
+        advancedByokToggle: 'Optional: eigenen KI-Schlüssel nutzen (B2/C1-Redewendungen & Backup)',
         aiTriggerLabel: 'Übersetzungs-Auslöser',
         aiModeFallback: 'Nur als Fallback, wenn Originaluntertitel fehlen',
         aiModeAlways: 'Immer eine KI-übersetzte Spur einschließen',
@@ -1628,7 +1692,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Query REST dirette a OpenSubtitles.com con corrispondenza esatta hash',
         subdlDesc: 'Archivio film e pacchetti stagioni TV con estrazione automatica ZIP',
         step3Title: 'Traduzione IA di riserva',
-        step3Hint: 'Funziona subito quando manca la tua lingua — aggiungi una chiave API opzionale per una traduzione LLM superiore',
+        step3Hint: 'La traduzione integrata istantanea funziona subito — nessuna chiave API richiesta',
+        advancedByokToggle: 'Opzionale: usa la tua chiave IA (note idiomatiche B2/C1 e backup)',
         aiTriggerLabel: 'Attivazione traduzione',
         aiModeFallback: 'Solo quando mancano i sottotitoli nativi',
         aiModeAlways: 'Includi sempre una traccia tradotta con IA',
@@ -1701,7 +1766,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Interogări REST directe către OpenSubtitles.com cu potrivire exactă hash',
         subdlDesc: 'Arhivă de filme și pachete de sezoane TV cu extragere automată ZIP',
         step3Title: 'Traducere AI de rezervă',
-        step3Hint: 'Funcționează automat când lipsește limba ta — adaugă o cheie API opțională pentru traducere LLM superioară',
+        step3Hint: 'Traducerea integrată instantanee funcționează direct — fără cheie API',
+        advancedByokToggle: 'Opțional: folosește propria cheie AI (note B2/C1 și rezervă)',
         aiTriggerLabel: 'Declanșator traducere',
         aiModeFallback: 'Doar când lipsesc subtitrările native',
         aiModeAlways: 'Include întotdeauna o pistă tradusă cu AI',
@@ -1774,7 +1840,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Tam video hash eşleşmesiyle doğrudan OpenSubtitles.com REST sorguları',
         subdlDesc: 'Otomatik ZIP bölüm çıkarmalı film ve dizi sezon paketi arşivi',
         step3Title: 'Yapay zeka çeviri yedeği',
-        step3Hint: 'Diliniz eksik olduğunda kutudan çıktığı gibi çalışır — daha yüksek kaliteli LLM çevirisi için isteğe bağlı API anahtarı ekleyin',
+        step3Hint: 'Anında yerleşik çeviri kutudan çıktığı gibi çalışır — API anahtarı gerekmez',
+        advancedByokToggle: 'İsteğe bağlı: kendi YZ anahtarınızı ekleyin (B2/C1 deyim notları ve yedek)',
         aiTriggerLabel: 'Çeviri tetikleyicisi',
         aiModeFallback: 'Yalnızca yerel altyazı bulunamadığında yedek olarak kullan',
         aiModeAlways: 'Her zaman yapay zeka çevirisi ekle',
@@ -1847,7 +1914,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Прямые REST-запросы к OpenSubtitles.com с точным совпадением хэша видео',
         subdlDesc: 'Архив фильмов и сезонных паков сериалов с автоматической распаковкой ZIP',
         step3Title: 'Резервный ИИ-перевод',
-        step3Hint: 'Работает сразу из коробки, если нет вашего языка — добавьте ключ API для более качественного LLM-перевода',
+        step3Hint: 'Мгновенный встроенный перевод работает из коробки — API-ключ не нужен',
+        advancedByokToggle: 'Дополнительно: свой ИИ-ключ (идиомы B2/C1 и резерв)',
         aiTriggerLabel: 'Условие перевода',
         aiModeFallback: 'Только когда отсутствуют оригинальные субтитры',
         aiModeAlways: 'Всегда добавлять дорожку с ИИ-переводом',
@@ -1920,7 +1988,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'استعلامات مباشرة من OpenSubtitles.com مع مطابقة دقيقة لبصمة الفيديو',
         subdlDesc: 'أرشيف أفلام ومواسم مسلسلات كاملة مع فك ضغط تلقائي لملفات ZIP',
         step3Title: 'الترجمة الاحتياطية بالذكاء الاصطناعي',
-        step3Hint: 'تعمل تلقائياً عند عدم توفر لغتك — أضف مفتاح API اختياري لترجمة أعلى جودة',
+        step3Hint: 'تعمل الترجمة المدمجة الفورية تلقائياً — بدون الحاجة إلى مفتاح API',
+        advancedByokToggle: 'اختياري: أضف مفتاح الذكاء الاصطناعي الخاص بك (ملاحظات B2/C1 ونسخة احتياطية)',
         aiTriggerLabel: 'مشغّل الترجمة',
         aiModeFallback: 'احتياطي فقط عند غياب الترجمة الأصلية',
         aiModeAlways: 'تضمين مسار مترجم بالذكاء الاصطناعي دائماً',
@@ -1993,7 +2062,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Kueri REST langsung ke OpenSubtitles.com dengan pencocokan hash video yang presisi',
         subdlDesc: 'Arsip film dan paket musim serial TV dengan ekstraksi ZIP otomatis',
         step3Title: 'Cadangan terjemahan AI',
-        step3Hint: 'Langsung berfungsi saat bahasa Anda tidak ada — tambahkan kunci API opsional untuk terjemahan LLM yang lebih akurat',
+        step3Hint: 'Terjemahan bawaan instan langsung berfungsi — tidak perlu kunci API',
+        advancedByokToggle: 'Opsional: gunakan kunci AI sendiri (catatan idiom B2/C1 & cadangan)',
         aiTriggerLabel: 'Pemicu terjemahan',
         aiModeFallback: 'Cadangan hanya saat subtitle asli tidak tersedia',
         aiModeAlways: 'Selalu sertakan jalur terjemahan AI',
@@ -2066,7 +2136,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         osDesc: 'Bezpośrednie zapytania REST do OpenSubtitles.com z dokładnym dopasowaniem hasha',
         subdlDesc: 'Archiwum filmów i paczek sezonów seriali z automatycznym rozpakowywaniem ZIP',
         step3Title: 'Zapasowe tłumaczenie AI',
-        step3Hint: 'Działa od razu, gdy brakuje Twojego języka — dodaj opcjonalny klucz API dla wyższej jakości tłumaczenia LLM',
+        step3Hint: 'Natychmiastowe wbudowane tłumaczenie działa od razu — klucz API nie jest wymagany',
+        advancedByokToggle: 'Opcjonalnie: własny klucz AI (notatki B2/C1 i zapasowy silnik)',
         aiTriggerLabel: 'Wyzwalacz tłumaczenia',
         aiModeFallback: 'Tylko gdy brakuje natywnych napisów',
         aiModeAlways: 'Zawsze dołączaj ścieżkę przetłumaczoną przez AI',
@@ -2312,6 +2383,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const osKey = document.getElementById('osKey');
     const subdlKey = document.getElementById('subdlKey');
     const aiMode = document.getElementById('aiMode');
+    const byokDrawer = document.getElementById('byokDrawer');
     const aiProvider = document.getElementById('aiProvider');
     const aiApiKey = document.getElementById('aiApiKey');
     const aiModel = document.getElementById('aiModel');
@@ -2337,6 +2409,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     aiProvider.value = INITIAL_CONFIG.aiProvider || 'gemini';
     aiApiKey.value = INITIAL_CONFIG.aiApiKey || '';
     aiModel.value = INITIAL_CONFIG.aiModel || '';
+    if (byokDrawer && (INITIAL_CONFIG.aiApiKey || INITIAL_CONFIG.aiModel)) {
+      byokDrawer.open = true;
+    }
     proxySubtitles.checked = INITIAL_CONFIG.proxySubtitles !== false;
     includeHi.checked = INITIAL_CONFIG.includeHearingImpaired !== false;
     dualSubtitles.checked = Boolean(INITIAL_CONFIG.dualSubtitles);
@@ -2406,6 +2481,12 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       });
     });
 
+    dualSubtitlesAnnotate.addEventListener('change', () => {
+      if (dualSubtitlesAnnotate.checked && !aiApiKey.value.trim() && byokDrawer) {
+        byokDrawer.open = true;
+      }
+    });
+
     [provWyzie, provOs, provSubdl, osKey, subdlKey, aiMode, aiProvider, aiApiKey, aiModel, proxySubtitles, includeHi, dualSubtitles, dualSubtitlesNativeLang, dualSubtitlesAnnotate].forEach((el) => {
       el.addEventListener('input', updateLinks);
       el.addEventListener('change', updateLinks);
@@ -2448,8 +2529,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       document.getElementById('cardOs').classList.toggle('active', provOs.checked);
       document.getElementById('cardSubdl').classList.toggle('active', provSubdl.checked);
 
+      const aiInactive = cfg.aiMode === 'off' && !(cfg.dualSubtitles && cfg.dualSubtitlesAnnotate);
       const aiDetails = document.getElementById('aiDetails');
-      aiDetails.classList.toggle('disabled', cfg.aiMode === 'off');
+      if (aiDetails) aiDetails.classList.toggle('disabled', aiInactive);
+      if (byokDrawer) byokDrawer.classList.toggle('disabled', aiInactive);
 
       const dualDetails = document.getElementById('dualDetails');
       dualDetails.classList.toggle('disabled', !cfg.dualSubtitles);
@@ -2488,7 +2571,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       const aiSummary =
         cfg.aiMode === 'off'
           ? t('aiModeOff')
-          : (cfg.aiApiKey ? (cfg.aiProvider === 'openai' ? 'OpenAI' : 'Gemini') : t('summaryBuiltIn')) +
+          : (cfg.aiApiKey
+              ? t('summaryBuiltIn') + ' + ' + (cfg.aiProvider === 'openai' ? 'OpenAI' : 'Gemini')
+              : t('summaryBuiltIn')) +
             ' (' +
             cfg.aiMode +
             ')';

@@ -17,6 +17,7 @@ import {
 } from './subdl';
 import { searchWyzie } from './wyzie';
 import { translateSrtContent } from '../ai/multimodal';
+import { UnsafeUrlError, assertSafeExternalUrl } from '../urlSafety';
 
 interface CachedUrlContext {
   imdbId?: string;
@@ -172,12 +173,10 @@ async function downloadAndDecodeSingleUrl(
   encodingHint: string | undefined,
   se: number | undefined,
   ep: number | undefined,
-  timeoutMs: number
+  timeoutMs: number,
+  maxAttempts = 2
 ): Promise<string> {
-  const parsedUrl = new URL(rawUrl);
-  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-    throw new Error(`Unsupported protocol: ${parsedUrl.protocol}`);
-  }
+  const parsedUrl = await assertSafeExternalUrl(rawUrl);
   if (parsedUrl.hostname === 'dl.subdl.com') {
     parsedUrl.search = '';
     if (isSubdlDownloadRateLimited()) {
@@ -191,23 +190,61 @@ async function downloadAndDecodeSingleUrl(
   }
 
   let lastErr: Error | undefined;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const attempts = Math.max(1, maxAttempts);
+  const maxRedirects = 4;
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(cleanUrl, {
-        headers: {
-          'User-Agent': 'StremioMultimodalSubtitles/1.0',
-          Accept: '*/*'
-        },
-        signal: controller.signal
-      });
+      let currentFetchUrl = cleanUrl;
+      let currentHost = parsedUrl.hostname;
+      let res: Response | undefined;
+
+      for (let hop = 0; hop <= maxRedirects; hop++) {
+        res = await fetch(currentFetchUrl, {
+          headers: {
+            'User-Agent': 'StremioMultimodalSubtitles/1.0',
+            Accept: '*/*'
+          },
+          redirect: 'manual',
+          signal: controller.signal
+        });
+
+        if (
+          res.status === 301 ||
+          res.status === 302 ||
+          res.status === 303 ||
+          res.status === 307 ||
+          res.status === 308
+        ) {
+          const location = res.headers?.get?.('location');
+          if (!location) {
+            throw new Error(`Upstream subtitle redirect (${res.status}) missing Location header`);
+          }
+          if (hop === maxRedirects) {
+            throw new Error('Upstream subtitle exceeded maximum redirects');
+          }
+          const resolvedNext = new URL(location, currentFetchUrl).toString();
+          const safeNext = await assertSafeExternalUrl(resolvedNext);
+          if (safeNext.hostname === 'dl.subdl.com') {
+            safeNext.search = '';
+          }
+          currentFetchUrl = safeNext.toString();
+          currentHost = safeNext.hostname;
+          continue;
+        }
+        break;
+      }
+
+      if (!res) {
+        throw new Error('Subtitle fetch returned no response');
+      }
 
       if (!res.ok) {
         if (res.status === 404 || res.status === 410 || res.status === 469) {
           deadUrlCache.set(cleanUrl, true);
         }
-        if (res.status === 429 && parsedUrl.hostname === 'dl.subdl.com') {
+        if (res.status === 429 && currentHost === 'dl.subdl.com') {
           const retryAfter = Number(res.headers?.get?.('retry-after') || 0);
           const remaining = res.headers?.get?.('x-ratelimit-remaining');
           if (remaining === '0' || retryAfter > 60) {
@@ -216,12 +253,12 @@ async function downloadAndDecodeSingleUrl(
           }
         }
         const err = new Error(`Upstream subtitle fetch failed with HTTP ${res.status}`);
-        if ((res.status === 429 || res.status >= 500) && attempt === 0) {
+        if ((res.status === 429 || res.status >= 500) && attempt + 1 < attempts) {
           lastErr = err;
           await new Promise((r) => setTimeout(r, res.status === 429 ? 650 : 250));
           continue;
         }
-        if (res.status === 429 && parsedUrl.hostname === 'dl.subdl.com') {
+        if (res.status === 429 && currentHost === 'dl.subdl.com') {
           markSubdlDownloadRateLimited(900);
         }
         throw err;
@@ -249,9 +286,12 @@ async function downloadAndDecodeSingleUrl(
 
       return srt;
     } catch (err) {
+      if (err instanceof UnsafeUrlError) {
+        throw err;
+      }
       lastErr = err instanceof Error ? err : new Error(String(err));
       const isRetryable =
-        attempt === 0 &&
+        attempt + 1 < attempts &&
         !/HTTP 4(?!29)\d\d/.test(lastErr.message) &&
         !lastErr.message.includes('cached dead URL') &&
         !lastErr.message.includes('ZIP archive');
@@ -286,6 +326,9 @@ export async function fetchAndNormalizeSubtitle(
   const existing = inFlightFetches.get(cacheKey);
   if (existing) return existing;
 
+  const hasFallbacks = Boolean(payload.fb || (payload.fbs && payload.fbs.length > 0) || payload.id);
+  const candidateTimeoutMs = Math.min(timeoutMs, 4500);
+
   const job = (async (): Promise<string> => {
     let primaryError: Error | undefined;
 
@@ -296,7 +339,7 @@ export async function fetchAndNormalizeSubtitle(
         const resolved = await resolveOpenSubtitlesDownloadUrl(
           fileId,
           payload.osKey,
-          Math.min(timeoutMs, 6000)
+          Math.min(timeoutMs, 3500)
         );
         if (!resolved) {
           throw new Error(`Failed to resolve OpenSubtitles download link for file ${fileId}`);
@@ -310,11 +353,15 @@ export async function fetchAndNormalizeSubtitle(
         payload.e,
         payload.se,
         payload.ep,
-        timeoutMs
+        hasFallbacks ? Math.min(timeoutMs, 3500) : Math.min(timeoutMs, 8000),
+        hasFallbacks ? 1 : 2
       );
       subtitleContentCache.set(cacheKey, srt);
       return srt;
     } catch (err) {
+      if (err instanceof UnsafeUrlError) {
+        throw err;
+      }
       primaryError = err instanceof Error ? err : new Error(String(err));
     }
 
@@ -341,7 +388,8 @@ export async function fetchAndNormalizeSubtitle(
           'UTF-8',
           payload.se,
           payload.ep,
-          timeoutMs
+          candidateTimeoutMs,
+          1
         );
         subtitleContentCache.set(cacheKey, srt);
         return srt;
@@ -379,7 +427,8 @@ export async function fetchAndNormalizeSubtitle(
           'UTF-8',
           effectiveSe,
           effectiveEp,
-          timeoutMs
+          candidateTimeoutMs,
+          1
         );
         subtitleContentCache.set(cacheKey, srt);
         return srt;
@@ -419,7 +468,8 @@ export async function fetchAndNormalizeSubtitle(
             'UTF-8',
             effectiveSe,
             effectiveEp,
-            timeoutMs
+            candidateTimeoutMs,
+            1
           );
           subtitleContentCache.set(cacheKey, srt);
           return srt;
@@ -487,7 +537,8 @@ export async function fetchAndNormalizeSubtitle(
             'UTF-8',
             effectiveSe,
             effectiveEp,
-            timeoutMs
+            candidateTimeoutMs,
+            1
           );
           subtitleContentCache.set(cacheKey, srt);
           return srt;
@@ -539,7 +590,8 @@ export async function fetchAndNormalizeSubtitle(
             'UTF-8',
             effectiveSe,
             effectiveEp,
-            timeoutMs
+            candidateTimeoutMs,
+            1
           );
           if (options?.allowAnyLangRescue || cand.lang === targetLang) {
             subtitleContentCache.set(cacheKey, rawSrt);

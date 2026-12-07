@@ -172,6 +172,36 @@ export function classifyRoute(reqPath: string): RouteCategory {
   return 'other';
 }
 
+export function compactRequestPathForLog(originalUrl: string): string {
+  return originalUrl
+    .replace(/^\/eyJ[A-Za-z0-9+/=_-]{20,}(?=\/)/, '/<cfg>')
+    .replace(/(\/(?:sub|translate|dual)\/)[A-Za-z0-9+/=_-]{16,}(?=\.(?:srt|vtt)\b|[/?#]|$)/gi, '$1<token>')
+    .replace(/([?&](?:token|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig)=)[^&#]+/gi, '$1<redacted>');
+}
+
+export function sanitizeErrorMessageForLog(msg: string): string {
+  return msg
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (u) => sanitizeUpstreamUrlForLog(u))
+    .replace(/([?&](?:token|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig)=)[^&\s"']+/gi, '$1<redacted>');
+}
+
+export function sanitizeUpstreamUrlForLog(rawUrl?: string): string {
+  if (!rawUrl) return '-';
+  if (rawUrl.startsWith('os://')) {
+    return `os://${rawUrl.slice(5).split(':')[0]}`;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    const safePath = parsed.pathname
+      .split('/')
+      .map((seg) => (/^[A-Za-z0-9_-]{48,}$/.test(seg) ? '<redacted>' : seg))
+      .join('/');
+    return `${parsed.origin}${safePath}`;
+  } catch {
+    return rawUrl.split(/[?#]/)[0].slice(0, 120);
+  }
+}
+
 export function extractClientHashAndCountry(req: Request): { clientHash: string; country: string } {
   const realIp = (req.headers['x-real-client-ip'] as string)?.trim();
   const realCountry = (req.headers['x-real-client-country'] as string)?.trim();
@@ -510,7 +540,7 @@ class MetricsCollector {
       this.recentLatencies.shift();
     }
 
-    const compactUrl = req.originalUrl.replace(/^\/eyJ[A-Za-z0-9+/=_-]{20,}(?=\/)/, '/<cfg>');
+    const compactUrl = compactRequestPathForLog(req.originalUrl);
     const shortPath =
       compactUrl.length > 180 ? `${compactUrl.slice(0, 180)}...` : compactUrl;
     const ev: RecentRequestEvent = {

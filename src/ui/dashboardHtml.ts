@@ -659,10 +659,10 @@ export function renderDashboardPage(): string {
 
     const TRANSLATION_LABELS = {
       cacheHit: 'Disk / RAM cache hit',
-      freeBuiltIn: 'Built-in free (Google)',
-      geminiByok: 'Gemini BYOK',
-      openaiByok: 'OpenAI BYOK',
-      quotaFallback: 'Quota fallback (Google)'
+      freeBuiltIn: 'Built-in primary (Google)',
+      geminiByok: 'Gemini BYOK (429 rescue)',
+      openaiByok: 'OpenAI BYOK (429 rescue)',
+      quotaFallback: 'Cooldown recovery (Google)'
     };
 
     const PROVIDER_LABELS = {
@@ -710,7 +710,12 @@ export function renderDashboardPage(): string {
         const tr = document.createElement('tr');
         const stClass = ev.status >= 500 ? 'status-err' : ev.status >= 400 ? 'status-warn' : 'status-ok';
         const srcTag = ev.viaRender ? ' • <span class="status-warn">render</span>' : '';
-        const safePath = ev.path.replace(/</g, '&lt;').replace(/"/g, '&quot;');
+        const safePath = ev.path
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
         tr.innerHTML =
           '<td class="mono">' + fmtLocalTime(ev.ts) + '</td>' +
           '<td>' + ev.route + srcTag + '</td>' +

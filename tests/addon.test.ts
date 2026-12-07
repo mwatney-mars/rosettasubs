@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import vm from 'vm';
 import request from 'supertest';
 import zlib from 'zlib';
 import iconv from 'iconv-lite';
@@ -34,6 +35,7 @@ import {
 import { parseStremioSubtitleRequest } from '../src/providers';
 import { scoreReleaseMatch } from '../src/providers/releaseScorer';
 import { clearModelCooldowns, translateSrtContent } from '../src/ai/multimodal';
+import { UnsafeUrlError, assertSafeExternalUrl } from '../src/urlSafety';
 
 function createMockZip(filename: string, content: string): Buffer {
   const fileData = Buffer.from(content, 'utf8');
@@ -286,11 +288,24 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(res2.body.description).toContain('Dual-language immersion enabled');
   });
 
-  it('serves /configure HTML UI', async () => {
+  it('serves /configure HTML UI with collapsed BYOK drawer and valid inline script', async () => {
     const res = await request(app).get('/configure');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.text).toContain('RosettaSubs');
+    expect(res.text).toMatch(/<details id="byokDrawer"[^>]*>/);
+    expect(res.text).not.toMatch(/<details id="byokDrawer"[^>]*\bopen\b/);
+
+    const scriptMatch = res.text.match(/<script>([\s\S]*?)<\/script>/);
+    expect(scriptMatch).not.toBeNull();
+    expect(() => new vm.Script(scriptMatch![1])).not.toThrow();
+
+    const cfg = encodeConfig({ languages: ['spa'], aiApiKey: 'AIzaTestKey123' });
+    const cfgRes = await request(app).get(`/${cfg}/configure`);
+    expect(cfgRes.status).toBe(200);
+    const cfgScriptMatch = cfgRes.text.match(/<script>([\s\S]*?)<\/script>/);
+    expect(cfgScriptMatch).not.toBeNull();
+    expect(() => new vm.Script(cfgScriptMatch![1])).not.toThrow();
   });
 
   it('aggregates provider subtitles and adds AI fallback track for missing target language', async () => {
@@ -495,14 +510,26 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(calledUrls.some((u) => u.includes('api.openai.com'))).toBe(false);
   });
 
-  it('falls back across Gemini models on 429/503, coalesces concurrent requests, and falls back to keyless translation when all AI quotas are exhausted', async () => {
+  it('uses Google Free first even with BYOK key, shares cache, and rescues Google 429 via Gemini cooldowns and quotaFallback', async () => {
     let geminiCalls = 0;
     let gtxCalls = 0;
+    let gtxStatus = 200;
+
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
       if (url === 'https://example.com/quota-test.srt') {
         return new Response('1\n00:00:01,000 --> 00:00:03,000\nHello world\n', {
           status: 200
+        });
+      }
+      if (url.includes('clients5.google.com/translate_a/t')) {
+        gtxCalls++;
+        if (gtxStatus === 429) {
+          return new Response('Rate limited', { status: 429 });
+        }
+        return new Response(JSON.stringify(['Salut Lume']), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
         });
       }
       if (url.includes('generativelanguage.googleapis.com')) {
@@ -514,36 +541,97 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
           { status: 429, headers: { 'Content-Type': 'application/json' } }
         );
       }
-      if (url.includes('clients5.google.com/translate_a/t')) {
-        gtxCalls++;
-        return new Response(JSON.stringify(['Salut Lume']), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        });
-      }
       return new Response('', { status: 404 });
     });
 
-    const token = encodeTranslateToken({
+    // 1. Even with aiApiKey set, Google Free runs first and populates sharedKey for keyless users
+    const byokToken = encodeTranslateToken({
       src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
       fromLang: 'eng',
       toLang: 'ron',
       aiProvider: 'gemini',
-      aiApiKey: 'AIzaSy_exhausted_quota_key'
+      aiApiKey: 'AIzaSy_valid_byok_key'
+    });
+    const keylessToken = encodeTranslateToken({
+      src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
+      fromLang: 'eng',
+      toLang: 'ron',
+      aiProvider: 'gemini'
     });
 
-    const [res1, res2] = await Promise.all([
-      request(app).get(`/translate/${token}.srt`),
-      request(app).get(`/translate/${token}.srt`)
+    const [byokRes, keylessRes] = await Promise.all([
+      request(app).get(`/translate/${byokToken}.srt`),
+      request(app).get(`/translate/${keylessToken}.srt`)
     ]);
-
-    expect(res1.status).toBe(200);
-    expect(res2.status).toBe(200);
-    expect(res1.text).toContain('Salut Lume');
-    expect(res2.text).toContain('Salut Lume');
-    // Multiple Gemini fallback models were attempted on 429, then keyless fallback succeeded once for both concurrent requests
-    expect(geminiCalls).toBeGreaterThan(1);
+    expect(byokRes.status).toBe(200);
+    expect(keylessRes.status).toBe(200);
+    expect(byokRes.text).toContain('Salut Lume');
+    expect(keylessRes.text).toContain('Salut Lume');
     expect(gtxCalls).toBe(1);
+    expect(geminiCalls).toBe(0);
+
+    // 2a. When Google Free returns 429 and all Gemini models fail with 429, sets cooldowns and returns 502
+    subtitleContentCache.clear();
+    vi.restoreAllMocks();
+    geminiCalls = 0;
+    gtxCalls = 0;
+    let googleRecovered = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === 'https://example.com/quota-test.srt') {
+        return new Response('1\n00:00:01,000 --> 00:00:03,000\nHello world\n', {
+          status: 200
+        });
+      }
+      if (url.includes('clients5.google.com/translate_a/t')) {
+        gtxCalls++;
+        if (!googleRecovered) {
+          return new Response('Rate limited', { status: 429 });
+        }
+        return new Response(JSON.stringify(['Salut Lume 2']), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (url.includes('generativelanguage.googleapis.com')) {
+        geminiCalls++;
+        return new Response(
+          JSON.stringify({
+            error: { code: 429, message: 'You exceeded your current quota' }
+          }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const rescueToken1 = encodeTranslateToken({
+      src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
+      fromLang: 'eng',
+      toLang: 'ron',
+      aiProvider: 'gemini',
+      aiApiKey: 'AIzaSy_exhausted_quota_key_1'
+    });
+    const rescueRes1 = await request(app).get(`/translate/${rescueToken1}.srt`);
+    expect(rescueRes1.status).toBe(502);
+    expect(gtxCalls).toBe(1);
+    expect(geminiCalls).toBeGreaterThan(1);
+
+    // 2b. When Google Free starts on cooldown and all Gemini models fail with 429, one quotaFallback rescues
+    googleRecovered = true;
+    const geminiBefore2b = geminiCalls;
+    const rescueToken2 = encodeTranslateToken({
+      src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
+      fromLang: 'eng',
+      toLang: 'ron',
+      aiProvider: 'gemini',
+      aiApiKey: 'AIzaSy_exhausted_quota_key_2'
+    });
+    const rescueRes2 = await request(app).get(`/translate/${rescueToken2}.srt`);
+    expect(rescueRes2.status).toBe(200);
+    expect(rescueRes2.text).toContain('Salut Lume 2');
+    expect(geminiCalls - geminiBefore2b).toBeGreaterThan(1);
+    expect(gtxCalls).toBe(2);
   });
 
   it('emits and translates fallback tracks via translateBatchViaGoogleFree even when the user does not provide an AI API key', async () => {
@@ -912,15 +1000,32 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       }
       if (url.includes('generativelanguage.googleapis.com')) {
         geminiCalls++;
+        if (url.includes('gemini-2.5-flash:generateContent')) {
+          return new Response(
+            JSON.stringify({
+              error: { code: 429, message: 'Quota exceeded' }
+            }),
+            { status: 429, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
         return new Response(
           JSON.stringify({
-            error: { code: 429, message: 'Quota exceeded' }
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: JSON.stringify([{ i: 1, t: 'Hola.' }]) }]
+                }
+              }
+            ]
           }),
-          { status: 429, headers: { 'Content-Type': 'application/json' } }
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
       if (url.includes('clients5.google.com/translate_a/t')) {
         gtxCalls++;
+        if (url.includes('tl=es') || url.includes('tl=fr')) {
+          return new Response('Rate limited', { status: 429 });
+        }
         const params = new URLSearchParams(String(init?.body || ''));
         const qs = params.getAll('q');
         sentTexts.push(...qs);
@@ -964,7 +1069,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(directCues[2].text).toBe('...');
     expect(directCues[3].text).toBe('Olá.');
 
-    // First request with exhausted Gemini key puts candidate models on cooldown and falls back
+    // First request hits Google 429, puts gemini-2.5-flash on cooldown, and succeeds via fallback Gemini model
     const token1 = encodeTranslateToken({
       src: { u: 'https://example.com/cooldown-src.srt', f: 'srt' },
       fromLang: 'eng',
@@ -974,10 +1079,11 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     });
     const res1 = await request(app).get(`/translate/${token1}.srt`);
     expect(res1.status).toBe(200);
+    expect(res1.text).toContain('Hola.');
     const geminiCallsAfterFirst = geminiCalls;
-    expect(geminiCallsAfterFirst).toBeGreaterThan(0);
+    expect(geminiCallsAfterFirst).toBe(2);
 
-    // Second request with the same key and different target language skips cooled-down Gemini models completely
+    // Second request skips cooled-down Google Free and cooled-down gemini-2.5-flash immediately (1 Gemini call)
     const token2 = encodeTranslateToken({
       src: { u: 'https://example.com/cooldown-src.srt', f: 'srt' },
       fromLang: 'eng',
@@ -987,8 +1093,231 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     });
     const res2 = await request(app).get(`/translate/${token2}.srt`);
     expect(res2.status).toBe(200);
-    expect(geminiCalls).toBe(geminiCallsAfterFirst);
-    expect(gtxCalls).toBe(3);
+    expect(geminiCalls - geminiCallsAfterFirst).toBe(1);
+    expect(gtxCalls).toBe(2);
+  });
+
+  it('splits Google Free into 50-cue chunks and fires a 1500ms straggler hedge that aborts the slow attempt', async () => {
+    const chunkLengths: number[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('clients5.google.com/translate_a/t')) {
+        const params = new URLSearchParams(String(init?.body || ''));
+        const qs = params.getAll('q');
+        chunkLengths.push(qs.length);
+        return new Response(JSON.stringify(qs.map((q) => `ES:${q}`)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const cues120 = Array.from(
+      { length: 120 },
+      (_, i) => `${i + 1}\n00:00:01,000 --> 00:00:02,000\nLine ${i + 1}`
+    ).join('\n\n');
+
+    const out120 = await translateSrtContent({
+      srtContent: cues120,
+      fromLang: 'eng',
+      toLang: 'spa',
+      aiProvider: 'gemini'
+    });
+    expect(chunkLengths).toEqual([50, 50, 20]);
+    expect(out120).toContain('ES:Line 120');
+
+    // Straggler hedge test with fake timers
+    vi.restoreAllMocks();
+    clearModelCooldowns();
+    vi.useFakeTimers();
+    try {
+      let attemptCount = 0;
+      let firstAborted = false;
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        const url = String(input);
+        if (url.includes('clients5.google.com/translate_a/t')) {
+          attemptCount++;
+          if (attemptCount === 1) {
+            return new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => {
+                firstAborted = true;
+                reject(new DOMException('Aborted', 'AbortError'));
+              });
+            });
+          }
+          return Promise.resolve(
+            new Response(JSON.stringify(['Hedged line']), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' }
+            })
+          );
+        }
+        return Promise.resolve(new Response('', { status: 404 }));
+      });
+
+      const hedgePromise = translateSrtContent({
+        srtContent: '1\n00:00:01,000 --> 00:00:02,000\nSlow line\n',
+        fromLang: 'eng',
+        toLang: 'spa',
+        aiProvider: 'gemini'
+      });
+
+      await vi.advanceTimersByTimeAsync(1500);
+      const hedgeOut = await hedgePromise;
+      expect(attemptCount).toBe(2);
+      expect(firstAborted).toBe(true);
+      expect(hedgeOut).toContain('Hedged line');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails over from primary upstream 503 to fallback without retrying primary when fallbacks exist', async () => {
+    let primaryCalls = 0;
+    let fallbackCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === 'https://example.com/hanging-or-503.srt') {
+        primaryCalls++;
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      if (url === 'https://example.com/fast-backup.srt') {
+        fallbackCalls++;
+        return new Response('1\n00:00:01,000 --> 00:00:02,000\nFast backup track\n', {
+          status: 200
+        });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const token = encodeProxyToken({
+      u: 'https://example.com/hanging-or-503.srt',
+      f: 'srt',
+      fb: 'https://example.com/fast-backup.srt',
+      fbf: 'srt'
+    });
+
+    const res = await request(app).get(`/sub/${token}.srt`);
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('Fast backup track');
+    expect(primaryCalls).toBe(1);
+    expect(fallbackCalls).toBe(1);
+  });
+
+  it('prewarms /translate and unannotated /dual tracks only when videoHash is present, and skips non-videoHash or annotated /dual prewarm', async () => {
+    const prewarmApp = createApp({ enablePrewarm: true });
+    let gtxCalls = 0;
+    let geminiCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('sub.wyzie.ru')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'w-en',
+              url: 'https://example.com/prewarm-en.srt',
+              language: 'en',
+              format: 'srt',
+              encoding: 'UTF-8'
+            }
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url === 'https://example.com/prewarm-en.srt') {
+        return new Response('1\n00:00:01,000 --> 00:00:03,000\nHello prewarm\n', {
+          status: 200
+        });
+      }
+      if (url.includes('clients5.google.com/translate_a/t')) {
+        gtxCalls++;
+        return new Response(JSON.stringify(['Hola prewarm']), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (url.includes('generativelanguage.googleapis.com')) {
+        geminiCalls++;
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ text: JSON.stringify([{ i: 1, t: 'Hola prewarm [note]' }]) }]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('[]', { status: 200 });
+    });
+
+    // 1. Passive browse without videoHash must NOT trigger background prewarm
+    const cfgUnannotated = encodeConfig({
+      languages: ['spa'],
+      providers: ['wyzie'],
+      aiMode: 'fallback',
+      dualSubtitles: true,
+      dualSubtitlesNativeLang: 'eng',
+      dualSubtitlesAnnotate: false
+    });
+    const browseRes = await request(prewarmApp).get(
+      `/${cfgUnannotated}/subtitles/movie/tt0133093.json`
+    );
+    expect(browseRes.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(gtxCalls).toBe(0);
+
+    // 2. Active playback with videoHash prewarms unannotated dual + translate
+    const list1 = await request(prewarmApp).get(
+      `/${cfgUnannotated}/subtitles/movie/tt0133093/videoHash=abcdef0123456789.json`
+    );
+    expect(list1.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 80));
+
+    const trSub = list1.body.subtitles.find((s: { url: string }) => s.url.includes('/translate/'));
+    const dualSub = list1.body.subtitles.find((s: { url: string }) => s.url.includes('/dual/'));
+    expect(trSub).toBeDefined();
+    expect(dualSub).toBeDefined();
+
+    const gtxCallsAfterPrewarm = gtxCalls;
+    expect(gtxCallsAfterPrewarm).toBeGreaterThanOrEqual(1);
+
+    // Subsequent fetch hits warm cache without calling Google Free again
+    const trPath = trSub.url.replace(/^https?:\/\/[^/]+/, '');
+    const trRes = await request(prewarmApp).get(trPath);
+    expect(trRes.status).toBe(200);
+    expect(trRes.text).toContain('Hola prewarm');
+
+    const dualPath = dualSub.url.replace(/^https?:\/\/[^/]+/, '');
+    const dualRes = await request(prewarmApp).get(dualPath);
+    expect(dualRes.status).toBe(200);
+    expect(dualRes.text).toContain('Hola prewarm');
+    expect(gtxCalls).toBe(gtxCallsAfterPrewarm);
+
+    // 3. Annotated dual track with videoHash must NOT prewarm Gemini annotations
+    searchCache.clear();
+    subtitleContentCache.clear();
+    const cfgAnnotated = encodeConfig({
+      languages: ['spa'],
+      providers: ['wyzie'],
+      aiMode: 'fallback',
+      aiProvider: 'gemini',
+      aiApiKey: 'AIzaSy_do_not_burn_prewarm',
+      dualSubtitles: true,
+      dualSubtitlesNativeLang: 'eng',
+      dualSubtitlesAnnotate: true
+    });
+    const list2 = await request(prewarmApp).get(
+      `/${cfgAnnotated}/subtitles/movie/tt0133093/videoHash=abcdef0123456789.json`
+    );
+    expect(list2.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(geminiCalls).toBe(0);
   });
 
   it('sorts OpenSubtitles v1 query params alphabetically to avoid 301 redirects and ignores non-IMDb IDs', async () => {
@@ -1028,5 +1357,191 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(osUrl).toBe(
       'https://api.opensubtitles.com/api/v1/subtitles?episode_number=2&languages=ea%2Cen%2Ces%2Csp&moviehash=abcdef0123456789&parent_imdb_id=944947&season_number=1'
     );
+  });
+
+  it('blocks SSRF targets on /sub, /translate, /api/multimodal/transcribe, HTTP redirects, and DNS rebinding', async () => {
+    const calledUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url === 'https://public-mirror.example.com/redirect.srt') {
+        return new Response('', {
+          status: 302,
+          headers: { Location: 'http://169.254.169.254/latest/meta-data/' }
+        });
+      }
+      return new Response('should not reach upstream', { status: 200 });
+    });
+
+    const ssrfTargets = [
+      'http://127.0.0.1:7001/api/stats',
+      'http://localhost:7000/health',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.5/secret.srt',
+      'http://192.168.1.10/sub.srt',
+      'http://172.16.5.4/sub.srt',
+      'http://100.64.0.1/sub.srt',
+      'http://[::1]:7000/health',
+      'http://[::ffff:127.0.0.1]/sub.srt',
+      'http://[::ffff:169.254.169.254]/',
+      'http://2130706433/sub.srt'
+    ];
+
+    for (const target of ssrfTargets) {
+      const tok = encodeProxyToken({ u: target, f: 'srt' });
+      const res = await request(app).get(`/sub/${tok}.srt`);
+      expect(res.status).toBe(400);
+    }
+    expect(calledUrls).toHaveLength(0);
+
+    // HTTP redirect hop to cloud metadata IP must be rejected after first fetch only
+    const redirTok = encodeProxyToken({
+      u: 'https://public-mirror.example.com/redirect.srt',
+      f: 'srt'
+    });
+    const redirRes = await request(app).get(`/sub/${redirTok}.srt`);
+    expect(redirRes.status).toBe(400);
+    expect(calledUrls).toEqual(['https://public-mirror.example.com/redirect.srt']);
+
+    // Untrusted baseUrl on transcribe & translate must return 400 without calling 127.0.0.1
+    calledUrls.length = 0;
+    const transcribeRes = await request(app)
+      .post('/api/multimodal/transcribe')
+      .send({
+        mediaBase64: Buffer.from('audio').toString('base64'),
+        mimeType: 'audio/mp3',
+        targetLang: 'eng',
+        apiKey: 'AIzaTestKey',
+        baseUrl: 'http://127.0.0.1:8080'
+      });
+    expect(transcribeRes.status).toBe(400);
+
+    const trTok = encodeTranslateToken({
+      src: { u: 'https://public-mirror.example.com/ok.srt', f: 'srt' },
+      fromLang: 'eng',
+      toLang: 'spa',
+      aiProvider: 'gemini',
+      aiApiKey: 'AIzaTestKey',
+      aiBaseUrl: 'http://127.0.0.1:8080'
+    });
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url === 'https://public-mirror.example.com/ok.srt') {
+        return new Response('1\n00:00:01,000 --> 00:00:02,000\nHello\n', { status: 200 });
+      }
+      if (url.includes('clients5.google.com/translate_a/t')) {
+        return new Response('Rate limited', { status: 429 });
+      }
+      return new Response('', { status: 404 });
+    });
+    const trSsrfRes = await request(app).get(`/translate/${trTok}.srt`);
+    expect(trSsrfRes.status).toBe(400);
+    expect(calledUrls.some((u) => u.includes('127.0.0.1'))).toBe(false);
+
+    // DNS rebinding checks via lookupFn
+    await expect(
+      assertSafeExternalUrl('https://rebind.example.com/sub.srt', {
+        resolveDns: true,
+        lookupFn: (async () => [{ address: '127.0.0.1', family: 4 }]) as never
+      })
+    ).rejects.toBeInstanceOf(UnsafeUrlError);
+
+    await expect(
+      assertSafeExternalUrl('https://rebind6.example.com/sub.srt', {
+        resolveDns: true,
+        lookupFn: (async () => [{ address: 'fe80::1', family: 6 }]) as never
+      })
+    ).rejects.toBeInstanceOf(UnsafeUrlError);
+
+    const safeParsed = await assertSafeExternalUrl('https://cdn.example.com/sub.srt', {
+      resolveDns: true,
+      lookupFn: (async () => [{ address: '93.184.216.34', family: 4 }]) as never
+    });
+    expect(safeParsed.hostname).toBe('cdn.example.com');
+  });
+
+  it('redacts upstream URL query tokens and route tokens from /health recentLogs and /api/stats recentEvents', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://vip.opensubtitles.com/download/file.srt')) {
+        return new Response('1\n00:00:01,000 --> 00:00:02,000\nClean subtitle line\n', {
+          status: 200
+        });
+      }
+      if (url.includes('clients5.google.com/translate_a/t')) {
+        return new Response(JSON.stringify(['Línea limpia']), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const subTok = encodeProxyToken({
+      u: 'https://vip.opensubtitles.com/download/file.srt?token=SUPER_SECRET_JWT_123&key=MY_API_KEY',
+      osKey: 'OS_PRIVATE_KEY_999',
+      f: 'srt'
+    });
+    const subRes = await request(app).get(`/sub/${subTok}.srt`);
+    expect(subRes.status).toBe(200);
+
+    const trTok = encodeTranslateToken({
+      src: {
+        u: 'https://vip.opensubtitles.com/download/file.srt?token=SUPER_SECRET_JWT_123&key=MY_API_KEY',
+        f: 'srt'
+      },
+      fromLang: 'eng',
+      toLang: 'spa',
+      aiProvider: 'gemini',
+      aiApiKey: 'AIzaSy_SUPER_SECRET_BYOK'
+    });
+    const trRes = await request(app).get(`/translate/${trTok}.srt`);
+    expect(trRes.status).toBe(200);
+
+    const healthRes = await request(app).get('/health');
+    expect(healthRes.status).toBe(200);
+    const healthJson = JSON.stringify(healthRes.body);
+    expect(healthJson).not.toContain('SUPER_SECRET_JWT_123');
+    expect(healthJson).not.toContain('MY_API_KEY');
+    expect(healthJson).not.toContain('OS_PRIVATE_KEY_999');
+    expect(healthJson).not.toContain('AIzaSy_SUPER_SECRET_BYOK');
+    expect(healthJson).not.toContain(subTok);
+    expect(healthJson).not.toContain(trTok);
+    expect(healthJson).toContain('https://vip.opensubtitles.com/download/file.srt');
+    expect(healthJson).toContain('/sub/<token>.srt');
+    expect(healthJson).toContain('/translate/<token>.srt');
+
+    const statsRes = await request(app).get('/api/stats');
+    expect(statsRes.status).toBe(200);
+    const statsJson = JSON.stringify(statsRes.body.recentEvents || []);
+    expect(statsJson).not.toContain('SUPER_SECRET_JWT_123');
+    expect(statsJson).not.toContain('MY_API_KEY');
+    expect(statsJson).not.toContain('OS_PRIVATE_KEY_999');
+    expect(statsJson).not.toContain('AIzaSy_SUPER_SECRET_BYOK');
+    expect(statsJson).not.toContain(subTok);
+    expect(statsJson).not.toContain(trTok);
+    expect(statsJson).toContain('/sub/<token>.srt');
+    expect(statsJson).toContain('/translate/<token>.srt');
+
+    // Network/fetch error messages embedding secret URLs must also be sanitized before logging or HTTP response
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://vip.opensubtitles.com/download/fail.srt')) {
+        throw new Error(`fetch failed: ${url}`);
+      }
+      return new Response('', { status: 404 });
+    });
+    const errTok = encodeProxyToken({
+      u: 'https://vip.opensubtitles.com/download/fail.srt?token=ERR_PATH_SECRET_777',
+      f: 'srt'
+    });
+    const errRes = await request(app).get(`/sub/${errTok}.srt`);
+    expect(errRes.status).toBe(502);
+    expect(errRes.text).not.toContain('ERR_PATH_SECRET_777');
+    const errHealth = await request(app).get('/health');
+    expect(JSON.stringify(errHealth.body.recentLogs || [])).not.toContain('ERR_PATH_SECRET_777');
   });
 });

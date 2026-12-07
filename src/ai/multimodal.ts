@@ -2,9 +2,32 @@ import { AIProviderName, SrtCue } from '../types';
 import { getLanguageName, toIso639_1 } from '../languages';
 import { normalizeToSrt, parseSrt, serializeSrt } from '../subtitleConverter';
 import { subtitleContentCache } from '../cache';
-import { metrics } from '../metrics';
+import { metrics, sanitizeErrorMessageForLog } from '../metrics';
+import { UnsafeUrlError, assertSafeExternalUrl } from '../urlSafety';
+
+const TRUSTED_AI_BASE_URLS = new Set([
+  'https://generativelanguage.googleapis.com/v1beta',
+  'https://aiplatform.googleapis.com/v1/publishers/google',
+  'https://api.openai.com/v1'
+]);
+
+async function assertSafeAiBaseUrl(baseUrl: string): Promise<string> {
+  const normalized = baseUrl.trim().replace(/\/+$/, '');
+  const envBase = process.env.AI_BASE_URL?.trim().replace(/\/+$/, '');
+  if (TRUSTED_AI_BASE_URLS.has(normalized) || (envBase && normalized === envBase)) {
+    return normalized;
+  }
+  await assertSafeExternalUrl(normalized);
+  return normalized;
+}
 
 const LLM_REQUEST_TIMEOUT_MS = 18_000;
+const GOOGLE_FREE_CHUNK_SIZE = 50;
+const GOOGLE_FREE_CONCURRENCY = 16;
+const MAX_GLOBAL_GOOGLE_FREE_CHUNKS = 32;
+const GOOGLE_FREE_TIMEOUT_MS = 6_000;
+const GOOGLE_FREE_HEDGE_DELAY_MS = 1_500;
+const GOOGLE_FREE_COOLDOWN_MS = 20_000;
 
 export interface TranslateOptions {
   srtContent: string;
@@ -65,6 +88,36 @@ function resolveEffectiveProvider(
 }
 
 const geminiModelCooldowns = new Map<string, number>();
+let googleFreeCooldownUntil = 0;
+let activeGoogleFreeChunks = 0;
+const googleFreeWaitQueue: Array<() => void> = [];
+
+async function withGoogleFreeSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeGoogleFreeChunks >= MAX_GLOBAL_GOOGLE_FREE_CHUNKS) {
+    await new Promise<void>((resolve) => googleFreeWaitQueue.push(resolve));
+  }
+  activeGoogleFreeChunks++;
+  try {
+    return await fn();
+  } finally {
+    activeGoogleFreeChunks = Math.max(0, activeGoogleFreeChunks - 1);
+    const next = googleFreeWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+function isGoogleFreeOnCooldown(): boolean {
+  if (!googleFreeCooldownUntil) return false;
+  if (Date.now() >= googleFreeCooldownUntil) {
+    googleFreeCooldownUntil = 0;
+    return false;
+  }
+  return true;
+}
+
+function setGoogleFreeCooldown(durationMs = GOOGLE_FREE_COOLDOWN_MS): void {
+  googleFreeCooldownUntil = Date.now() + durationMs;
+}
 
 function getModelCooldownKey(apiKey: string, model: string): string {
   return `${apiKey.slice(-10)}:${model}`;
@@ -86,6 +139,7 @@ function setModelCooldown(apiKey: string, model: string, durationMs: number): vo
 
 export function clearModelCooldowns(): void {
   geminiModelCooldowns.clear();
+  googleFreeCooldownUntil = 0;
 }
 
 async function callGeminiEndpoint(
@@ -94,8 +148,9 @@ async function callGeminiEndpoint(
   model: string,
   baseUrl: string
 ): Promise<Response> {
+  const safeBaseUrl = await assertSafeAiBaseUrl(baseUrl);
   const cleanModel = normalizeGeminiModelName(model);
-  const url = `${baseUrl.replace(/\/+$/, '')}/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `${safeBaseUrl}/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const generationConfig: Record<string, unknown> = {
     temperature: 0.1,
     maxOutputTokens: 65536,
@@ -111,6 +166,7 @@ async function callGeminiEndpoint(
     return await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig
@@ -165,8 +221,13 @@ async function callGeminiJson(
       try {
         res = await callGeminiEndpoint(prompt, apiKey, candidateModel, bUrl);
       } catch (netErr) {
+        if (netErr instanceof UnsafeUrlError) {
+          throw netErr;
+        }
         lastStatus = 503;
-        lastErrText = netErr instanceof Error ? netErr.message : String(netErr);
+        lastErrText = sanitizeErrorMessageForLog(
+          netErr instanceof Error ? netErr.message : String(netErr)
+        );
         setModelCooldown(apiKey, candidateModel, 30_000);
         continue;
       }
@@ -196,7 +257,9 @@ async function callGeminiJson(
     }
   }
 
-  throw new Error(`Gemini API error (${lastStatus}): ${lastErrText.slice(0, 800)}`);
+  throw new Error(
+    `Gemini API error (${lastStatus}): ${sanitizeErrorMessageForLog(lastErrText).slice(0, 800)}`
+  );
 }
 
 async function callOpenAiJson(
@@ -205,7 +268,8 @@ async function callOpenAiJson(
   model = 'gpt-4o-mini',
   baseUrl = 'https://api.openai.com/v1'
 ): Promise<string> {
-  const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const safeBaseUrl = await assertSafeAiBaseUrl(baseUrl);
+  const url = `${safeBaseUrl}/chat/completions`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LLM_REQUEST_TIMEOUT_MS);
   let res: Response;
@@ -216,6 +280,7 @@ async function callOpenAiJson(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
+      redirect: 'error',
       body: JSON.stringify({
         model,
         temperature: 0.2,
@@ -286,76 +351,242 @@ function parseJsonBatchResponse(rawText: string): CueBatchItem[] {
   return [];
 }
 
-async function translateBatchViaGoogleFree(
-  batch: SrtCue[],
-  fromLang: string,
-  toLang: string
-): Promise<Map<number, string>> {
-  const sl = toIso639_1(fromLang);
-  const tl = toIso639_1(toLang);
-  const chunkSize = 150;
+function mapGoogleFreeItems(chunk: SrtCue[], data: unknown[]): Map<number, string> {
   const map = new Map<number, string>();
-
-  const chunks: SrtCue[][] = [];
-  for (let i = 0; i < batch.length; i += chunkSize) {
-    chunks.push(batch.slice(i, i + chunkSize));
+  for (let j = 0; j < chunk.length && j < data.length; j++) {
+    const item = data[j];
+    const translated =
+      typeof item === 'string'
+        ? item
+        : Array.isArray(item) && typeof item[0] === 'string'
+          ? item[0]
+          : '';
+    if (translated.trim()) {
+      map.set(chunk[j].index, translated);
+    }
   }
-
-  await Promise.all(
-    chunks.map(async (chunk) => {
-      const body = new URLSearchParams();
-      for (const cue of chunk) {
-        body.append('q', cue.text);
-      }
-      const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}`;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12_000);
-      let res: Response;
-      try {
-        res = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-          },
-          body: body.toString(),
-          signal: controller.signal
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-      if (!res.ok) {
-        throw new Error(`Fallback translation HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as unknown;
-      if (!Array.isArray(data) || data.length === 0) {
-        throw new Error('Invalid fallback translation payload');
-      }
-      for (let j = 0; j < chunk.length && j < data.length; j++) {
-        const item = data[j];
-        const translated =
-          typeof item === 'string'
-            ? item
-            : Array.isArray(item) && typeof item[0] === 'string'
-              ? item[0]
-              : '';
-        if (translated.trim()) {
-          map.set(chunk[j].index, translated);
-        }
-      }
-    })
-  );
-
-  if (map.size === 0 && batch.length > 0) {
+  if (map.size === 0 && chunk.length > 0) {
     throw new Error('Fallback translation returned empty output');
   }
   return map;
 }
 
-async function translateBatch(
+function getHttpStatus(err: unknown): number | undefined {
+  return (err as { status?: number } | null | undefined)?.status;
+}
+
+async function fetchGoogleFreeChunkOnce(
+  bodyStr: string,
+  sl: string,
+  tl: string,
+  parentSignal?: AbortSignal
+): Promise<unknown[]> {
+  const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GOOGLE_FREE_TIMEOUT_MS);
+  const onParentAbort = () => controller.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort();
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+      },
+      body: bodyStr,
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      const err = new Error(`Fallback translation HTTP ${res.status}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    const data = (await res.json()) as unknown;
+    if (!Array.isArray(data) || data.length === 0) {
+      throw new Error('Invalid fallback translation payload');
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+    if (parentSignal) {
+      parentSignal.removeEventListener('abort', onParentAbort);
+    }
+  }
+}
+
+async function translateChunkViaGoogleFree(
+  chunk: SrtCue[],
+  sl: string,
+  tl: string,
+  groupSignal: AbortSignal,
+  onRateLimit: () => void
+): Promise<Map<number, string>> {
+  const body = new URLSearchParams();
+  for (const cue of chunk) {
+    body.append('q', cue.text);
+  }
+  const bodyStr = body.toString();
+
+  const c1 = new AbortController();
+  const onGroupAbort1 = () => c1.abort();
+  if (groupSignal.aborted) {
+    c1.abort();
+  } else {
+    groupSignal.addEventListener('abort', onGroupAbort1, { once: true });
+  }
+
+  let p1Settled = false;
+  const p1 = fetchGoogleFreeChunkOnce(bodyStr, sl, tl, c1.signal).finally(() => {
+    p1Settled = true;
+  });
+  void p1.catch(() => {});
+
+  let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+  let c2: AbortController | undefined;
+  let onGroupAbort2: (() => void) | undefined;
+
+  try {
+    const winner = await new Promise<'p1' | 'hedge'>((resolve) => {
+      hedgeTimer = setTimeout(() => resolve('hedge'), GOOGLE_FREE_HEDGE_DELAY_MS);
+      void p1.then(
+        () => resolve('p1'),
+        () => resolve('p1')
+      );
+    });
+    if (hedgeTimer) {
+      clearTimeout(hedgeTimer);
+      hedgeTimer = undefined;
+    }
+
+    if (winner === 'p1' || p1Settled) {
+      try {
+        const data = await p1;
+        return mapGoogleFreeItems(chunk, data);
+      } catch (err) {
+        const status = getHttpStatus(err);
+        if (status === 429 || status === 403) {
+          setGoogleFreeCooldown();
+          onRateLimit();
+          throw err;
+        }
+        if (status !== undefined && status >= 400 && status < 500) {
+          throw err;
+        }
+        if (groupSignal.aborted) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+        if (groupSignal.aborted) {
+          throw err;
+        }
+        try {
+          const retryData = await fetchGoogleFreeChunkOnce(bodyStr, sl, tl, groupSignal);
+          return mapGoogleFreeItems(chunk, retryData);
+        } catch (retryErr) {
+          const retryStatus = getHttpStatus(retryErr);
+          if (retryStatus === 429 || retryStatus === 403) {
+            setGoogleFreeCooldown();
+            onRateLimit();
+          }
+          throw retryErr;
+        }
+      }
+    }
+
+    if (groupSignal.aborted) {
+      const data = await p1;
+      return mapGoogleFreeItems(chunk, data);
+    }
+
+    c2 = new AbortController();
+    onGroupAbort2 = () => c2?.abort();
+    groupSignal.addEventListener('abort', onGroupAbort2, { once: true });
+    const p2 = fetchGoogleFreeChunkOnce(bodyStr, sl, tl, c2.signal);
+
+    try {
+      const data = await Promise.any([p1, p2]);
+      c1.abort();
+      c2.abort();
+      return mapGoogleFreeItems(chunk, data);
+    } catch (aggErr) {
+      c1.abort();
+      c2.abort();
+      const errors = aggErr instanceof AggregateError ? aggErr.errors : [aggErr];
+      const rateLimitErr = errors.find((e) => {
+        const s = getHttpStatus(e);
+        return s === 429 || s === 403;
+      });
+      if (rateLimitErr) {
+        setGoogleFreeCooldown();
+        onRateLimit();
+        throw rateLimitErr;
+      }
+      throw errors[0] ?? aggErr;
+    }
+  } finally {
+    if (hedgeTimer) clearTimeout(hedgeTimer);
+    groupSignal.removeEventListener('abort', onGroupAbort1);
+    if (onGroupAbort2) {
+      groupSignal.removeEventListener('abort', onGroupAbort2);
+    }
+  }
+}
+
+async function translateCuesViaGoogleFree(
+  cues: SrtCue[],
+  fromLang: string,
+  toLang: string,
+  chunkSize = GOOGLE_FREE_CHUNK_SIZE
+): Promise<{ map: Map<number, string>; firstError?: Error }> {
+  const sl = toIso639_1(fromLang);
+  const tl = toIso639_1(toLang);
+  const effectiveChunkSize = Math.max(1, chunkSize);
+  const chunks: SrtCue[][] = [];
+  for (let i = 0; i < cues.length; i += effectiveChunkSize) {
+    chunks.push(cues.slice(i, i + effectiveChunkSize));
+  }
+
+  const map = new Map<number, string>();
+  const groupController = new AbortController();
+  const onRateLimit = () => groupController.abort();
+  let firstError: Error | undefined;
+
+  for (let i = 0; i < chunks.length; i += GOOGLE_FREE_CONCURRENCY) {
+    if (groupController.signal.aborted) break;
+    const wave = chunks.slice(i, i + GOOGLE_FREE_CONCURRENCY);
+    const settled = await Promise.allSettled(
+      wave.map((chunk) =>
+        withGoogleFreeSlot(() =>
+          translateChunkViaGoogleFree(chunk, sl, tl, groupController.signal, onRateLimit)
+        )
+      )
+    );
+    for (const res of settled) {
+      if (res.status === 'fulfilled') {
+        for (const [idx, text] of res.value.entries()) {
+          map.set(idx, text);
+        }
+      } else if (!firstError) {
+        firstError = res.reason instanceof Error ? res.reason : new Error(String(res.reason));
+      }
+    }
+  }
+
+  return { map, firstError };
+}
+
+async function translateBatchViaLlm(
   batch: SrtCue[],
   fromLangName: string,
   toLangName: string,
+  apiKey: string,
   options: TranslateOptions
 ): Promise<Map<number, string>> {
   const payload: CueBatchItem[] = batch.map((c) => ({ i: c.index, t: c.text }));
@@ -368,75 +599,108 @@ async function translateBatch(
     JSON.stringify(payload)
   ].join('\n');
 
-  const apiKey =
-    options.apiKey ||
-    (options.aiProvider === 'openai'
-      ? process.env.OPENAI_API_KEY
-      : process.env.GEMINI_API_KEY);
-
-  if (!apiKey) {
-    const t0 = Date.now();
-    try {
-      const res = await translateBatchViaGoogleFree(batch, options.fromLang, options.toLang);
-      metrics.recordTranslation('freeBuiltIn', Date.now() - t0, false);
-      return res;
-    } catch (err) {
-      metrics.recordTranslation('freeBuiltIn', Date.now() - t0, true);
-      throw err;
-    }
-  }
-
   const effectiveProvider = resolveEffectiveProvider(
     options.aiProvider,
     apiKey,
     options.baseUrl
   );
-  const byokEngine = effectiveProvider === 'openai' ? 'openaiByok' : 'geminiByok';
-  const t0 = Date.now();
 
-  try {
-    const rawJson =
-      effectiveProvider === 'openai'
-        ? await callOpenAiJson(
-            prompt,
-            apiKey,
-            options.model && !options.model.startsWith('gemini-') ? options.model : 'gpt-4o-mini',
-            options.baseUrl || 'https://api.openai.com/v1'
-          )
-        : await callGeminiJson(
-            prompt,
-            apiKey,
-            options.model || 'gemini-2.5-flash',
-            options.baseUrl
-          );
+  const rawJson =
+    effectiveProvider === 'openai'
+      ? await callOpenAiJson(
+          prompt,
+          apiKey,
+          options.model && !options.model.startsWith('gemini-') ? options.model : 'gpt-4o-mini',
+          options.baseUrl || 'https://api.openai.com/v1'
+        )
+      : await callGeminiJson(
+          prompt,
+          apiKey,
+          options.model || 'gemini-2.5-flash',
+          options.baseUrl
+        );
 
-    const items = parseJsonBatchResponse(rawJson);
-    const map = new Map<number, string>();
-    for (const item of items) {
-      if (typeof item.i === 'number' && typeof item.t === 'string') {
-        map.set(item.i, item.t);
+  const items = parseJsonBatchResponse(rawJson);
+  const map = new Map<number, string>();
+  for (const item of items) {
+    if (typeof item.i === 'number' && typeof item.t === 'string') {
+      map.set(item.i, item.t);
+    }
+  }
+  if (map.size === 0) {
+    throw new Error('AI translation returned empty JSON batch');
+  }
+  return map;
+}
+
+async function translateCuesViaLlm(
+  cues: SrtCue[],
+  fromLangName: string,
+  toLangName: string,
+  apiKey: string,
+  options: TranslateOptions
+): Promise<Map<number, string>> {
+  const batchSize = options.batchSize ?? 120;
+  const batches: SrtCue[][] = [];
+  for (let i = 0; i < cues.length; i += batchSize) {
+    batches.push(cues.slice(i, i + batchSize));
+  }
+
+  const translatedMap = new Map<number, string>();
+  const concurrency = 6;
+  let firstError: Error | undefined;
+  let succeededBatches = 0;
+
+  for (let i = 0; i < batches.length; i += concurrency) {
+    const slice = batches.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(
+      slice.map((batch) => translateBatchViaLlm(batch, fromLangName, toLangName, apiKey, options))
+    );
+    for (const res of settled) {
+      if (res.status === 'fulfilled') {
+        succeededBatches++;
+        for (const [idx, text] of res.value.entries()) {
+          translatedMap.set(idx, text);
+        }
+      } else if (!firstError) {
+        firstError = res.reason instanceof Error ? res.reason : new Error(String(res.reason));
       }
     }
-    if (map.size > 0) {
-      metrics.recordTranslation(byokEngine, Date.now() - t0, false);
-      return map;
+    if (succeededBatches === 0 && firstError) {
+      throw firstError;
     }
-    throw new Error('AI translation returned empty JSON batch');
-  } catch (aiErr) {
-    const fbT0 = Date.now();
-    try {
-      const res = await translateBatchViaGoogleFree(batch, options.fromLang, options.toLang);
-      metrics.recordTranslation('quotaFallback', Date.now() - fbT0, false);
-      return res;
-    } catch {
-      // Rethrow original AI error if free fallback also fails
-    }
-    metrics.recordTranslation(byokEngine, Date.now() - t0, true);
-    throw aiErr;
   }
+
+  return translatedMap;
+}
+
+function finalizeTranslatedSrt(
+  cues: SrtCue[],
+  cueGroupByRepIndex: Map<number, number[]>,
+  translatedMap: Map<number, string>
+): string {
+  const expandedMap = new Map<number, string>();
+  for (const [repIdx, indices] of cueGroupByRepIndex.entries()) {
+    const translatedText = translatedMap.get(repIdx);
+    if (translatedText !== undefined) {
+      for (const idx of indices) {
+        expandedMap.set(idx, translatedText);
+      }
+    }
+  }
+
+  const translatedCues: SrtCue[] = cues.map((cue) => ({
+    ...cue,
+    text: expandedMap.get(cue.index) || cue.text
+  }));
+
+  return serializeSrt(translatedCues);
 }
 
 export async function translateSrtContent(options: TranslateOptions): Promise<string> {
+  if (options.baseUrl) {
+    await assertSafeAiBaseUrl(options.baseUrl);
+  }
   const cues = parseSrt(options.srtContent);
   if (cues.length === 0) return options.srtContent;
 
@@ -463,60 +727,87 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
 
   const fromName = getLanguageName(options.fromLang);
   const toName = getLanguageName(options.toLang);
-  const hasApiKey = Boolean(
+  const apiKey = (
     options.apiKey ||
-      (options.aiProvider === 'openai'
-        ? process.env.OPENAI_API_KEY
-        : process.env.GEMINI_API_KEY)
-  );
-  const batchSize = options.batchSize ?? (hasApiKey ? 120 : 150);
-
-  const batches: SrtCue[][] = [];
-  for (let i = 0; i < uniqueCues.length; i += batchSize) {
-    batches.push(uniqueCues.slice(i, i + batchSize));
-  }
+    (options.aiProvider === 'openai'
+      ? process.env.OPENAI_API_KEY
+      : process.env.GEMINI_API_KEY) ||
+    ''
+  ).trim();
 
   const translatedMap = new Map<number, string>();
-  const concurrency = hasApiKey ? 6 : 8;
-  let firstError: Error | undefined;
-  let succeededBatches = 0;
+  const gtxChunkSize = options.batchSize ?? GOOGLE_FREE_CHUNK_SIZE;
+  const skippedGoogleForCooldown = Boolean(apiKey && isGoogleFreeOnCooldown());
+  let gtxError: Error | undefined;
 
-  for (let i = 0; i < batches.length; i += concurrency) {
-    const slice = batches.slice(i, i + concurrency);
-    const settled = await Promise.allSettled(
-      slice.map((batch) => translateBatch(batch, fromName, toName, options))
+  if (!skippedGoogleForCooldown) {
+    const gtxT0 = Date.now();
+    const gtxResult = await translateCuesViaGoogleFree(
+      uniqueCues,
+      options.fromLang,
+      options.toLang,
+      gtxChunkSize
     );
-    for (const res of settled) {
-      if (res.status === 'fulfilled') {
-        succeededBatches++;
-        for (const [idx, text] of res.value.entries()) {
+    gtxError = gtxResult.firstError;
+    for (const [idx, text] of gtxResult.map.entries()) {
+      translatedMap.set(idx, text);
+    }
+
+    const allTranslated = translatedMap.size === uniqueCues.length;
+    if (allTranslated || (!apiKey && translatedMap.size > 0)) {
+      metrics.recordTranslation('freeBuiltIn', Date.now() - gtxT0, false);
+      return finalizeTranslatedSrt(cues, cueGroupByRepIndex, translatedMap);
+    }
+    if (!apiKey) {
+      metrics.recordTranslation('freeBuiltIn', Date.now() - gtxT0, true);
+      throw gtxError || new Error('Fallback translation returned empty output');
+    }
+  }
+
+  const missingCues = uniqueCues.filter((c) => !translatedMap.has(c.index));
+  const effectiveProvider = resolveEffectiveProvider(
+    options.aiProvider,
+    apiKey,
+    options.baseUrl
+  );
+  const byokEngine = effectiveProvider === 'openai' ? 'openaiByok' : 'geminiByok';
+  const llmT0 = Date.now();
+
+  try {
+    const llmMap = await translateCuesViaLlm(missingCues, fromName, toName, apiKey, options);
+    for (const [idx, text] of llmMap.entries()) {
+      translatedMap.set(idx, text);
+    }
+    metrics.recordTranslation(byokEngine, Date.now() - llmT0, false);
+    return finalizeTranslatedSrt(cues, cueGroupByRepIndex, translatedMap);
+  } catch (llmErr) {
+    if (llmErr instanceof UnsafeUrlError) {
+      throw llmErr;
+    }
+    if (skippedGoogleForCooldown) {
+      const fbT0 = Date.now();
+      const recovery = await translateCuesViaGoogleFree(
+        missingCues,
+        options.fromLang,
+        options.toLang,
+        gtxChunkSize
+      );
+      if (recovery.map.size > 0) {
+        for (const [idx, text] of recovery.map.entries()) {
           translatedMap.set(idx, text);
         }
-      } else if (!firstError) {
-        firstError = res.reason instanceof Error ? res.reason : new Error(String(res.reason));
+        metrics.recordTranslation('quotaFallback', Date.now() - fbT0, false);
+        return finalizeTranslatedSrt(cues, cueGroupByRepIndex, translatedMap);
       }
     }
-    if (succeededBatches === 0 && firstError) {
-      throw firstError;
+
+    if (translatedMap.size > 0) {
+      return finalizeTranslatedSrt(cues, cueGroupByRepIndex, translatedMap);
     }
+
+    metrics.recordTranslation(byokEngine, Date.now() - llmT0, true);
+    throw llmErr;
   }
-
-  const expandedMap = new Map<number, string>();
-  for (const [repIdx, indices] of cueGroupByRepIndex.entries()) {
-    const translatedText = translatedMap.get(repIdx);
-    if (translatedText !== undefined) {
-      for (const idx of indices) {
-        expandedMap.set(idx, translatedText);
-      }
-    }
-  }
-
-  const translatedCues: SrtCue[] = cues.map((cue) => ({
-    ...cue,
-    text: expandedMap.get(cue.index) || cue.text
-  }));
-
-  return serializeSrt(translatedCues);
 }
 
 async function annotateBatch(
@@ -622,9 +913,9 @@ export async function transcribeMediaToSrt(
 
   const targetName = getLanguageName(options.targetLang);
   const model = options.model || 'gemini-2.5-flash';
-  const baseUrl = (
+  const baseUrl = await assertSafeAiBaseUrl(
     options.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
-  ).replace(/\/+$/, '');
+  );
 
   const cacheKey = `mm:${model}:${options.targetLang}:${options.mediaBase64.slice(0, 64)}:${options.mediaBase64.length}`;
   const cached = subtitleContentCache.get(cacheKey);
@@ -637,33 +928,42 @@ export async function transcribeMediaToSrt(
   ].join('\n');
 
   const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              inlineData: {
-                mimeType: options.mimeType,
-                data: options.mediaBase64
-              }
-            },
-            { text: prompt }
-          ]
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType: options.mimeType,
+                  data: options.mediaBase64
+                }
+              },
+              { text: prompt }
+            ]
+          }
+        ],
+        generationConfig: {
+          temperature: 0.1
         }
-      ],
-      generationConfig: {
-        temperature: 0.1
-      }
-    })
-  });
+      })
+    });
+  } catch (netErr) {
+    const rawMsg = netErr instanceof Error ? netErr.message : String(netErr);
+    throw new Error(`Gemini multimodal transcription error: ${sanitizeErrorMessageForLog(rawMsg)}`);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini multimodal transcription error (${res.status}): ${errText.slice(0, 800)}`);
+    throw new Error(
+      `Gemini multimodal transcription error (${res.status}): ${sanitizeErrorMessageForLog(errText).slice(0, 800)}`
+    );
   }
 
   const data = (await res.json()) as {

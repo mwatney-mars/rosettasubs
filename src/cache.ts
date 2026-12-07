@@ -372,8 +372,8 @@ export class PersistentSearchCache extends TTLCache<unknown> {
 }
 
 const defaultTtl = Number(process.env.CACHE_TTL_MS) || 6 * 60 * 60 * 1000;
-const searchCacheMax = Number(process.env.SEARCH_CACHE_MAX) || 10000;
-const subtitleCacheMax = Number(process.env.SUBTITLE_CACHE_MAX) || 2000;
+const searchCacheMax = Number(process.env.SEARCH_CACHE_MAX) || 25000;
+const subtitleCacheMax = Number(process.env.SUBTITLE_CACHE_MAX) || 5000;
 export const searchCache = new PersistentSearchCache(defaultTtl, searchCacheMax);
 export const subtitleContentCache = new PersistentSubtitleCache(
   24 * 60 * 60 * 1000,
