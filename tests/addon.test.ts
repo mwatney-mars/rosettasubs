@@ -125,12 +125,91 @@ describe('TTLCache', () => {
       expect(cache1.stats().diskBytes).toBeGreaterThan(0);
 
       const cache2 = new PersistentSubtitleCache(60_000, 10, tmpDir, 60_000);
-      expect(cache2.stats().size).toBe(0);
+      expect(cache2.stats().size).toBe(1);
       expect(cache2.stats().diskFiles).toBe(1);
+
+      for (const entry of fs.readdirSync(tmpDir, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          fs.rmSync(path.join(tmpDir, entry.name), { recursive: true, force: true });
+        }
+      }
+
       expect(cache2.get('sub:https://example.com/1.srt::')).toBe(srt);
       expect(cache2.stats().hits).toBe(1);
       expect(cache2.stats().size).toBe(1);
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves hits, misses, and LRU eviction order up to maxEntries across PersistentSubtitleCache restarts', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-sub-cache-'));
+    try {
+      const cache1 = new PersistentSubtitleCache(60_000, 2, tmpDir, 60_000);
+      cache1.set('sub:https://example.com/1.srt::', 'srt-1');
+      cache1.set('sub:https://example.com/2.srt::', 'srt-2');
+      expect(cache1.get('sub:https://example.com/1.srt::')).toBe('srt-1');
+      expect(cache1.get('sub:https://example.com/missing.srt::')).toBeUndefined();
+      cache1.flushToDisk();
+
+      const cache2 = new PersistentSubtitleCache(60_000, 2, tmpDir, 60_000);
+      expect(cache2.stats()).toEqual({
+        size: 2,
+        hits: 1,
+        misses: 1,
+        maxEntries: 2,
+        diskFiles: 2,
+        diskBytes: expect.any(Number)
+      });
+
+      cache2.set('sub:https://example.com/3.srt::', 'srt-3');
+      expect(cache2.entries().map(([k]) => k)).toEqual([
+        'sub:https://example.com/1.srt::',
+        'sub:https://example.com/3.srt::'
+      ]);
+      expect(cache2.get('sub:https://example.com/2.srt::')).toBe('srt-2');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips expired RAM entries on restart while keeping valid 30-day .srt.gz cold-tier fallback', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-sub-cache-'));
+    try {
+      const cache1 = new PersistentSubtitleCache(40, 10, tmpDir, 60_000);
+      const srt = '1\n00:00:01,000 --> 00:00:02,000\nCold tier only\n';
+      cache1.set('sub:https://example.com/cold.srt::', srt);
+      await new Promise((r) => setTimeout(r, 65));
+
+      const cache2 = new PersistentSubtitleCache(60_000, 10, tmpDir, 60_000);
+      expect(cache2.stats().size).toBe(0);
+      expect(cache2.stats().diskFiles).toBe(1);
+      expect(cache2.get('sub:https://example.com/cold.srt::')).toBe(srt);
+      expect(cache2.stats().size).toBe(1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('flushes pending async .srt.gz writes synchronously during flushToDisk in production mode', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-sub-cache-'));
+    const prevEnv = process.env.NODE_ENV;
+    let cache1: PersistentSubtitleCache | undefined;
+    let cache2: PersistentSubtitleCache | undefined;
+    try {
+      process.env.NODE_ENV = 'production';
+      cache1 = new PersistentSubtitleCache(60_000, 10, tmpDir, 60_000);
+      cache1.set('sub:https://example.com/async.srt::', 'srt-async');
+      cache1.flushToDisk();
+
+      cache2 = new PersistentSubtitleCache(60_000, 10, tmpDir, 60_000);
+      expect(cache2.stats().size).toBe(1);
+      expect(cache2.stats().diskFiles).toBe(1);
+      expect(cache2.get('sub:https://example.com/async.srt::')).toBe('srt-async');
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      cache1?.dispose();
+      cache2?.dispose();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

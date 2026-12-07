@@ -4,7 +4,7 @@ import { createApp, createStatsApp } from './app';
 
 dns.setDefaultResultOrder('ipv4first');
 import { getDefaultConfig } from './config';
-import { searchCache } from './cache';
+import { searchCache, subtitleContentCache } from './cache';
 import { metrics } from './metrics';
 import { fetchRawSubtitles, parseStremioSubtitleRequest } from './providers';
 
@@ -38,23 +38,25 @@ async function warmupPopularCache() {
 }
 
 app.listen(port, '0.0.0.0', () => {
-  console.log(`Stremio Multimodal Subtitles Add-on listening on http://localhost:${port}`);
-  console.log(`Manifest URL: http://localhost:${port}/manifest.json`);
-  console.log(`Configure URL: http://localhost:${port}/configure`);
+  process.stdout.write(`Stremio Multimodal Subtitles Add-on listening on http://localhost:${port}\n`);
+  process.stdout.write(`Manifest URL: http://localhost:${port}/manifest.json\n`);
+  process.stdout.write(`Configure URL: http://localhost:${port}/configure\n`);
   void warmupPopularCache();
 });
 
 if (!isRenderEdge) {
   const statsApp = createStatsApp();
   statsApp.listen(statsPort, '0.0.0.0', () => {
-    console.log(`Private Observability Dashboard listening on http://localhost:${statsPort}`);
+    process.stdout.write(`Private Observability Dashboard listening on http://localhost:${statsPort}\n`);
   });
 }
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(sig, () => {
+  process.once(sig, () => {
     metrics.flushToDisk();
     searchCache.flushToDisk();
+    subtitleContentCache.flushToDisk();
+    subtitleContentCache.dispose();
     process.exit(0);
   });
 }

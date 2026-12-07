@@ -90,11 +90,28 @@ export class TTLCache<T> {
   }
 }
 
+const MAX_INDEX_GUNZIP_BYTES = 16 * 1024 * 1024;
+const MAX_SEARCH_INDEX_GUNZIP_BYTES = 256 * 1024 * 1024;
+const MAX_SRT_GUNZIP_BYTES = 10 * 1024 * 1024;
+const FLUSH_INTERVAL_MS = 30_000;
+
+function writeTempFileExclusive(targetFile: string, seq: number, data: Buffer): string {
+  const tmpFile = `${targetFile}.${process.pid}.${seq}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpFile, data, { flag: 'wx', mode: 0o600 });
+  return tmpFile;
+}
+
 export class PersistentSubtitleCache extends TTLCache<string> {
   private readonly diskDir: string | null;
+  private readonly indexFile: string | null;
   private readonly diskTtlMs: number;
   private diskFiles = 0;
   private diskBytes = 0;
+  private indexDirty = false;
+  private writeSeq = 0;
+  private generation = 0;
+  private readonly pendingWrites = new Map<string, number>();
+  private flushTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     ramTtlMs: number = 24 * 60 * 60 * 1000,
@@ -114,8 +131,15 @@ export class PersistentSubtitleCache extends TTLCache<string> {
       this.diskDir = process.env.SUBTITLE_CACHE_DIR || '/data/cache/subtitles';
     }
 
+    this.indexFile = this.diskDir ? path.join(this.diskDir, 'ram-index.json.gz') : null;
+
     if (this.diskDir) {
       this.initDiskDirectory();
+      this.loadRamFromDisk();
+      if (process.env.NODE_ENV !== 'test') {
+        this.flushTimer = setInterval(() => this.flushToDisk(false), FLUSH_INTERVAL_MS);
+        this.flushTimer.unref();
+      }
     }
   }
 
@@ -154,6 +178,53 @@ export class PersistentSubtitleCache extends TTLCache<string> {
     }
   }
 
+  private loadRamFromDisk(): void {
+    if (!this.indexFile || this.maxEntries <= 0) return;
+    try {
+      if (!fs.existsSync(this.indexFile)) return;
+      const gz = fs.readFileSync(this.indexFile);
+      const raw = zlib.gunzipSync(gz, { maxOutputLength: MAX_INDEX_GUNZIP_BYTES }).toString('utf8');
+      const data = JSON.parse(raw) as {
+        hits?: number;
+        misses?: number;
+        entries?: Array<{ key?: unknown; expiresAt?: unknown }>;
+      };
+      if (typeof data.hits === 'number' && Number.isFinite(data.hits) && data.hits >= 0) {
+        this.hits = data.hits;
+      }
+      if (typeof data.misses === 'number' && Number.isFinite(data.misses) && data.misses >= 0) {
+        this.misses = data.misses;
+      }
+      if (!Array.isArray(data.entries)) return;
+
+      const now = Date.now();
+      for (const item of data.entries.slice(-this.maxEntries)) {
+        if (
+          !item ||
+          typeof item.key !== 'string' ||
+          item.key.length === 0 ||
+          typeof item.expiresAt !== 'number' ||
+          !Number.isFinite(item.expiresAt) ||
+          item.expiresAt <= now
+        ) {
+          continue;
+        }
+        const value = this.readSubtitleFileSync(item.key, now);
+        if (value) {
+          if (this.store.has(item.key)) {
+            this.store.delete(item.key);
+          } else if (this.store.size >= this.maxEntries) {
+            const oldestKey = this.store.keys().next().value;
+            if (oldestKey !== undefined) this.store.delete(oldestKey);
+          }
+          this.store.set(item.key, { value, expiresAt: item.expiresAt });
+        }
+      }
+    } catch {
+      // ignore corrupt index file
+    }
+  }
+
   private getFilePath(key: string): { dir: string; file: string } | null {
     if (!this.diskDir) return null;
     const hash = crypto.createHash('sha256').update(key).digest('hex');
@@ -162,80 +233,105 @@ export class PersistentSubtitleCache extends TTLCache<string> {
     return { dir, file: path.join(dir, `${hash}.srt.gz`) };
   }
 
+  private readSubtitleFileSync(key: string, now: number): string | undefined {
+    const loc = this.getFilePath(key);
+    if (!loc) return undefined;
+    try {
+      if (!fs.existsSync(loc.file)) return undefined;
+      const st = fs.statSync(loc.file);
+      if (now - st.mtimeMs <= this.diskTtlMs) {
+        const compressed = fs.readFileSync(loc.file);
+        return zlib.gunzipSync(compressed, { maxOutputLength: MAX_SRT_GUNZIP_BYTES }).toString('utf8');
+      }
+      fs.unlinkSync(loc.file);
+      this.diskFiles = Math.max(0, this.diskFiles - 1);
+      this.diskBytes = Math.max(0, this.diskBytes - st.size);
+    } catch {
+      // fall through to miss
+    }
+    return undefined;
+  }
+
+  private writeSubtitleFileSync(key: string, value: string): void {
+    const loc = this.getFilePath(key);
+    if (!loc || !value) return;
+    try {
+      fs.mkdirSync(loc.dir, { recursive: true });
+      let prevSize = 0;
+      const existed = fs.existsSync(loc.file);
+      if (existed) {
+        try {
+          prevSize = fs.statSync(loc.file).size;
+        } catch {
+          prevSize = 0;
+        }
+      }
+      const gz = zlib.gzipSync(Buffer.from(value, 'utf8'), { level: 1 });
+      const tmpFile = writeTempFileExclusive(loc.file, ++this.writeSeq, gz);
+      fs.renameSync(tmpFile, loc.file);
+      if (!existed) {
+        this.diskFiles++;
+      }
+      this.diskBytes = Math.max(0, this.diskBytes - prevSize + gz.length);
+    } catch {
+      // ignore disk write error
+    }
+  }
+
   override get(key: string): string | undefined {
+    const now = Date.now();
     const entry = this.store.get(key);
     if (entry) {
-      if (Date.now() <= entry.expiresAt) {
+      if (now <= entry.expiresAt) {
         this.store.delete(key);
         this.store.set(key, entry);
         this.hits++;
+        this.indexDirty = true;
         return entry.value;
       }
       this.store.delete(key);
+      this.indexDirty = true;
     }
 
-    const loc = this.getFilePath(key);
-    if (loc) {
-      try {
-        if (fs.existsSync(loc.file)) {
-          const st = fs.statSync(loc.file);
-          if (Date.now() - st.mtimeMs <= this.diskTtlMs) {
-            const compressed = fs.readFileSync(loc.file);
-            const value = zlib.gunzipSync(compressed).toString('utf8');
-            super.set(key, value, this.defaultTtlMs);
-            this.hits++;
-            return value;
-          }
-          fs.unlinkSync(loc.file);
-          this.diskFiles = Math.max(0, this.diskFiles - 1);
-          this.diskBytes = Math.max(0, this.diskBytes - st.size);
-        }
-      } catch {
-        // fall through to miss
-      }
+    const diskValue = this.readSubtitleFileSync(key, now);
+    if (diskValue !== undefined) {
+      super.set(key, diskValue, this.defaultTtlMs);
+      this.hits++;
+      this.indexDirty = true;
+      return diskValue;
     }
 
     this.misses++;
+    this.indexDirty = true;
     return undefined;
   }
 
   override set(key: string, value: string, ttlMs: number = this.defaultTtlMs): void {
     super.set(key, value, ttlMs);
+    this.indexDirty = true;
 
     const loc = this.getFilePath(key);
     if (!loc || !value) return;
 
     if (process.env.NODE_ENV === 'test') {
-      try {
-        fs.mkdirSync(loc.dir, { recursive: true });
-        let prevSize = 0;
-        const existed = fs.existsSync(loc.file);
-        if (existed) {
-          try {
-            prevSize = fs.statSync(loc.file).size;
-          } catch {
-            prevSize = 0;
-          }
-        }
-        const gz = zlib.gzipSync(Buffer.from(value, 'utf8'), { level: 1 });
-        const tmpFile = `${loc.file}.${process.pid}.tmp`;
-        fs.writeFileSync(tmpFile, gz);
-        fs.renameSync(tmpFile, loc.file);
-        if (!existed) {
-          this.diskFiles++;
-        }
-        this.diskBytes = Math.max(0, this.diskBytes - prevSize + gz.length);
-      } catch {
-        // ignore disk write error
-      }
+      this.writeSubtitleFileSync(key, value);
+      this.flushToDisk();
       return;
     }
 
+    const seq = ++this.writeSeq;
+    const gen = this.generation;
+    this.pendingWrites.set(key, seq);
+
     zlib.gzip(Buffer.from(value, 'utf8'), { level: 1 }, (gzErr, gz) => {
-      if (gzErr || !gz) return;
+      if (gzErr || !gz || gen !== this.generation || this.pendingWrites.get(key) !== seq) {
+        return;
+      }
       void (async () => {
+        const tmpFile = `${loc.file}.${process.pid}.${seq}.${crypto.randomBytes(4).toString('hex')}.tmp`;
         try {
           await fs.promises.mkdir(loc.dir, { recursive: true });
+          if (gen !== this.generation || this.pendingWrites.get(key) !== seq) return;
           let prevSize = 0;
           let existed = false;
           try {
@@ -245,22 +341,77 @@ export class PersistentSubtitleCache extends TTLCache<string> {
           } catch {
             prevSize = 0;
           }
-          const tmpFile = `${loc.file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-          await fs.promises.writeFile(tmpFile, gz);
+          await fs.promises.writeFile(tmpFile, gz, { flag: 'wx', mode: 0o600 });
+          if (gen !== this.generation || this.pendingWrites.get(key) !== seq) {
+            await fs.promises.unlink(tmpFile).catch(() => {});
+            return;
+          }
           await fs.promises.rename(tmpFile, loc.file);
+          if (gen === this.generation && this.pendingWrites.get(key) === seq) {
+            this.pendingWrites.delete(key);
+          }
           if (!existed) {
             this.diskFiles++;
           }
           this.diskBytes = Math.max(0, this.diskBytes - prevSize + gz.length);
         } catch {
-          // ignore disk write error
+          await fs.promises.unlink(tmpFile).catch(() => {});
         }
       })();
     });
   }
 
+  public flushToDisk(syncPending: boolean = true): void {
+    if (!this.indexFile || (!this.indexDirty && (!syncPending || this.pendingWrites.size === 0))) {
+      return;
+    }
+    try {
+      const now = Date.now();
+      if (syncPending && this.pendingWrites.size > 0) {
+        const pendingKeys = Array.from(this.pendingWrites.keys());
+        this.pendingWrites.clear();
+        for (const pendingKey of pendingKeys) {
+          const entry = this.store.get(pendingKey);
+          if (entry && entry.expiresAt > now) {
+            this.writeSubtitleFileSync(pendingKey, entry.value);
+          }
+        }
+      }
+
+      fs.mkdirSync(path.dirname(this.indexFile), { recursive: true });
+      const validEntries: Array<{ key: string; expiresAt: number }> = [];
+      for (const [k, entry] of this.store.entries()) {
+        if (entry.expiresAt > now) {
+          validEntries.push({ key: k, expiresAt: entry.expiresAt });
+        }
+      }
+
+      const payload = JSON.stringify({
+        hits: this.hits,
+        misses: this.misses,
+        entries: validEntries.slice(-this.maxEntries)
+      });
+      const gz = zlib.gzipSync(Buffer.from(payload, 'utf8'), { level: 1 });
+      const tmpFile = writeTempFileExclusive(this.indexFile, ++this.writeSeq, gz);
+      fs.renameSync(tmpFile, this.indexFile);
+      this.indexDirty = false;
+    } catch {
+      // ignore index write error
+    }
+  }
+
+  public dispose(): void {
+    if (this.flushTimer) {
+      clearInterval(this.flushTimer);
+      this.flushTimer = null;
+    }
+  }
+
   override clear(): void {
     super.clear();
+    this.generation++;
+    this.pendingWrites.clear();
+    this.indexDirty = false;
     if (!this.diskDir) return;
     try {
       fs.rmSync(this.diskDir, { recursive: true, force: true });
@@ -322,7 +473,9 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     try {
       if (!fs.existsSync(this.persistFile)) return;
       const gz = fs.readFileSync(this.persistFile);
-      const raw = zlib.gunzipSync(gz).toString('utf8');
+      const raw = zlib
+        .gunzipSync(gz, { maxOutputLength: MAX_SEARCH_INDEX_GUNZIP_BYTES })
+        .toString('utf8');
       const data = JSON.parse(raw) as {
         hits?: number;
         misses?: number;
