@@ -40,6 +40,7 @@ interface WyzieUsageResponse {
   daily_limit?: number | null;
   daily_used?: number | null;
   held?: boolean;
+  days?: Array<{ date?: string; requests?: number }>;
 }
 
 interface WyzieKeyState {
@@ -48,6 +49,7 @@ interface WyzieKeyState {
   maskedKey: string;
   balance: number | null;
   dailyUsed: number;
+  dailyUsedDateUtc: string;
   plan: string | null;
   billedRequestsSession: number;
   downloadsSession: number;
@@ -155,6 +157,7 @@ function ensureKeyStates(): WyzieKeyState[] {
       maskedKey: maskWyzieKey(key),
       balance: null,
       dailyUsed: 0,
+      dailyUsedDateUtc: new Date().toISOString().slice(0, 10),
       plan: null,
       billedRequestsSession: 0,
       downloadsSession: 0,
@@ -235,6 +238,14 @@ export function isWyzieUrlDepleted(rawUrl: string): boolean {
   return states.every((s) => s.depleted || s.held);
 }
 
+function ensureUtcDayCurrent(state: WyzieKeyState, todayUtc = new Date().toISOString().slice(0, 10)): string {
+  if (state.dailyUsedDateUtc !== todayUtc) {
+    state.dailyUsed = 0;
+    state.dailyUsedDateUtc = todayUtc;
+  }
+  return todayUtc;
+}
+
 export function recordWyzieResponseHeaders(
   headers?: Headers | null,
   keyUsed?: string,
@@ -250,6 +261,8 @@ export function recordWyzieResponseHeaders(
     states[0];
   if (!target) return;
 
+  ensureUtcDayCurrent(target);
+
   const rawBalance = headers?.get?.('x-wyzie-balance');
   const rawCost = headers?.get?.('x-wyzie-cost');
   const rawPlan = headers?.get?.('x-wyzie-plan');
@@ -263,6 +276,7 @@ export function recordWyzieResponseHeaders(
   }
   if (cost > 0) {
     target.billedRequestsSession += cost;
+    target.dailyUsed += cost;
     if (isDownload) {
       target.downloadsSession += 1;
     }
@@ -371,7 +385,9 @@ export function getWyzieQuotaSnapshot(): WyzieQuotaSnapshot {
   let billedRequestsSession = 0;
   let downloadsSession = 0;
 
+  const todayUtc = new Date().toISOString().slice(0, 10);
   const keys: WyzieQuotaKeySnapshot[] = states.map((s) => {
+    ensureUtcDayCurrent(s, todayUtc);
     if (typeof s.balance === 'number') {
       knownBalanceCount++;
       totalBalanceSum += s.balance;
@@ -461,9 +477,19 @@ export async function syncAllWyzieKeysUsage(timeoutMs = 5000): Promise<WyzieQuot
             if (typeof data.balance === 'number' && Number.isFinite(data.balance)) {
               state.balance = Math.max(0, data.balance);
             }
-            if (typeof data.daily_used === 'number' && Number.isFinite(data.daily_used)) {
-              state.dailyUsed = Math.max(0, data.daily_used);
-            }
+            const todayUtc = ensureUtcDayCurrent(state);
+            const todayBucket = Array.isArray(data.days)
+              ? data.days.find((d) => d.date === todayUtc)
+              : undefined;
+            const settledDaily =
+              typeof data.daily_used === 'number' && Number.isFinite(data.daily_used)
+                ? Math.max(0, data.daily_used)
+                : 0;
+            const bucketDaily =
+              typeof todayBucket?.requests === 'number' && Number.isFinite(todayBucket.requests)
+                ? Math.max(0, todayBucket.requests)
+                : 0;
+            state.dailyUsed = Math.max(state.dailyUsed, settledDaily, bucketDaily);
             state.held = Boolean(data.held);
             if (state.balance !== null && state.balance > 0 && !state.held) {
               state.depleted = false;

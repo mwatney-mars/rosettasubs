@@ -1705,6 +1705,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
                 balance: 0,
                 daily_limit: null,
                 daily_used: 500,
+                days: [{ date: new Date().toISOString().slice(0, 10), requests: 525 }],
                 held: false
               }),
               { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -1717,6 +1718,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
                 balance: key2ToppedUp ? 2000000 : 0,
                 daily_limit: null,
                 daily_used: 1,
+                days: [{ date: new Date().toISOString().slice(0, 10), requests: 3 }],
                 held: false
               }),
               { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -1860,6 +1862,8 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(snap1.keys[0].maskedKey).not.toContain(key1);
       expect(snap1.keys[0].balance).toBe(0);
       expect(snap1.keys[0].depleted).toBe(true);
+      expect(snap1.keys[0].dailyUsed).toBe(1);
+      expect(snap1.totalDailyUsed).toBe(1);
 
       // /api/stats and /health must never leak raw Wyzie keys
       const statsSnap = await request(app).get('/api/stats');
@@ -1887,10 +1891,13 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(res3.body.subtitles.some((s: { label: string }) => s.label === 'EN • OSv3')).toBe(true);
       expect(getWyzieQuotaSnapshot().status).toBe('depleted');
 
-      // 4. Manual top-up detected via syncAllWyzieKeysUsage() clears depleted flag automatically
+      // 4. Manual top-up detected via syncAllWyzieKeysUsage() clears depleted flag and reconciles dailyUsed via days[]
       key2ToppedUp = true;
       await syncAllWyzieKeysUsage();
       const snap4 = getWyzieQuotaSnapshot();
+      expect(snap4.keys[0].dailyUsed).toBe(525);
+      expect(snap4.keys[1].dailyUsed).toBe(3);
+      expect(snap4.totalDailyUsed).toBe(528);
       expect(snap4.keys[1].depleted).toBe(false);
       expect(snap4.keys[1].balance).toBe(2000000);
       expect(snap4.activeSlot).toBe(2);
@@ -1899,6 +1906,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       const res4 = await request(app).get(`/${cfg}/subtitles/movie/tt4444444.json`);
       expect(res4.status).toBe(200);
       expect(res4.body.subtitles.some((s: { label: string }) => s.label === 'EN • Wyzie')).toBe(true);
+      expect(getWyzieQuotaSnapshot().keys[1].dailyUsed).toBe(4);
     } finally {
       delete process.env.WYZIE_API_KEY;
     }
