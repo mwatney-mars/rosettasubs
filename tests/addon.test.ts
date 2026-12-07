@@ -14,7 +14,12 @@ import {
   encodeProxyToken,
   encodeTranslateToken
 } from '../src/config';
-import { toIso639_1, toIso639_2, toSubdlCode, getLanguageName } from '../src/languages';
+import { toIso639_1, toIso639_2, toSubdlCode, getLanguageName, parseSubtitleLanguage } from '../src/languages';
+import {
+  getWyzieQuotaSnapshot,
+  resetWyzieStateForTests,
+  syncAllWyzieKeysUsage
+} from '../src/providers/wyzie';
 import {
   PersistentSubtitleCache,
   TTLCache,
@@ -74,6 +79,17 @@ describe('Language Utilities', () => {
     expect(toIso639_1('spa')).toBe('es');
     expect(toSubdlCode('pob')).toBe('BR_PT');
     expect(getLanguageName('jpn')).toBe('Japanese');
+    expect(parseSubtitleLanguage('fa')).toBe('fas');
+    expect(parseSubtitleLanguage('tl')).toBe('tgl');
+    expect(parseSubtitleLanguage('fil')).toBe('tgl');
+    expect(parseSubtitleLanguage('ms')).toBe('msa');
+    expect(parseSubtitleLanguage('ca')).toBe('cat');
+    expect(parseSubtitleLanguage('uk')).toBe('ukr');
+    expect(parseSubtitleLanguage('es-419')).toBe('spa');
+    expect(parseSubtitleLanguage('zh-Hans')).toBe('zho');
+    expect(parseSubtitleLanguage('zh-Hant')).toBe('zho');
+    expect(parseSubtitleLanguage('zu')).toBeNull();
+    expect(parseSubtitleLanguage('xx')).toBeNull();
   });
 });
 
@@ -326,6 +342,9 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     subtitleContentCache.clear();
     deadUrlCache.clear();
     clearModelCooldowns();
+    resetWyzieStateForTests();
+    delete process.env.WYZIE_API_KEY;
+    delete process.env.WYZIE_API_KEYS;
   });
 
   afterEach(() => {
@@ -390,7 +409,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
   it('aggregates provider subtitles and adds AI fallback track for missing target language', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes('sub.wyzie.ru')) {
+      if (url.includes('sub.wyzie.io') || url.includes('sub.wyzie.ru')) {
         return new Response(
           JSON.stringify([
             {
@@ -716,7 +735,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
   it('emits and translates fallback tracks via translateBatchViaGoogleFree even when the user does not provide an AI API key', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes('sub.wyzie.ru')) {
+      if (url.includes('sub.wyzie.io') || url.includes('sub.wyzie.ru')) {
         return new Response(
           JSON.stringify([
             {
@@ -798,7 +817,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
   it('emits dual-language subtitle tracks and merges + annotates via /dual/:token.srt', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes('sub.wyzie.ru')) {
+      if (url.includes('sub.wyzie.io') || url.includes('sub.wyzie.ru')) {
         return new Response(
           JSON.stringify([
             {
@@ -1330,7 +1349,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes('sub.wyzie.ru')) {
+      if (url.includes('sub.wyzie.io') || url.includes('sub.wyzie.ru')) {
         return new Response(
           JSON.stringify([
             {
@@ -1661,5 +1680,327 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(errRes.text).not.toContain('ERR_PATH_SECRET_777');
     const errHealth = await request(app).get('/health');
     expect(JSON.stringify(errHealth.body.recentLogs || [])).not.toContain('ERR_PATH_SECRET_777');
+  });
+
+  it('drains Wyzie Pro keys in order, tracks header balance, fails over on HTTP 402, falls back to OSv3, and recovers after /usage top-up', async () => {
+    const key1 = 'wyzie-tempkey0000000000000000000001';
+    const key2 = 'wyzie-permkey0000000000000000000002';
+    process.env.WYZIE_API_KEY = `${key1},${key2}`;
+
+    try {
+      let key1Balance = 1;
+      let key2Balance = 1;
+      let key2ToppedUp = false;
+      const calledUrls: string[] = [];
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        calledUrls.push(url);
+
+        if ((url.includes('sub.wyzie.io') || url.includes('sub.wyzie.ru')) && url.includes('/usage')) {
+          if (url.includes(key1)) {
+            return new Response(
+              JSON.stringify({
+                key_type: 'paid',
+                balance: 0,
+                daily_limit: null,
+                daily_used: 500,
+                held: false
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url.includes(key2)) {
+            return new Response(
+              JSON.stringify({
+                key_type: 'paid',
+                balance: key2ToppedUp ? 2000000 : 0,
+                daily_limit: null,
+                daily_used: 1,
+                held: false
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+        }
+
+        if ((url.includes('sub.wyzie.io') || url.includes('sub.wyzie.ru')) && url.includes('/search')) {
+          if (url.includes(`key=${key1}`)) {
+            if (key1Balance <= 0) {
+              return new Response(
+                JSON.stringify({ error: 'Balance depleted', topup: 'https://sub.wyzie.io/topup' }),
+                {
+                  status: 402,
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'x-wyzie-balance': '0',
+                    'x-wyzie-cost': '0',
+                    'x-wyzie-plan': 'pro'
+                  }
+                }
+              );
+            }
+            key1Balance--;
+            return new Response(
+              JSON.stringify([
+                {
+                  id: 'w-real-1',
+                  url: 'https://sub.wyzie.io/c/acct1/id/w-real-1?format=srt&encoding=UTF-8&lang=en&tok=TOK_ONE',
+                  language: 'en',
+                  format: 'srt',
+                  encoding: 'UTF-8',
+                  source: 'charlie',
+                  ai: false
+                },
+                {
+                  id: 'w-ai-ignored',
+                  url: 'https://sub.wyzie.io/c/acct1/id/w-ai-ignored?format=srt&lang=zu&tok=TOK_AI',
+                  language: 'zu',
+                  format: 'srt',
+                  source: 'ai',
+                  ai: true
+                },
+                {
+                  id: 'w-unknown-ignored',
+                  url: 'https://sub.wyzie.io/c/acct1/id/w-unknown-ignored?format=srt&lang=zu&tok=TOK_UNK',
+                  language: 'zu',
+                  format: 'srt',
+                  source: 'papa',
+                  ai: false
+                }
+              ]),
+              {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-wyzie-balance': String(key1Balance),
+                  'x-wyzie-cost': '1',
+                  'x-wyzie-plan': 'pro'
+                }
+              }
+            );
+          }
+
+          if (url.includes(`key=${key2}`)) {
+            if (key2Balance <= 0 && !key2ToppedUp) {
+              return new Response(
+                JSON.stringify({ error: 'Balance depleted' }),
+                {
+                  status: 402,
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'x-wyzie-balance': '0',
+                    'x-wyzie-cost': '0',
+                    'x-wyzie-plan': 'pro'
+                  }
+                }
+              );
+            }
+            const rem = key2ToppedUp ? 1999999 : --key2Balance;
+            return new Response(
+              JSON.stringify([
+                {
+                  id: 'w-real-2',
+                  url: 'https://sub.wyzie.io/c/acct2/id/w-real-2?format=srt&encoding=UTF-8&lang=en&tok=TOK_TWO',
+                  language: 'en',
+                  format: 'srt',
+                  encoding: 'UTF-8',
+                  source: 'papa',
+                  ai: false
+                }
+              ]),
+              {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-wyzie-balance': String(rem),
+                  'x-wyzie-cost': '1',
+                  'x-wyzie-plan': 'pro'
+                }
+              }
+            );
+          }
+        }
+
+        if (url.includes('opensubtitles-v3.strem.io')) {
+          return new Response(
+            JSON.stringify({
+              subtitles: [
+                {
+                  id: 'osv3-fallback-1',
+                  url: 'https://subs5.strem.io/en/sub/osv3-fallback.srt',
+                  lang: 'eng'
+                }
+              ]
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        return new Response('[]', { status: 200 });
+      });
+
+      const cfg = encodeConfig({
+        languages: ['eng'],
+        providers: ['wyzie'],
+        aiMode: 'off'
+      });
+
+      // 1. First search uses Key #1, filters out ai:true and unknown 'zu', tracks balance=0 from headers
+      const res1 = await request(app).get(`/${cfg}/subtitles/movie/tt1111111.json`);
+      expect(res1.status).toBe(200);
+      expect(res1.body.subtitles.some((s: { label: string }) => s.label === 'EN • Wyzie')).toBe(true);
+      expect(res1.body.subtitles.some((s: { id: string }) => s.id.includes('w-ai-ignored'))).toBe(false);
+      expect(res1.body.subtitles.some((s: { id: string }) => s.id.includes('w-unknown-ignored'))).toBe(false);
+      expect(calledUrls.some((u) => u.includes(`key=${key1}`))).toBe(true);
+
+      const snap1 = getWyzieQuotaSnapshot();
+      expect(snap1.configured).toBe(true);
+      expect(snap1.keys).toHaveLength(2);
+      expect(snap1.keys[0].maskedKey).not.toContain(key1);
+      expect(snap1.keys[0].balance).toBe(0);
+      expect(snap1.keys[0].depleted).toBe(true);
+
+      // /api/stats and /health must never leak raw Wyzie keys
+      const statsSnap = await request(app).get('/api/stats');
+      expect(statsSnap.status).toBe(200);
+      expect(JSON.stringify(statsSnap.body)).not.toContain(key1);
+      expect(JSON.stringify(statsSnap.body)).not.toContain(key2);
+      expect(statsSnap.body.wyzieQuota.configured).toBe(true);
+
+      // 2. Simulate Key #1 still selected as not-depleted then returning 402: transparent failover to Key #2
+      resetWyzieStateForTests();
+      key1Balance = 0;
+      key2Balance = 1;
+      searchCache.clear();
+      const res2 = await request(app).get(`/${cfg}/subtitles/movie/tt2222222.json`);
+      expect(res2.status).toBe(200);
+      expect(res2.body.subtitles.some((s: { label: string }) => s.label === 'EN • Wyzie')).toBe(true);
+      const snap2 = getWyzieQuotaSnapshot();
+      expect(snap2.keys[0].depleted).toBe(true);
+      expect(snap2.keys[1].depleted).toBe(true); // balance reached 0 on response header
+
+      // 3. When both Key #1 and Key #2 are depleted (402), gracefully falls back to OSv3 with 0 errors
+      searchCache.clear();
+      const res3 = await request(app).get(`/${cfg}/subtitles/movie/tt3333333.json`);
+      expect(res3.status).toBe(200);
+      expect(res3.body.subtitles.some((s: { label: string }) => s.label === 'EN • OSv3')).toBe(true);
+      expect(getWyzieQuotaSnapshot().status).toBe('depleted');
+
+      // 4. Manual top-up detected via syncAllWyzieKeysUsage() clears depleted flag automatically
+      key2ToppedUp = true;
+      await syncAllWyzieKeysUsage();
+      const snap4 = getWyzieQuotaSnapshot();
+      expect(snap4.keys[1].depleted).toBe(false);
+      expect(snap4.keys[1].balance).toBe(2000000);
+      expect(snap4.activeSlot).toBe(2);
+
+      searchCache.clear();
+      const res4 = await request(app).get(`/${cfg}/subtitles/movie/tt4444444.json`);
+      expect(res4.status).toBe(200);
+      expect(res4.body.subtitles.some((s: { label: string }) => s.label === 'EN • Wyzie')).toBe(true);
+    } finally {
+      delete process.env.WYZIE_API_KEY;
+    }
+  });
+
+  it('always proxies Wyzie URLs even with proxySubtitles=false, shares canonical cache across tok= rotations, and redacts tok= from logs', async () => {
+    const key1 = 'wyzie-tempkey0000000000000000000001';
+    process.env.WYZIE_API_KEY = key1;
+
+    try {
+      let wyzieDownloadCalls = 0;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('sub.wyzie.io/search')) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: '1955002486',
+                url: 'https://sub.wyzie.io/c/acct1/id/1955002486?format=srt&encoding=UTF-8&lang=en&tok=SECRET_TOK_1',
+                language: 'en',
+                format: 'srt',
+                encoding: 'UTF-8',
+                source: 'charlie',
+                ai: false
+              }
+            ]),
+            {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/json',
+                'x-wyzie-balance': '1999999',
+                'x-wyzie-cost': '1',
+                'x-wyzie-plan': 'pro'
+              }
+            }
+          );
+        }
+        if (url.includes('sub.wyzie.io/c/') && url.includes('/id/1955002486')) {
+          wyzieDownloadCalls++;
+          return new Response('1\n00:00:01,000 --> 00:00:03,000\nCached Wyzie subtitle\n', {
+            status: 200,
+            headers: {
+              'x-wyzie-balance': '1999998',
+              'x-wyzie-cost': '1',
+              'x-wyzie-plan': 'pro'
+            }
+          });
+        }
+        if (url.includes('sub.wyzie.io/c/') && url.includes('/id/fail999')) {
+          return new Response('Payment required', { status: 402 });
+        }
+        return new Response('[]', { status: 200 });
+      });
+
+      const cfg = encodeConfig({
+        languages: ['eng'],
+        providers: ['wyzie'],
+        aiMode: 'off',
+        proxySubtitles: false
+      });
+
+      const listRes = await request(app).get(`/${cfg}/subtitles/movie/tt3659388.json`);
+      expect(listRes.status).toBe(200);
+      const wyzieSub = listRes.body.subtitles.find((s: { label: string }) => s.label === 'EN • Wyzie');
+      expect(wyzieSub).toBeDefined();
+      // Must be proxied even with proxySubtitles: false
+      expect(wyzieSub.url).toContain('/sub/');
+      expect(wyzieSub.url).not.toContain('SECRET_TOK_1');
+
+      const subPath = wyzieSub.url.slice(wyzieSub.url.indexOf('/sub/'));
+      const dl1 = await request(app).get(subPath);
+      expect(dl1.status).toBe(200);
+      expect(dl1.text).toContain('Cached Wyzie subtitle');
+      expect(wyzieDownloadCalls).toBe(1);
+      expect(getWyzieQuotaSnapshot().keys[0].balance).toBe(1999998);
+
+      // Second request with a rotated /c/acct2/ prefix and new tok= must hit canonical subtitleContentCache
+      const rotatedTok = encodeProxyToken({
+        u: 'https://sub.wyzie.io/c/acct2/id/1955002486?format=srt&encoding=UTF-8&lang=en&tok=SECRET_TOK_2',
+        f: 'srt'
+      });
+      const dl2 = await request(app).get(`/sub/${rotatedTok}.srt`);
+      expect(dl2.status).toBe(200);
+      expect(dl2.text).toContain('Cached Wyzie subtitle');
+      expect(wyzieDownloadCalls).toBe(1);
+
+      // tok= must be redacted from /health recentLogs and /api/stats recentEvents
+      const errTok = encodeProxyToken({
+        u: 'https://sub.wyzie.io/c/acct1/id/fail999?format=srt&tok=LEAK_TEST_TOK_999',
+        f: 'srt'
+      });
+      await request(app).get(`/sub/${errTok}.srt`);
+
+      const healthRes = await request(app).get('/health');
+      expect(JSON.stringify(healthRes.body)).not.toContain('SECRET_TOK_1');
+      expect(JSON.stringify(healthRes.body)).not.toContain('SECRET_TOK_2');
+      expect(JSON.stringify(healthRes.body)).not.toContain('LEAK_TEST_TOK_999');
+
+      const statsRes = await request(app).get('/api/stats');
+      expect(JSON.stringify(statsRes.body.recentEvents || [])).not.toContain('LEAK_TEST_TOK_999');
+    } finally {
+      delete process.env.WYZIE_API_KEY;
+    }
   });
 });

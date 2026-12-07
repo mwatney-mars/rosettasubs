@@ -3,6 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { Request } from 'express';
 import { searchCache, subtitleContentCache } from './cache';
+import { getWyzieQuotaSnapshot } from './providers/wyzie';
 
 export type RouteCategory =
   | 'manifest'
@@ -176,13 +177,13 @@ export function compactRequestPathForLog(originalUrl: string): string {
   return originalUrl
     .replace(/^\/eyJ[A-Za-z0-9+/=_-]{20,}(?=\/)/, '/<cfg>')
     .replace(/(\/(?:sub|translate|dual)\/)[A-Za-z0-9+/=_-]{16,}(?=\.(?:srt|vtt)\b|[/?#]|$)/gi, '$1<token>')
-    .replace(/([?&](?:token|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig)=)[^&#]+/gi, '$1<redacted>');
+    .replace(/([?&](?:token|tok|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig)=)[^&#]+/gi, '$1<redacted>');
 }
 
 export function sanitizeErrorMessageForLog(msg: string): string {
   return msg
     .replace(/https?:\/\/[^\s"'<>]+/gi, (u) => sanitizeUpstreamUrlForLog(u))
-    .replace(/([?&](?:token|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig)=)[^&\s"']+/gi, '$1<redacted>');
+    .replace(/([?&](?:token|tok|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig)=)[^&\s"']+/gi, '$1<redacted>');
 }
 
 export function sanitizeUpstreamUrlForLog(rawUrl?: string): string {
@@ -759,6 +760,7 @@ class MetricsCollector {
       },
       translations: this.translationStats,
       providers: this.providerStats,
+      wyzieQuota: getWyzieQuotaSnapshot(),
       starClicks: {
         total:
           this.starClicksBySource.pre +

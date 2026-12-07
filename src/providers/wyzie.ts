@@ -1,5 +1,5 @@
 import { RawSubtitleResult, SubtitleQuery } from '../types';
-import { toIso639_1, toIso639_2 } from '../languages';
+import { parseSubtitleLanguage, toIso639_1, toIso639_2 } from '../languages';
 import { searchCache } from '../cache';
 import { metrics } from '../metrics';
 import { scoreReleaseMatch } from './releaseScorer';
@@ -13,6 +13,14 @@ interface WyzieSubItem {
   language?: string;
   media?: string;
   release?: string;
+  releases?: string[];
+  fileName?: string;
+  origin?: string;
+  source?: string;
+  downloadCount?: number;
+  ai?: boolean;
+  machine?: boolean;
+  quality?: { score?: number };
 }
 
 interface StremioOsV3Item {
@@ -26,11 +34,463 @@ interface StremioOsV3Item {
   releaseFormat?: string;
 }
 
-const WYZIE_BASE_URL = process.env.WYZIE_API_URL || 'https://sub.wyzie.ru';
+interface WyzieUsageResponse {
+  key_type?: string;
+  balance?: number | null;
+  daily_limit?: number | null;
+  daily_used?: number | null;
+  held?: boolean;
+}
+
+interface WyzieKeyState {
+  key: string;
+  slot: number;
+  maskedKey: string;
+  balance: number | null;
+  dailyUsed: number;
+  plan: string | null;
+  billedRequestsSession: number;
+  downloadsSession: number;
+  held: boolean;
+  depleted: boolean;
+  cooldownUntil: number;
+  lastError?: string;
+  lastUpdatedAt?: string;
+  clientPrefix?: string;
+}
+
+export interface WyzieQuotaKeySnapshot {
+  slot: number;
+  maskedKey: string;
+  active: boolean;
+  balance: number | null;
+  dailyUsed: number;
+  plan: string | null;
+  billedRequestsSession: number;
+  downloadsSession: number;
+  held: boolean;
+  depleted: boolean;
+  cooldownSecondsRemaining: number;
+  lastError?: string;
+  lastUpdatedAt?: string;
+}
+
+export type WyzieQuotaStatus =
+  | 'unconfigured'
+  | 'ok'
+  | 'low'
+  | 'critical'
+  | 'depleted'
+  | 'held'
+  | 'cooldown';
+
+export interface WyzieQuotaSnapshot {
+  configured: boolean;
+  status: WyzieQuotaStatus;
+  activeSlot: number | null;
+  totalBalance: number | null;
+  totalDailyUsed: number;
+  billedRequestsSession: number;
+  downloadsSession: number;
+  anyHeld: boolean;
+  allDepleted: boolean;
+  lastUsageSyncAt: string | null;
+  keys: WyzieQuotaKeySnapshot[];
+}
+
+const WYZIE_BASE_URL = (process.env.WYZIE_API_URL || 'https://sub.wyzie.io').replace(/\/+$/, '');
 const STREMIO_OSV3_BASE =
   process.env.STREMIO_OSV3_URL || 'https://opensubtitles-v3.strem.io';
+const WYZIE_EMPTY_CACHE_TTL_MS = 30 * 60 * 1000;
+const WYZIE_DEPLETED_RECHECK_MS = 5 * 60 * 1000;
+const WYZIE_USAGE_SYNC_DEBOUNCE_MS = 60 * 1000;
 
 const inFlightOsv3 = new Map<string, Promise<StremioOsV3Item[]>>();
+const inFlightWyzie = new Map<string, Promise<WyzieSubItem[]>>();
+
+let keyStates: WyzieKeyState[] = [];
+let configuredKeysSignature = '';
+let lastUsageSyncAt: string | null = null;
+let lastUsageSyncAttemptMs = 0;
+let inFlightUsageSync: Promise<WyzieQuotaSnapshot> | null = null;
+
+function maskWyzieKey(key: string): string {
+  if (key.length > 14) {
+    return `${key.slice(0, 10)}…${key.slice(-4)}`;
+  }
+  return '<redacted>';
+}
+
+function parseConfiguredWyzieKeys(): string[] {
+  const raw = process.env.WYZIE_API_KEYS || process.env.WYZIE_API_KEY || '';
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      keys.push(trimmed);
+    }
+  }
+  return keys;
+}
+
+function ensureKeyStates(): WyzieKeyState[] {
+  const keys = parseConfiguredWyzieKeys();
+  const sig = keys.join(',');
+  if (sig === configuredKeysSignature) {
+    return keyStates;
+  }
+
+  const existingByKey = new Map(keyStates.map((s) => [s.key, s]));
+  keyStates = keys.map((key, idx) => {
+    const prev = existingByKey.get(key);
+    if (prev) {
+      prev.slot = idx + 1;
+      return prev;
+    }
+    return {
+      key,
+      slot: idx + 1,
+      maskedKey: maskWyzieKey(key),
+      balance: null,
+      dailyUsed: 0,
+      plan: null,
+      billedRequestsSession: 0,
+      downloadsSession: 0,
+      held: false,
+      depleted: false,
+      cooldownUntil: 0
+    };
+  });
+  configuredKeysSignature = sig;
+  return keyStates;
+}
+
+function selectActiveWyzieKey(excludedKeys?: Set<string>): WyzieKeyState | undefined {
+  const states = ensureKeyStates();
+  const now = Date.now();
+  return states.find(
+    (s) =>
+      !s.held &&
+      !s.depleted &&
+      now >= s.cooldownUntil &&
+      (!excludedKeys || !excludedKeys.has(s.key))
+  );
+}
+
+function extractWyzieClientPrefix(rawUrl?: string): string | undefined {
+  if (!rawUrl) return undefined;
+  return rawUrl.match(/\/c\/([a-z0-9_-]+)\/id\//i)?.[1];
+}
+
+function findKeyStateForUrl(rawUrl: string): WyzieKeyState | undefined {
+  const states = ensureKeyStates();
+  const prefix = extractWyzieClientPrefix(rawUrl);
+  if (prefix) {
+    const matched = states.find((s) => s.clientPrefix === prefix);
+    if (matched) return matched;
+  }
+  return selectActiveWyzieKey() || states[0];
+}
+
+export function resetWyzieStateForTests(): void {
+  keyStates = [];
+  configuredKeysSignature = '';
+  lastUsageSyncAt = null;
+  lastUsageSyncAttemptMs = 0;
+  inFlightUsageSync = null;
+  inFlightWyzie.clear();
+  inFlightOsv3.clear();
+}
+
+export function hasActiveWyzieKey(): boolean {
+  return Boolean(selectActiveWyzieKey());
+}
+
+export function isWyzieHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === 'wyzie.io' || h.endsWith('.wyzie.io') || h === 'wyzie.ru' || h.endsWith('.wyzie.ru');
+}
+
+export function isWyzieUrlDepleted(rawUrl: string): boolean {
+  let host = '';
+  try {
+    host = new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (!isWyzieHostname(host)) {
+    return false;
+  }
+  const states = ensureKeyStates();
+  if (states.length === 0) return false;
+  const prefix = extractWyzieClientPrefix(rawUrl);
+  if (prefix) {
+    const matched = states.find((s) => s.clientPrefix === prefix);
+    if (matched) {
+      return matched.depleted || matched.held;
+    }
+  }
+  return states.every((s) => s.depleted || s.held);
+}
+
+export function recordWyzieResponseHeaders(
+  headers?: Headers | null,
+  keyUsed?: string,
+  isDownload = false,
+  defaultCost = 0
+): void {
+  const states = ensureKeyStates();
+  if (states.length === 0) return;
+
+  const target =
+    (keyUsed ? states.find((s) => s.key === keyUsed) : undefined) ||
+    selectActiveWyzieKey() ||
+    states[0];
+  if (!target) return;
+
+  const rawBalance = headers?.get?.('x-wyzie-balance');
+  const rawCost = headers?.get?.('x-wyzie-cost');
+  const rawPlan = headers?.get?.('x-wyzie-plan');
+
+  let cost = defaultCost;
+  if (rawCost !== null && rawCost !== undefined && rawCost.trim() !== '') {
+    const parsedCost = Number(rawCost);
+    if (Number.isFinite(parsedCost) && parsedCost >= 0) {
+      cost = parsedCost;
+    }
+  }
+  if (cost > 0) {
+    target.billedRequestsSession += cost;
+    if (isDownload) {
+      target.downloadsSession += 1;
+    }
+  }
+
+  if (rawPlan && rawPlan.trim()) {
+    target.plan = rawPlan.trim();
+  }
+
+  if (rawBalance !== null && rawBalance !== undefined && rawBalance.trim() !== '') {
+    const parsedBalance = Number(rawBalance);
+    if (Number.isFinite(parsedBalance)) {
+      target.balance = Math.max(0, parsedBalance);
+      if (target.balance <= 0) {
+        target.depleted = true;
+        target.cooldownUntil = Date.now() + WYZIE_DEPLETED_RECHECK_MS;
+        target.lastError = 'Balance reached 0';
+      } else {
+        target.depleted = false;
+      }
+    }
+  }
+
+  target.lastUpdatedAt = new Date().toISOString();
+}
+
+function markWyzieKeyHttpError(key: string, status: number, retryAfterHeader?: string | null): void {
+  const states = ensureKeyStates();
+  const target = states.find((s) => s.key === key);
+  if (!target) return;
+
+  const now = Date.now();
+  if (status === 402) {
+    target.balance = 0;
+    target.depleted = true;
+    target.cooldownUntil = now + WYZIE_DEPLETED_RECHECK_MS;
+    target.lastError = 'HTTP 402 (balance depleted)';
+  } else if (status === 403) {
+    target.held = true;
+    target.cooldownUntil = now + 10 * 60 * 1000;
+    target.lastError = 'HTTP 403 (key on hold)';
+  } else if (status === 401) {
+    target.held = true;
+    target.cooldownUntil = now + 6 * 3600 * 1000;
+    target.lastError = 'HTTP 401 (unauthorized)';
+  } else if (status === 429) {
+    const retrySec = Number(retryAfterHeader || 0);
+    const delayMs =
+      Number.isFinite(retrySec) && retrySec > 0
+        ? Math.min(retrySec * 1000, 15 * 60 * 1000)
+        : 30 * 1000;
+    target.cooldownUntil = now + delayMs;
+    target.lastError = 'HTTP 429 (rate limited)';
+  }
+  target.lastUpdatedAt = new Date(now).toISOString();
+}
+
+function triggerDebouncedUsageSync(): void {
+  if (process.env.NODE_ENV === 'test') return;
+  const now = Date.now();
+  if (now - lastUsageSyncAttemptMs < WYZIE_USAGE_SYNC_DEBOUNCE_MS) return;
+  void syncAllWyzieKeysUsage();
+}
+
+export function markWyzieDownloadHttpError(
+  rawUrl: string,
+  status: number,
+  headers?: Headers | null
+): void {
+  const target = findKeyStateForUrl(rawUrl);
+  if (headers) {
+    recordWyzieResponseHeaders(headers, target?.key, false, 0);
+  }
+  if (target && (status === 401 || status === 402 || status === 403 || status === 429)) {
+    markWyzieKeyHttpError(target.key, status, headers?.get?.('retry-after'));
+    triggerDebouncedUsageSync();
+  }
+}
+
+export function getWyzieQuotaSnapshot(): WyzieQuotaSnapshot {
+  const states = ensureKeyStates();
+  if (states.length === 0) {
+    return {
+      configured: false,
+      status: 'unconfigured',
+      activeSlot: null,
+      totalBalance: null,
+      totalDailyUsed: 0,
+      billedRequestsSession: 0,
+      downloadsSession: 0,
+      anyHeld: false,
+      allDepleted: false,
+      lastUsageSyncAt,
+      keys: []
+    };
+  }
+
+  const now = Date.now();
+  const active = selectActiveWyzieKey();
+  const anyHeld = states.some((s) => s.held);
+  const allDepleted = states.every((s) => s.depleted);
+
+  let knownBalanceCount = 0;
+  let totalBalanceSum = 0;
+  let totalDailyUsed = 0;
+  let billedRequestsSession = 0;
+  let downloadsSession = 0;
+
+  const keys: WyzieQuotaKeySnapshot[] = states.map((s) => {
+    if (typeof s.balance === 'number') {
+      knownBalanceCount++;
+      totalBalanceSum += s.balance;
+    }
+    totalDailyUsed += s.dailyUsed;
+    billedRequestsSession += s.billedRequestsSession;
+    downloadsSession += s.downloadsSession;
+    const cooldownSecondsRemaining =
+      s.cooldownUntil > now ? Math.ceil((s.cooldownUntil - now) / 1000) : 0;
+    return {
+      slot: s.slot,
+      maskedKey: s.maskedKey,
+      active: Boolean(active && active.slot === s.slot),
+      balance: s.balance,
+      dailyUsed: s.dailyUsed,
+      plan: s.plan,
+      billedRequestsSession: s.billedRequestsSession,
+      downloadsSession: s.downloadsSession,
+      held: s.held,
+      depleted: s.depleted,
+      cooldownSecondsRemaining,
+      lastError: s.lastError,
+      lastUpdatedAt: s.lastUpdatedAt
+    };
+  });
+
+  const totalBalance = knownBalanceCount > 0 ? totalBalanceSum : null;
+  let status: WyzieQuotaStatus = 'ok';
+  if (anyHeld && !active) {
+    status = 'held';
+  } else if (allDepleted) {
+    status = 'depleted';
+  } else if (!active) {
+    status = 'cooldown';
+  } else if (totalBalance !== null && totalBalance < 50_000) {
+    status = 'critical';
+  } else if (totalBalance !== null && totalBalance < 250_000) {
+    status = 'low';
+  }
+
+  return {
+    configured: true,
+    status,
+    activeSlot: active ? active.slot : null,
+    totalBalance,
+    totalDailyUsed,
+    billedRequestsSession,
+    downloadsSession,
+    anyHeld,
+    allDepleted,
+    lastUsageSyncAt,
+    keys
+  };
+}
+
+export async function syncAllWyzieKeysUsage(timeoutMs = 5000): Promise<WyzieQuotaSnapshot> {
+  const states = ensureKeyStates();
+  if (states.length === 0) {
+    return getWyzieQuotaSnapshot();
+  }
+  if (inFlightUsageSync) {
+    return inFlightUsageSync;
+  }
+
+  lastUsageSyncAttemptMs = Date.now();
+  inFlightUsageSync = (async (): Promise<WyzieQuotaSnapshot> => {
+    await Promise.allSettled(
+      states.map(async (state) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const res = await fetch(
+            `${WYZIE_BASE_URL}/usage?key=${encodeURIComponent(state.key)}&days=7`,
+            {
+              headers: {
+                Accept: 'application/json',
+                'User-Agent': 'RosettaSubs/1.0'
+              },
+              signal: controller.signal
+            }
+          );
+          if (res.ok) {
+            const data = (await res.json()) as WyzieUsageResponse;
+            if (typeof data.key_type === 'string' && data.key_type.trim()) {
+              state.plan = data.key_type === 'paid' ? 'pro' : data.key_type.trim();
+            }
+            if (typeof data.balance === 'number' && Number.isFinite(data.balance)) {
+              state.balance = Math.max(0, data.balance);
+            }
+            if (typeof data.daily_used === 'number' && Number.isFinite(data.daily_used)) {
+              state.dailyUsed = Math.max(0, data.daily_used);
+            }
+            state.held = Boolean(data.held);
+            if (state.balance !== null && state.balance > 0 && !state.held) {
+              state.depleted = false;
+              state.cooldownUntil = 0;
+              state.lastError = undefined;
+            } else if (state.balance === 0) {
+              state.depleted = true;
+            }
+            state.lastUpdatedAt = new Date().toISOString();
+          } else if (res.status === 401 || res.status === 403) {
+            markWyzieKeyHttpError(state.key, res.status, res.headers?.get?.('retry-after'));
+          }
+        } catch {
+          // Non-fatal; keep existing state
+        } finally {
+          clearTimeout(timer);
+        }
+      })
+    );
+    lastUsageSyncAt = new Date().toISOString();
+    return getWyzieQuotaSnapshot();
+  })().finally(() => {
+    inFlightUsageSync = null;
+  });
+
+  return inFlightUsageSync;
+}
 
 async function searchStremioOsV3(
   query: SubtitleQuery,
@@ -146,7 +606,198 @@ async function searchStremioOsV3(
   return results;
 }
 
-let wyzieKeyMissingOrRejected = false;
+async function fetchWyzieItems(
+  query: SubtitleQuery,
+  timeoutMs: number,
+  extraLangParam?: string
+): Promise<WyzieSubItem[]> {
+  const cleanImdb = query.imdbId.trim().toLowerCase();
+  const upstreamCacheKey = `wyzie-raw:${query.type}:${cleanImdb}:${query.season ?? ''}:${query.episode ?? ''}:${extraLangParam ?? 'all'}`;
+  const cached = searchCache.get(upstreamCacheKey) as WyzieSubItem[] | undefined;
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  let inflight = inFlightWyzie.get(upstreamCacheKey);
+  if (!inflight) {
+    inflight = (async (): Promise<WyzieSubItem[]> => {
+      const states = ensureKeyStates();
+      const allowKeylessTest = states.length === 0 && process.env.NODE_ENV === 'test';
+      if (states.length === 0 && !allowKeylessTest) {
+        return [];
+      }
+
+      const maxAttempts = allowKeylessTest ? 1 : states.length;
+      const triedKeys = new Set<string>();
+
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const active = allowKeylessTest ? undefined : selectActiveWyzieKey(triedKeys);
+        if (!allowKeylessTest && !active) {
+          break;
+        }
+        if (active) {
+          triedKeys.add(active.key);
+        }
+
+        const params = new URLSearchParams({
+          id: cleanImdb
+        });
+        if (active) {
+          params.set('key', active.key);
+        }
+        if (query.type === 'series' && query.season !== undefined && query.episode !== undefined) {
+          params.set('season', String(query.season));
+          params.set('episode', String(query.episode));
+        }
+        if (extraLangParam) {
+          params.set('language', extraLangParam);
+        }
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        const t0 = Date.now();
+
+        try {
+          const res = await fetch(`${WYZIE_BASE_URL}/search?${params.toString()}`, {
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'RosettaSubs/1.0'
+            },
+            signal: controller.signal
+          });
+
+          if (res.ok) {
+            const data = (await res.json()) as WyzieSubItem[];
+            const list = Array.isArray(data) ? data : [];
+            if (active) {
+              recordWyzieResponseHeaders(res.headers, active.key, false, 1);
+              const prefix = extractWyzieClientPrefix(list[0]?.url);
+              if (prefix) active.clientPrefix = prefix;
+            }
+            metrics.recordProviderCall('wyzie', Date.now() - t0, list.length, false);
+            searchCache.set(
+              upstreamCacheKey,
+              list,
+              list.length > 0 ? undefined : WYZIE_EMPTY_CACHE_TTL_MS
+            );
+            return list;
+          }
+
+          if (res.status === 404) {
+            if (active) {
+              recordWyzieResponseHeaders(res.headers, active.key, false, 0);
+            }
+            metrics.recordProviderCall('wyzie', Date.now() - t0, 0, false);
+            searchCache.set(upstreamCacheKey, [], WYZIE_EMPTY_CACHE_TTL_MS);
+            return [];
+          }
+
+          if (
+            res.status === 401 ||
+            res.status === 402 ||
+            res.status === 403 ||
+            res.status === 429
+          ) {
+            if (active) {
+              recordWyzieResponseHeaders(res.headers, active.key, false, 0);
+              markWyzieKeyHttpError(active.key, res.status, res.headers?.get?.('retry-after'));
+            }
+            metrics.recordProviderCall('wyzie', Date.now() - t0, 0, true);
+            continue;
+          }
+
+          metrics.recordProviderCall('wyzie', Date.now() - t0, 0, true);
+          return [];
+        } catch {
+          metrics.recordProviderCall('wyzie', Date.now() - t0, 0, true);
+          return [];
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      return [];
+    })();
+    inFlightWyzie.set(upstreamCacheKey, inflight);
+    void inflight.finally(() => {
+      inFlightWyzie.delete(upstreamCacheKey);
+    });
+  }
+
+  return inflight;
+}
+
+function mapWyzieItemsToResults(
+  rawItems: WyzieSubItem[],
+  query: SubtitleQuery
+): RawSubtitleResult[] {
+  if (!rawItems || rawItems.length === 0) return [];
+  const results: RawSubtitleResult[] = [];
+  const langCounts = new Map<string, number>();
+
+  for (let i = 0; i < rawItems.length; i++) {
+    const item = rawItems[i];
+    if (!item.url || !item.language || item.ai === true || item.source === 'ai') {
+      continue;
+    }
+
+    const lang = parseSubtitleLanguage(item.language);
+    if (!lang) continue;
+
+    const iso1 = toIso639_1(lang);
+    const langIdx = langCounts.get(lang) || 0;
+    langCounts.set(lang, langIdx + 1);
+
+    const fmtRaw = (item.format || 'srt').toLowerCase();
+    const format =
+      fmtRaw === 'vtt' || fmtRaw === 'ass' || fmtRaw === 'sub' ? fmtRaw : 'srt';
+
+    const releaseCandidates =
+      Array.isArray(item.releases) && item.releases.length > 0
+        ? item.releases
+        : [item.release, item.fileName, item.media].filter((x): x is string => Boolean(x));
+
+    const bestReleaseScore =
+      releaseCandidates.length > 0
+        ? Math.max(
+            ...releaseCandidates.map((r) => scoreReleaseMatch(query.filename, r, item.origin))
+          )
+        : 0;
+
+    const releaseName =
+      item.release || item.releases?.[0] || item.fileName || item.media || undefined;
+
+    let score = 84 - Math.min(langIdx, 30);
+    if (item.quality?.score === 100) score += 2;
+    if (item.machine) score -= 15;
+    score += bestReleaseScore;
+
+    results.push({
+      id: `wyzie-${item.id || i}-${lang}`,
+      provider: 'wyzie',
+      downloadUrl: item.url,
+      lang,
+      iso639_1: iso1,
+      format,
+      encoding: item.encoding || 'UTF-8',
+      releaseName,
+      hearingImpaired: Boolean(item.isHearingImpaired),
+      hashMatch: false,
+      score
+    });
+  }
+
+  return results;
+}
+
+async function fetchWyzieDirect(
+  query: SubtitleQuery,
+  timeoutMs: number,
+  extraLangParam?: string
+): Promise<RawSubtitleResult[]> {
+  const rawItems = await fetchWyzieItems(query, timeoutMs, extraLangParam);
+  return mapWyzieItemsToResults(rawItems, query);
+}
 
 export async function searchWyzie(
   query: SubtitleQuery,
@@ -154,101 +805,48 @@ export async function searchWyzie(
 ): Promise<RawSubtitleResult[]> {
   if (!query.imdbId || !/^tt\d+$/i.test(query.imdbId.trim())) return [];
 
-  const wyzieKey = process.env.WYZIE_API_KEY?.trim();
-  const canCallWyzieDirect =
-    process.env.NODE_ENV === 'test' || (Boolean(wyzieKey) && !wyzieKeyMissingOrRejected);
-
-  if (!canCallWyzieDirect) {
-    return searchStremioOsV3(query, timeoutMs);
+  const states = ensureKeyStates();
+  if (states.length > 0 && states.every((s) => s.depleted)) {
+    triggerDebouncedUsageSync();
   }
 
-  const upstreamCacheKey = `wyzie-raw:${query.type}:${query.imdbId}:${query.season ?? ''}:${query.episode ?? ''}`;
-  let rawItems = searchCache.get(upstreamCacheKey) as WyzieSubItem[] | undefined;
+  const canCallWyzie = process.env.NODE_ENV === 'test' || hasActiveWyzieKey();
+  const [wyziePrimary, osv3Results] = await Promise.all([
+    canCallWyzie ? fetchWyzieDirect(query, timeoutMs) : Promise.resolve([]),
+    searchStremioOsV3(query, timeoutMs)
+  ]);
 
-  if (!rawItems) {
-    const params = new URLSearchParams({
-      id: query.imdbId
-    });
-    if (wyzieKey) {
-      params.set('key', wyzieKey);
+  const combined: RawSubtitleResult[] = [];
+  const seenUrls = new Set<string>();
+  for (const item of [...wyziePrimary, ...osv3Results]) {
+    if (!seenUrls.has(item.downloadUrl)) {
+      seenUrls.add(item.downloadUrl);
+      combined.push(item);
     }
+  }
 
-    if (query.type === 'series' && query.season !== undefined && query.episode !== undefined) {
-      params.set('season', String(query.season));
-      params.set('episode', String(query.episode));
+  if (hasActiveWyzieKey() && query.languages.length > 0) {
+    const presentLangs = new Set(combined.map((r) => r.lang));
+    if (presentLangs.has('pob') || presentLangs.has('por')) {
+      presentLangs.add('pob');
+      presentLangs.add('por');
     }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const t0 = Date.now();
-
-    try {
-      const res = await fetch(`${WYZIE_BASE_URL}/search?${params.toString()}`, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'RosettaSubs/1.0'
-        },
-        signal: controller.signal
-      });
-
-      if (res.ok) {
-        const data = (await res.json()) as WyzieSubItem[];
-        const list = Array.isArray(data) ? data : [];
-        metrics.recordProviderCall('wyzie', Date.now() - t0, list.length, false);
-        if (list.length > 0) {
-          rawItems = list;
-          searchCache.set(upstreamCacheKey, list);
+    const missingLangs = query.languages.filter((l) => !presentLangs.has(l));
+    if (missingLangs.length > 0) {
+      const missingIso1Csv = Array.from(new Set(missingLangs.map((l) => toIso639_1(l))))
+        .sort()
+        .join(',');
+      if (missingIso1Csv) {
+        const widened = await fetchWyzieDirect(query, timeoutMs, missingIso1Csv);
+        for (const item of widened) {
+          if (!seenUrls.has(item.downloadUrl)) {
+            seenUrls.add(item.downloadUrl);
+            combined.push(item);
+          }
         }
-      } else {
-        if ((res.status === 401 || res.status === 403) && process.env.NODE_ENV !== 'test') {
-          wyzieKeyMissingOrRejected = true;
-        }
-        metrics.recordProviderCall('wyzie', Date.now() - t0, 0, true);
       }
-    } catch {
-      metrics.recordProviderCall('wyzie', Date.now() - t0, 0, true);
-      // Fallback to Stremio OpenSubtitles v3 below
-    } finally {
-      clearTimeout(timer);
     }
   }
 
-  if (rawItems && rawItems.length > 0) {
-    const results: RawSubtitleResult[] = [];
-    const langCounts = new Map<string, number>();
-    for (let i = 0; i < rawItems.length; i++) {
-      const item = rawItems[i];
-      if (!item.url || !item.language) continue;
-
-      const lang = toIso639_2(item.language);
-      const iso1 = toIso639_1(lang);
-      const langIdx = langCounts.get(lang) || 0;
-      langCounts.set(lang, langIdx + 1);
-
-      const fmtRaw = (item.format || 'srt').toLowerCase();
-      const format =
-        fmtRaw === 'vtt' || fmtRaw === 'ass' || fmtRaw === 'sub' ? fmtRaw : 'srt';
-
-      const releaseName = item.release || item.media || undefined;
-      let score = 70 - Math.min(langIdx, 30);
-      score += scoreReleaseMatch(query.filename, releaseName);
-
-      results.push({
-        id: `wyzie-${item.id || i}-${lang}`,
-        provider: 'wyzie',
-        downloadUrl: item.url,
-        lang,
-        iso639_1: iso1,
-        format,
-        encoding: item.encoding || 'UTF-8',
-        releaseName,
-        hearingImpaired: Boolean(item.isHearingImpaired),
-        hashMatch: false,
-        score
-      });
-    }
-    if (results.length > 0) return results;
-  }
-
-  return searchStremioOsV3(query, timeoutMs);
+  return combined;
 }

@@ -11,7 +11,7 @@ import { renderConfigurePage } from './ui/configureHtml';
 import { renderDashboardPage } from './ui/dashboardHtml';
 import { LOGO_PNG, LOGO_SVG } from './ui/logo';
 import { getStremioSubtitles, parseStremioSubtitleRequest } from './providers';
-import { fetchAndNormalizeSubtitle } from './providers/fetcher';
+import { canonicalSubtitleCacheUrl, fetchAndNormalizeSubtitle } from './providers/fetcher';
 import { annotateSrtIdioms, transcribeMediaToSrt, translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt } from './subtitleConverter';
 import { searchCache, subtitleContentCache } from './cache';
@@ -313,8 +313,9 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
   const MAX_CONCURRENT_PREWARMS = 3;
 
   const prepareTranslationJob = (payload: TranslateTokenPayload) => {
-    const cacheKey = `tr:${payload.aiProvider}:${payload.aiModel ?? ''}:${payload.fromLang}:${payload.toLang}:${payload.src.u}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
-    const sharedKey = `tr:shared:${payload.fromLang}:${payload.toLang}:${payload.src.u}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
+    const canonSrc = canonicalSubtitleCacheUrl(payload.src.u);
+    const cacheKey = `tr:${payload.aiProvider}:${payload.aiModel ?? ''}:${payload.fromLang}:${payload.toLang}:${canonSrc}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
+    const sharedKey = `tr:shared:${payload.fromLang}:${payload.toLang}:${canonSrc}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
     const cached =
       subtitleContentCache.get(sharedKey) || subtitleContentCache.get(cacheKey);
     const jobKey = payload.aiApiKey ? cacheKey : sharedKey;
@@ -363,8 +364,8 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
   const prepareDualJob = (payload: DualTokenPayload) => {
     const cacheKey = [
       'dual',
-      payload.primary?.u ?? '',
-      payload.secondary?.u ?? '',
+      canonicalSubtitleCacheUrl(payload.primary?.u ?? ''),
+      canonicalSubtitleCacheUrl(payload.secondary?.u ?? ''),
       payload.primaryLang,
       payload.secondaryLang,
       payload.annotate ? 'ann1' : 'ann0',

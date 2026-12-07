@@ -555,6 +555,13 @@ export function renderDashboardPage(): string {
           <h2>Translation engines</h2>
           <div id="translationPills" class="rank-list"></div>
         </div>
+        <div class="card" id="wyzieQuotaCard" style="display:none">
+          <h2>
+            <span>Wyzie Pro Quota</span>
+            <span id="wyzieStatusBadge" class="meta-status">-</span>
+          </h2>
+          <div id="wyzieQuotaPills" class="rank-list"></div>
+        </div>
         <div class="card">
           <h2>Upstream providers</h2>
           <div id="providerPills" class="rank-list"></div>
@@ -896,10 +903,65 @@ export function renderDashboardPage(): string {
             .join('');
         }
 
+        const wyzieCard = document.getElementById('wyzieQuotaCard');
+        const wyziePills = document.getElementById('wyzieQuotaPills');
+        const wyzieBadge = document.getElementById('wyzieStatusBadge');
+        if (wyzieCard && wyziePills && wyzieBadge) {
+          const wq = d.wyzieQuota;
+          if (wq && wq.configured) {
+            wyzieCard.style.display = '';
+            const st = String(wq.status || 'ok').toUpperCase();
+            wyzieBadge.textContent = st;
+            wyzieBadge.className =
+              wq.status === 'ok'
+                ? 'meta-status status-ok'
+                : wq.status === 'low' || wq.status === 'cooldown'
+                  ? 'meta-status status-warn'
+                  : 'meta-status status-err';
+            const totalBal =
+              typeof wq.totalBalance === 'number' ? wq.totalBalance.toLocaleString() : 'syncing...';
+            const rows = [
+              '<div class="rank-row"><span>Total remaining</span><strong>' + totalBal + '</strong></div>',
+              '<div class="rank-row"><span>Session billed / today</span><strong>' +
+                (wq.billedRequestsSession || 0).toLocaleString() +
+                ' / ' +
+                (wq.totalDailyUsed || 0).toLocaleString() +
+                '</strong></div>'
+            ];
+            (wq.keys || []).forEach((k) => {
+              const role = k.held ? 'held' : k.depleted ? 'depleted' : k.active ? 'active' : 'standby';
+              const balStr = typeof k.balance === 'number' ? k.balance.toLocaleString() : '-';
+              const roleClass = k.held || k.depleted ? 'status-err' : k.active ? 'status-ok' : 'meta-status';
+              const safeMasked = String(k.maskedKey || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+              rows.push(
+                '<div class="rank-row"><span class="mono">#' +
+                  k.slot +
+                  ' ' +
+                  safeMasked +
+                  ' <span class="' +
+                  roleClass +
+                  '">(' +
+                  role +
+                  ')</span></span><strong>' +
+                  balStr +
+                  '</strong></div>'
+              );
+            });
+            wyziePills.innerHTML = rows.join('');
+          } else {
+            wyzieCard.style.display = 'none';
+          }
+        }
+
         const provPills = document.getElementById('providerPills');
         if (d.providers) {
           provPills.innerHTML = Object.entries(PROVIDER_LABELS)
-            .filter(([k]) => k !== 'wyzie' || (d.providers.wyzie && d.providers.wyzie.requests > 0))
+            .filter(([k]) => k !== 'wyzie' || (d.wyzieQuota && d.wyzieQuota.configured) || (d.providers.wyzie && d.providers.wyzie.requests > 0))
             .map(([k, label]) => {
               const st = d.providers[k] || { requests: 0, errors: 0, resultsReturned: 0, totalMs: 0 };
               const avg = st.requests > 0 ? Math.round(st.totalMs / st.requests) + ' ms' : '-';

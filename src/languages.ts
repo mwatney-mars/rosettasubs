@@ -114,14 +114,44 @@ const ISO2_ALIASES: Record<string, string> = {
   spn: 'spa',
   'es-la': 'spa',
   'es-es': 'spa',
+  'es-419': 'spa',
   'spanish (la)': 'spa',
   'spanish (eu)': 'spa',
   'spanish (latin america)': 'spa',
-  'spanish (spain)': 'spa'
+  'spanish (spain)': 'spa',
+  'zh-hans': 'zho',
+  'zh-hant': 'zho',
+  'zh-hk': 'zho',
+  fa: 'fas',
+  per: 'fas',
+  fil: 'tgl',
+  tl: 'tgl',
+  ms: 'msa',
+  may: 'msa',
+  ca: 'cat',
+  eu: 'eus',
+  gl: 'glg',
+  et: 'est',
+  lv: 'lav',
+  lt: 'lit',
+  mk: 'mkd',
+  bs: 'bos',
+  sq: 'sqi',
+  alb: 'sqi',
+  is: 'isl',
+  ice: 'isl',
+  ur: 'urd',
+  bn: 'ben',
+  ta: 'tam',
+  te: 'tel',
+  ml: 'mal',
+  af: 'afr',
+  sw: 'swa'
 };
 
-export function toIso639_2(codeOrName: string): string {
+export function parseSubtitleLanguage(codeOrName: string): string | null {
   const clean = codeOrName.trim().toLowerCase();
+  if (!clean) return null;
   if (ISO2_ALIASES[clean]) {
     return ISO2_ALIASES[clean];
   }
@@ -131,14 +161,19 @@ export function toIso639_2(codeOrName: string): string {
   if (by1) return by1.iso639_2;
   const bySubdl = BY_SUBDL.get(clean);
   if (bySubdl) return bySubdl.iso639_2;
-  if (clean.includes('-')) {
-    const base = clean.split('-')[0];
+  if (clean.includes('-') || clean.includes('_')) {
+    const base = clean.split(/[-_]/)[0];
+    if (ISO2_ALIASES[base]) return ISO2_ALIASES[base];
     const byBase = BY_ISO1.get(base);
     if (byBase) return byBase.iso639_2;
   }
   const byName = BY_NAME.get(clean);
   if (byName) return byName.iso639_2;
-  return clean.length === 3 ? clean : 'eng';
+  return /^[a-z]{3}$/.test(clean) ? clean : null;
+}
+
+export function toIso639_2(codeOrName: string): string {
+  return parseSubtitleLanguage(codeOrName) ?? 'eng';
 }
 
 export function toIso639_1(iso639_2: string): string {

@@ -8,7 +8,7 @@ import {
 } from '../types';
 import { deadUrlCache, searchCache } from '../cache';
 import { encodeDualToken, encodeProxyToken, encodeTranslateToken } from '../config';
-import { searchWyzie } from './wyzie';
+import { hasActiveWyzieKey, searchWyzie } from './wyzie';
 import { searchOpenSubtitles } from './opensubtitles';
 import { isSubdlDownloadRateLimited, searchSubdl } from './subdl';
 import { summarizeRelease } from './releaseScorer';
@@ -116,6 +116,7 @@ export async function fetchRawSubtitles(
   const sdTag = userSubdlKey
     ? `sd:${crypto.createHash('sha256').update(userSubdlKey).digest('hex').slice(0, 8)}`
     : 'sd0';
+  const wzTag = hasActiveWyzieKey() ? 'wz1' : 'wz0';
   const cacheKey = [
     'raw',
     query.type,
@@ -126,7 +127,8 @@ export async function fetchRawSubtitles(
     config.providers.slice().sort().join(','),
     query.languages.slice().sort().join(','),
     osTag,
-    sdTag
+    sdTag,
+    wzTag
   ].join(':');
 
   const cached = searchCache.get(cacheKey) as RawSubtitleResult[] | undefined;
@@ -244,10 +246,13 @@ function pickFallbackSubs(
       (!isSubdlDownloadRateLimited() || !c.downloadUrl.includes('dl.subdl.com'))
   );
   if (distinct.length === 0) return [];
-  // Prefer non-SubDL fallbacks first to conserve dl.subdl.com's 300/day IP download cap
-  const nonSubdl = distinct.filter((c) => c.provider !== 'subdl');
-  const subdlOnly = distinct.filter((c) => c.provider === 'subdl');
-  const ordered = [...nonSubdl, ...subdlOnly];
+  // Prefer free OSv3 fallbacks first, then Wyzie, then SubDL to conserve paid/rate-limited download quotas
+  const rankFallback = (c: RawSubtitleResult): number => {
+    if (c.provider === 'subdl' || c.downloadUrl.includes('dl.subdl.com')) return 2;
+    if (c.downloadUrl.includes('wyzie.')) return 1;
+    return 0;
+  };
+  const ordered = [...distinct].sort((a, b) => rankFallback(a) - rankFallback(b));
   const result: RawSubtitleResult[] = [];
   for (let i = 0; i < Math.min(maxCount, ordered.length); i++) {
     result.push(ordered[(offset + i) % ordered.length]);
@@ -475,8 +480,10 @@ export async function getStremioSubtitles(
     const topMatches = matches.slice(0, 15);
     for (let idx = 0; idx < topMatches.length; idx++) {
       const sub = topMatches[idx];
+      const isWyzieDirect = sub.downloadUrl.includes('wyzie.');
       const needsProxy =
         config.proxySubtitles ||
+        isWyzieDirect ||
         sub.downloadUrl.startsWith('os://') ||
         sub.format !== 'srt' ||
         (sub.encoding && sub.encoding.toUpperCase() !== 'UTF-8');

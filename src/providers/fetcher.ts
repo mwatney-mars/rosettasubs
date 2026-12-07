@@ -15,9 +15,34 @@ import {
   searchSubdl,
   searchSubdlByFilmName
 } from './subdl';
-import { searchWyzie } from './wyzie';
+import {
+  isWyzieHostname,
+  isWyzieUrlDepleted,
+  markWyzieDownloadHttpError,
+  recordWyzieResponseHeaders,
+  searchWyzie
+} from './wyzie';
 import { translateSrtContent } from '../ai/multimodal';
 import { UnsafeUrlError, assertSafeExternalUrl } from '../urlSafety';
+
+export function canonicalSubtitleCacheUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (isWyzieHostname(host)) {
+      const idMatch = parsed.pathname.match(/\/id\/([^/?#]+)/i);
+      if (idMatch) {
+        const fmt = parsed.searchParams.get('format') || 'srt';
+        const enc = parsed.searchParams.get('encoding') || 'UTF-8';
+        const lang = parsed.searchParams.get('lang') || '';
+        return `wyzie://id/${idMatch[1]}?format=${fmt}&encoding=${enc}&lang=${lang}`;
+      }
+    }
+  } catch {
+    // Non-URL schemes (e.g. os://) fall through as-is
+  }
+  return rawUrl;
+}
 
 interface CachedUrlContext {
   imdbId?: string;
@@ -152,9 +177,11 @@ function lookupUrlContextInSearchCache(
     }
   }
 
-  // Sort non-SubDL candidates first so osv3 (subs5.strem.io) is tried before dl.subdl.com
-  sameLangCandidates.sort((a, b) => Number(a.u.includes('dl.subdl.com')) - Number(b.u.includes('dl.subdl.com')));
-  engCandidates.sort((a, b) => Number(a.u.includes('dl.subdl.com')) - Number(b.u.includes('dl.subdl.com')));
+  // Sort free OSv3 candidates first, then Wyzie, then dl.subdl.com
+  const rankUrl = (u: string): number =>
+    u.includes('dl.subdl.com') ? 2 : u.includes('wyzie.') ? 1 : 0;
+  sameLangCandidates.sort((a, b) => rankUrl(a.u) - rankUrl(b.u));
+  engCandidates.sort((a, b) => rankUrl(a.u) - rankUrl(b.u));
 
   return {
     imdbId,
@@ -187,6 +214,9 @@ async function downloadAndDecodeSingleUrl(
 
   if (deadUrlCache.get(cleanUrl)) {
     throw new Error('Upstream subtitle fetch failed with HTTP 469 (cached dead URL)');
+  }
+  if (isWyzieUrlDepleted(cleanUrl)) {
+    throw new Error('Upstream subtitle fetch failed with HTTP 402 (Wyzie balance depleted)');
   }
 
   let lastErr: Error | undefined;
@@ -240,7 +270,18 @@ async function downloadAndDecodeSingleUrl(
         throw new Error('Subtitle fetch returned no response');
       }
 
+      const isWyzieHost = isWyzieHostname(currentHost);
+      if (isWyzieHost) {
+        recordWyzieResponseHeaders(res.headers, undefined, res.ok, res.ok ? 1 : 0);
+      }
+
       if (!res.ok) {
+        if (
+          isWyzieHost &&
+          (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 429)
+        ) {
+          markWyzieDownloadHttpError(currentFetchUrl, res.status, res.headers);
+        }
         if (res.status === 404 || res.status === 410 || res.status === 469) {
           deadUrlCache.set(cleanUrl, true);
         }
@@ -315,7 +356,7 @@ export async function fetchAndNormalizeSubtitle(
   timeoutMs = 12000,
   options?: { allowAnyLangRescue?: boolean }
 ): Promise<string> {
-  const cacheKey = `sub:${payload.u}:${payload.se ?? ''}:${payload.ep ?? ''}`;
+  const cacheKey = `sub:${canonicalSubtitleCacheUrl(payload.u)}:${payload.se ?? ''}:${payload.ep ?? ''}`;
   const cached = subtitleContentCache.get(cacheKey);
   if (cached) return cached;
 
@@ -614,7 +655,13 @@ export async function fetchAndNormalizeSubtitle(
     }
 
     const isRateLimitErr = primaryError?.message?.includes('HTTP 429');
-    if (!isSubdlFallbackCoolingDown() && !isSubdlDownloadRateLimited() && !isRateLimitErr) {
+    const isBillingErr = primaryError?.message?.includes('HTTP 402');
+    if (
+      !isSubdlFallbackCoolingDown() &&
+      !isSubdlDownloadRateLimited() &&
+      !isRateLimitErr &&
+      !isBillingErr
+    ) {
       // Negative-cache unrecoverable fetch for 2 minutes to absorb client retry bursts without locking out the title
       deadUrlCache.set(cacheKey, true, 2 * 60 * 1000);
     }
