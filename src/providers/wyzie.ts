@@ -106,6 +106,11 @@ const STREMIO_OSV3_BASE =
 const WYZIE_EMPTY_CACHE_TTL_MS = 30 * 60 * 1000;
 const WYZIE_DEPLETED_RECHECK_MS = 5 * 60 * 1000;
 const WYZIE_USAGE_SYNC_DEBOUNCE_MS = 60 * 1000;
+const WYZIE_SEARCH_TIMEOUT_MS = 2500;
+const OSV3_SEARCH_TIMEOUT_MS = 3000;
+const WYZIE_SOFT_RACE_GRACE_MS = 250;
+const MAX_WYZIE_ITEMS_PER_LANG = 15;
+const MAX_OSV3_ITEMS_PER_LANG = 20;
 
 const inFlightOsv3 = new Map<string, Promise<StremioOsV3Item[]>>();
 const inFlightWyzie = new Map<string, Promise<WyzieSubItem[]>>();
@@ -518,9 +523,33 @@ export async function syncAllWyzieKeysUsage(timeoutMs = 5000): Promise<WyzieQuot
   return inFlightUsageSync;
 }
 
+function compactOsv3Items(list: StremioOsV3Item[]): StremioOsV3Item[] {
+  const valid = list
+    .filter((item) => Boolean(item?.url && item?.lang))
+    .sort((a, b) => Number(b.m === 'h') - Number(a.m === 'h'));
+  const perLang = new Map<string, number>();
+  const compacted: StremioOsV3Item[] = [];
+  for (const item of valid) {
+    const lang = toIso639_2(item.lang!);
+    const count = perLang.get(lang) || 0;
+    if (count >= MAX_OSV3_ITEMS_PER_LANG) continue;
+    perLang.set(lang, count + 1);
+    compacted.push({
+      id: item.id,
+      url: item.url,
+      lang: item.lang,
+      m: item.m,
+      movieReleaseName: item.movieReleaseName,
+      subtitleFileName: item.subtitleFileName,
+      releaseFormat: item.releaseFormat
+    });
+  }
+  return compacted;
+}
+
 async function searchStremioOsV3(
   query: SubtitleQuery,
-  timeoutMs = 5000
+  timeoutMs = OSV3_SEARCH_TIMEOUT_MS
 ): Promise<RawSubtitleResult[]> {
   if (!query.imdbId || !/^tt\d+$/i.test(query.imdbId.trim())) {
     return [];
@@ -550,10 +579,12 @@ async function searchStremioOsV3(
             ? `/subtitles/${query.type}/${encodeURIComponent(idPart)}/${extraParts.join('&')}.json`
             : `/subtitles/${query.type}/${encodeURIComponent(idPart)}.json`;
 
+        const effectiveTimeout = Math.min(timeoutMs, OSV3_SEARCH_TIMEOUT_MS);
         const t0 = Date.now();
         for (let attempt = 0; attempt < 2; attempt++) {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), timeoutMs);
+          const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+          const attemptStart = Date.now();
           try {
             const res = await fetch(`${STREMIO_OSV3_BASE}${path}`, {
               headers: {
@@ -564,20 +595,21 @@ async function searchStremioOsV3(
             });
             if (res.ok) {
               const json = (await res.json()) as { subtitles?: StremioOsV3Item[] };
-              const list = Array.isArray(json.subtitles) ? json.subtitles : [];
-              metrics.recordProviderCall('osv3', Date.now() - t0, list.length, false);
+              const rawList = Array.isArray(json.subtitles) ? json.subtitles : [];
+              const list = compactOsv3Items(rawList);
+              metrics.recordProviderCall('osv3', Date.now() - t0, rawList.length, false);
               searchCache.set(osv3CacheKey, list, list.length > 0 ? undefined : 15 * 60 * 1000);
               return list;
             }
-            if (res.status >= 500 && attempt === 0) {
-              await new Promise((r) => setTimeout(r, 200));
+            if (res.status >= 500 && attempt === 0 && Date.now() - attemptStart < 1000) {
+              await new Promise((r) => setTimeout(r, 150));
               continue;
             }
             metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
             return [];
           } catch {
-            if (attempt === 0) {
-              await new Promise((r) => setTimeout(r, 200));
+            if (attempt === 0 && !controller.signal.aborted && Date.now() - attemptStart < 1000) {
+              await new Promise((r) => setTimeout(r, 150));
               continue;
             }
             metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
@@ -630,6 +662,68 @@ async function searchStremioOsV3(
     });
   }
   return results;
+}
+
+function compactWyzieItems(list: WyzieSubItem[]): WyzieSubItem[] {
+  const candidates: Array<{ item: WyzieSubItem; lang: string }> = [];
+  for (const item of list) {
+    if (!item?.url || !item?.language || item.ai === true || item.source === 'ai') continue;
+    const lang = parseSubtitleLanguage(item.language);
+    if (!lang) continue;
+    candidates.push({ item, lang });
+  }
+  candidates.sort((a, b) => {
+    const humanDiff = Number(Boolean(a.item.machine)) - Number(Boolean(b.item.machine));
+    if (humanDiff !== 0) return humanDiff;
+    return (b.item.quality?.score ?? 0) - (a.item.quality?.score ?? 0);
+  });
+
+  const perLang = new Map<string, number>();
+  const compacted: WyzieSubItem[] = [];
+  for (const { item, lang } of candidates) {
+    const count = perLang.get(lang) || 0;
+    if (count >= MAX_WYZIE_ITEMS_PER_LANG) continue;
+    perLang.set(lang, count + 1);
+    compacted.push({
+      id: item.id,
+      url: item.url,
+      format: item.format,
+      encoding: item.encoding,
+      isHearingImpaired: item.isHearingImpaired,
+      language: item.language,
+      release: item.release,
+      releases: Array.isArray(item.releases) ? item.releases.slice(0, 6) : undefined,
+      fileName: item.fileName,
+      origin: item.origin,
+      machine: item.machine,
+      quality:
+        typeof item.quality?.score === 'number' ? { score: item.quality.score } : undefined
+    });
+  }
+  return compacted;
+}
+
+function buildWyzieLanguageParam(languages: string[]): string {
+  const codes = new Set<string>(['en']);
+  for (const rawLang of languages) {
+    const lang = rawLang.trim().toLowerCase();
+    if (!lang) continue;
+    if (lang === 'pob' || lang === 'por') {
+      codes.add('pt');
+      codes.add('pt-br');
+      codes.add('pt-pt');
+    } else if (lang === 'zho' || lang === 'chi') {
+      codes.add('zh');
+      codes.add('zh-cn');
+      codes.add('zh-tw');
+    } else if (lang === 'spa') {
+      codes.add('es');
+    } else {
+      const iso1 = toIso639_1(lang).toLowerCase();
+      if (iso1) codes.add(iso1);
+    }
+  }
+  return Array.from(codes).filter(Boolean).sort().join(',');
 }
 
 async function fetchWyzieItems(
@@ -694,19 +788,20 @@ async function fetchWyzieItems(
 
           if (res.ok) {
             const data = (await res.json()) as WyzieSubItem[];
-            const list = Array.isArray(data) ? data : [];
+            const rawList = Array.isArray(data) ? data : [];
             if (active) {
               recordWyzieResponseHeaders(res.headers, active.key, false, 1);
-              const prefix = extractWyzieClientPrefix(list[0]?.url);
+              const prefix = extractWyzieClientPrefix(rawList[0]?.url);
               if (prefix) active.clientPrefix = prefix;
             }
-            metrics.recordProviderCall('wyzie', Date.now() - t0, list.length, false);
+            metrics.recordProviderCall('wyzie', Date.now() - t0, rawList.length, false);
+            const compacted = compactWyzieItems(rawList);
             searchCache.set(
               upstreamCacheKey,
-              list,
-              list.length > 0 ? undefined : WYZIE_EMPTY_CACHE_TTL_MS
+              compacted,
+              compacted.length > 0 ? undefined : WYZIE_EMPTY_CACHE_TTL_MS
             );
-            return list;
+            return compacted;
           }
 
           if (res.status === 404) {
@@ -825,6 +920,31 @@ async function fetchWyzieDirect(
   return mapWyzieItemsToResults(rawItems, query);
 }
 
+function coversRequestedLanguages(results: RawSubtitleResult[], languages: string[]): boolean {
+  if (languages.length === 0) return true;
+  const presentLangs = new Set(results.map((r) => r.lang));
+  if (presentLangs.has('pob') || presentLangs.has('por')) {
+    presentLangs.add('pob');
+    presentLangs.add('por');
+  }
+  return languages.every((lang) => presentLangs.has(lang));
+}
+
+function mergeWyzieAndOsv3(
+  wyzieResults: RawSubtitleResult[],
+  osv3Results: RawSubtitleResult[]
+): RawSubtitleResult[] {
+  const combined: RawSubtitleResult[] = [];
+  const seenUrls = new Set<string>();
+  for (const item of [...wyzieResults, ...osv3Results]) {
+    if (!seenUrls.has(item.downloadUrl)) {
+      seenUrls.add(item.downloadUrl);
+      combined.push(item);
+    }
+  }
+  return combined;
+}
+
 export async function searchWyzie(
   query: SubtitleQuery,
   timeoutMs = 5000
@@ -837,42 +957,39 @@ export async function searchWyzie(
   }
 
   const canCallWyzie = process.env.NODE_ENV === 'test' || hasActiveWyzieKey();
-  const [wyziePrimary, osv3Results] = await Promise.all([
-    canCallWyzie ? fetchWyzieDirect(query, timeoutMs) : Promise.resolve([]),
-    searchStremioOsV3(query, timeoutMs)
-  ]);
+  const langParam = buildWyzieLanguageParam(query.languages);
+  const wyziePromise: Promise<RawSubtitleResult[]> = canCallWyzie
+    ? fetchWyzieDirect(query, Math.min(timeoutMs, WYZIE_SEARCH_TIMEOUT_MS), langParam).catch(
+        () => [] as RawSubtitleResult[]
+      )
+    : Promise.resolve([]);
+  const osv3Promise = searchStremioOsV3(query, Math.min(timeoutMs, OSV3_SEARCH_TIMEOUT_MS));
 
-  const combined: RawSubtitleResult[] = [];
-  const seenUrls = new Set<string>();
-  for (const item of [...wyziePrimary, ...osv3Results]) {
-    if (!seenUrls.has(item.downloadUrl)) {
-      seenUrls.add(item.downloadUrl);
-      combined.push(item);
-    }
+  const osv3Results = await osv3Promise;
+  if (!canCallWyzie) {
+    return osv3Results;
   }
 
-  if (hasActiveWyzieKey() && query.languages.length > 0) {
-    const presentLangs = new Set(combined.map((r) => r.lang));
-    if (presentLangs.has('pob') || presentLangs.has('por')) {
-      presentLangs.add('pob');
-      presentLangs.add('por');
-    }
-    const missingLangs = query.languages.filter((l) => !presentLangs.has(l));
-    if (missingLangs.length > 0) {
-      const missingIso1Csv = Array.from(new Set(missingLangs.map((l) => toIso639_1(l))))
-        .sort()
-        .join(',');
-      if (missingIso1Csv) {
-        const widened = await fetchWyzieDirect(query, timeoutMs, missingIso1Csv);
-        for (const item of widened) {
-          if (!seenUrls.has(item.downloadUrl)) {
-            seenUrls.add(item.downloadUrl);
-            combined.push(item);
-          }
-        }
+  if (coversRequestedLanguages(osv3Results, query.languages)) {
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const fastWyzie = await Promise.race<RawSubtitleResult[] | null>([
+        wyziePromise,
+        new Promise<null>((resolve) => {
+          graceTimer = setTimeout(() => resolve(null), WYZIE_SOFT_RACE_GRACE_MS);
+          graceTimer.unref?.();
+        })
+      ]);
+      if (fastWyzie !== null) {
+        return mergeWyzieAndOsv3(fastWyzie, osv3Results);
       }
+      void wyziePromise.catch(() => {});
+      return osv3Results;
+    } finally {
+      if (graceTimer) clearTimeout(graceTimer);
     }
   }
 
-  return combined;
+  const wyzieResults = await wyziePromise;
+  return mergeWyzieAndOsv3(wyzieResults, osv3Results);
 }

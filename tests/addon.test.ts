@@ -21,6 +21,7 @@ import {
   syncAllWyzieKeysUsage
 } from '../src/providers/wyzie';
 import {
+  PersistentSearchCache,
   PersistentSubtitleCache,
   TTLCache,
   deadUrlCache,
@@ -224,6 +225,46 @@ describe('TTLCache', () => {
       expect(cache2.get('sub:https://example.com/async.srt::')).toBe('srt-async');
     } finally {
       process.env.NODE_ENV = prevEnv;
+      cache1?.dispose();
+      cache2?.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('persists PersistentSearchCache asynchronously on background flush, enforces maxEntries and drops legacy :all bloat on load', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-search-cache-'));
+    const persistFile = path.join(tmpDir, 'search-cache.json.gz');
+    let cache1: PersistentSearchCache | undefined;
+    let cache2: PersistentSearchCache | undefined;
+    try {
+      const futureExp = Date.now() + 60_000;
+      const hugeRaw = Array.from({ length: 100 }, (_, i) => ({ id: `r-${i}` }));
+      const seedPayload = JSON.stringify({
+        hits: 5,
+        misses: 2,
+        entries: [
+          ['wyzie-raw:movie:tt1:::all', { value: [{ id: 'legacy-all' }], expiresAt: futureExp }],
+          ['raw:movie:tt1:::wyzie::os0:sd0:wz1', { value: hugeRaw, expiresAt: futureExp }],
+          ['keep-1', { value: [1], expiresAt: futureExp }],
+          ['keep-2', { value: [2], expiresAt: futureExp }]
+        ]
+      });
+      fs.writeFileSync(persistFile, zlib.gzipSync(Buffer.from(seedPayload, 'utf8')));
+
+      cache1 = new PersistentSearchCache(60_000, 3, persistFile);
+      expect(cache1.stats().size).toBeLessThanOrEqual(3);
+      expect(cache1.get('wyzie-raw:movie:tt1:::all')).toBeUndefined();
+      const loadedRaw = cache1.get('raw:movie:tt1:::wyzie::os0:sd0:wz1') as unknown[];
+      expect(Array.isArray(loadedRaw)).toBe(true);
+      expect(loadedRaw.length).toBeLessThanOrEqual(60);
+
+      cache1.set('fresh-key', { ok: true });
+      cache1.flushToDisk(false);
+      await new Promise((r) => setTimeout(r, 80));
+
+      cache2 = new PersistentSearchCache(60_000, 3, persistFile);
+      expect(cache2.get('fresh-key')).toEqual({ ok: true });
+    } finally {
       cache1?.dispose();
       cache2?.dispose();
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -2007,6 +2048,149 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
 
       const statsRes = await request(app).get('/api/stats');
       expect(JSON.stringify(statsRes.body.recentEvents || [])).not.toContain('LEAK_TEST_TOK_999');
+    } finally {
+      delete process.env.WYZIE_API_KEY;
+    }
+  });
+
+  it('queries Wyzie in a single targeted language pass, compacts cached items, races fast OSv3 when all languages match, and caches 0-result searches', async () => {
+    const key1 = 'wyzie-singlepass000000000000000001';
+    process.env.WYZIE_API_KEY = key1;
+
+    try {
+      const wyzieUrls: string[] = [];
+      let allFetchCalls = 0;
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        allFetchCalls++;
+        const url = String(input);
+
+        if (url.includes('tt7777771')) {
+          if (url.includes('sub.wyzie.io/search')) {
+            wyzieUrls.push(url);
+            const items = [
+              {
+                id: 'pt-1',
+                url: 'https://sub.wyzie.io/c/a/id/pt-1?format=srt&lang=pt-br&tok=T1',
+                language: 'pt-BR',
+                format: 'srt',
+                releases: Array.from({ length: 12 }, (_, i) => `Release-${i}`),
+                flagUrl: 'https://flagsapi.com/BR/flat/24.png',
+                matchedRelease: 'extra-bloat',
+                ai: false
+              },
+              ...Array.from({ length: 30 }, (_, i) => ({
+                id: `en-${i}`,
+                url: `https://sub.wyzie.io/c/a/id/en-${i}?format=srt&lang=en&tok=T${i}`,
+                language: 'en',
+                format: 'srt',
+                ai: false
+              })),
+              ...Array.from({ length: 20 }, (_, i) => ({
+                id: `ai-${i}`,
+                url: `https://sub.wyzie.io/c/a/id/ai-${i}?format=srt&lang=es&tok=TAI${i}`,
+                language: 'es',
+                format: 'srt',
+                source: 'ai',
+                ai: true
+              }))
+            ];
+            return new Response(JSON.stringify(items), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' }
+            });
+          }
+          if (url.includes('opensubtitles-v3.strem.io')) {
+            return new Response(JSON.stringify({ subtitles: [] }), { status: 200 });
+          }
+        }
+
+        if (url.includes('tt7777772')) {
+          if (url.includes('opensubtitles-v3.strem.io')) {
+            await new Promise((r) => setTimeout(r, 5));
+            return new Response(
+              JSON.stringify({
+                subtitles: [
+                  {
+                    id: 'osv3-fast-en',
+                    url: 'https://subs5.strem.io/en/sub/osv3-fast-en.srt',
+                    lang: 'eng'
+                  }
+                ]
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url.includes('sub.wyzie.io/search')) {
+            await new Promise((r) => setTimeout(r, 700));
+            return new Response(
+              JSON.stringify([
+                {
+                  id: 'slow-w-en',
+                  url: 'https://sub.wyzie.io/c/a/id/slow-w-en?format=srt&lang=en&tok=SLOW',
+                  language: 'en',
+                  format: 'srt',
+                  ai: false
+                }
+              ]),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+        }
+
+        if (url.includes('tt7777773')) {
+          if (url.includes('opensubtitles-v3.strem.io')) {
+            return new Response(JSON.stringify({ subtitles: [] }), { status: 200 });
+          }
+          if (url.includes('sub.wyzie.io/search')) {
+            return new Response('[]', { status: 200 });
+          }
+        }
+
+        return new Response('[]', { status: 200 });
+      });
+
+      // Sub-case A: Single-pass targeted language query + compaction
+      const cfgA = encodeConfig({ languages: ['pob', 'spa'], providers: ['wyzie'], aiMode: 'fallback' });
+      const resA = await request(app).get(`/${cfgA}/subtitles/movie/tt7777771.json`);
+      expect(resA.status).toBe(200);
+      expect(wyzieUrls).toHaveLength(1);
+      expect(wyzieUrls[0]).toContain('language=en%2Ces%2Cpt%2Cpt-br%2Cpt-pt');
+
+      const cachedEntryA = searchCache
+        .entries()
+        .find(([k]) => k.startsWith('wyzie-raw:movie:tt7777771'));
+      expect(cachedEntryA).toBeDefined();
+      const cachedWyzieItems = cachedEntryA![1] as Array<{ ai?: boolean; language?: string; releases?: string[] }>;
+      expect(cachedWyzieItems.some((item) => item.ai === true)).toBe(false);
+      expect(cachedWyzieItems.filter((item) => item.language === 'en').length).toBeLessThanOrEqual(15);
+      expect((cachedWyzieItems[0].releases || []).length).toBeLessThanOrEqual(6);
+
+      // Sub-case B: Soft-deadline race when OSv3 already satisfies requested language
+      const cfgB = encodeConfig({ languages: ['eng'], providers: ['wyzie'], aiMode: 'off' });
+      const t0 = Date.now();
+      const resB = await request(app).get(`/${cfgB}/subtitles/movie/tt7777772.json`);
+      const elapsedB = Date.now() - t0;
+      expect(resB.status).toBe(200);
+      expect(elapsedB).toBeLessThan(450);
+      expect(resB.body.subtitles.some((s: { label: string }) => s.label === 'EN • OSv3')).toBe(true);
+
+      await new Promise((r) => setTimeout(r, 760));
+      const cachedEntryB = searchCache
+        .entries()
+        .find(([k]) => k.startsWith('wyzie-raw:movie:tt7777772'));
+      expect(cachedEntryB).toBeDefined();
+
+      // Sub-case C: 0-result raw searches are cached so immediate repeats skip upstream
+      const callsBeforeC = allFetchCalls;
+      const resC1 = await request(app).get(`/${cfgB}/subtitles/movie/tt7777773.json`);
+      expect(resC1.status).toBe(200);
+      const callsAfterC1 = allFetchCalls;
+      expect(callsAfterC1).toBeGreaterThan(callsBeforeC);
+
+      const resC2 = await request(app).get(`/${cfgB}/subtitles/movie/tt7777773.json`);
+      expect(resC2.status).toBe(200);
+      expect(allFetchCalls).toBe(callsAfterC1);
     } finally {
       delete process.env.WYZIE_API_KEY;
     }

@@ -100,6 +100,39 @@ export function parseStremioSubtitleRequest(
   };
 }
 
+const EMPTY_RAW_SEARCH_TTL_MS = 15 * 60 * 1000;
+const MAX_RAW_RESULTS_PER_LANG = 15;
+
+function trimCombinedResults(
+  combined: RawSubtitleResult[],
+  requestedSet: Set<string>
+): RawSubtitleResult[] {
+  const keepLangs = new Set([...requestedSet, 'eng']);
+  const perLang = new Map<string, number>();
+  const trimmed: RawSubtitleResult[] = [];
+  let hasEnglish = false;
+
+  for (const sub of combined) {
+    if (!keepLangs.has(sub.lang)) continue;
+    const count = perLang.get(sub.lang) || 0;
+    if (count >= MAX_RAW_RESULTS_PER_LANG) continue;
+    perLang.set(sub.lang, count + 1);
+    if (sub.lang === 'eng') hasEnglish = true;
+    trimmed.push(sub);
+  }
+
+  if (!hasEnglish) {
+    let fallbackSources = 0;
+    for (const sub of combined) {
+      if (keepLangs.has(sub.lang)) continue;
+      trimmed.push(sub);
+      if (++fallbackSources >= 5) break;
+    }
+  }
+
+  return trimmed;
+}
+
 export async function fetchRawSubtitles(
   query: SubtitleQuery,
   config: AddonConfig
@@ -132,7 +165,8 @@ export async function fetchRawSubtitles(
   ].join(':');
 
   const cached = searchCache.get(cacheKey) as RawSubtitleResult[] | undefined;
-  if (cached) {
+  if (cached !== undefined) {
+    if (cached.length === 0) return [];
     const alive = cached.filter((r) => !deadUrlCache.get(r.downloadUrl));
     if (alive.length > 0) {
       return alive;
@@ -145,10 +179,10 @@ export async function fetchRawSubtitles(
     tasks.push(searchWyzie(query));
   }
   if (config.providers.includes('opensubtitles') && osKey) {
-    tasks.push(searchOpenSubtitles(query, osKey));
+    tasks.push(searchOpenSubtitles(query, osKey, 3500));
   }
   if (config.providers.includes('subdl') && userSubdlKey && !isSubdlDownloadRateLimited()) {
-    tasks.push(searchSubdl(query, userSubdlKey));
+    tasks.push(searchSubdl(query, userSubdlKey, 3500));
   }
 
   const settled = await Promise.allSettled(tasks);
@@ -180,7 +214,7 @@ export async function fetchRawSubtitles(
     config.providers.includes('subdl') &&
     !isSubdlDownloadRateLimited()
   ) {
-    const fallbackSubs = await searchSubdl(query, fallbackSubdlKey);
+    const fallbackSubs = await searchSubdl(query, fallbackSubdlKey, 2800);
     for (const sub of fallbackSubs) {
       if (!seenUrls.has(sub.downloadUrl) && !deadUrlCache.get(sub.downloadUrl)) {
         seenUrls.add(sub.downloadUrl);
@@ -190,12 +224,15 @@ export async function fetchRawSubtitles(
   }
 
   combined.sort((a, b) => b.score - a.score);
+  const trimmed = trimCombinedResults(combined, requestedSet);
 
-  if (combined.length > 0) {
-    searchCache.set(cacheKey, combined);
-  }
+  searchCache.set(
+    cacheKey,
+    trimmed,
+    trimmed.length > 0 ? undefined : EMPTY_RAW_SEARCH_TTL_MS
+  );
 
-  return combined;
+  return trimmed;
 }
 
 function toProxyPayload(

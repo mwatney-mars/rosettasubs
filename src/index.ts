@@ -60,8 +60,9 @@ if (!isRenderEdge) {
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.once(sig, () => {
     metrics.flushToDisk();
-    searchCache.flushToDisk();
-    subtitleContentCache.flushToDisk();
+    searchCache.flushToDisk(true);
+    searchCache.dispose();
+    subtitleContentCache.flushToDisk(true);
     subtitleContentCache.dispose();
     process.exit(0);
   });
