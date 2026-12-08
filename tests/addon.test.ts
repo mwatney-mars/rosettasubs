@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import dns from 'dns';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -2193,6 +2194,72 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(allFetchCalls).toBe(callsAfterC1);
     } finally {
       delete process.env.WYZIE_API_KEY;
+    }
+  });
+
+  it('retries transient DNS failures once and fails over to fb mirror on persistent primary DNS errors', async () => {
+    let transientAttempts = 0;
+    const recovered = await assertSafeExternalUrl('https://cdn.example.com/sub.srt', {
+      resolveDns: true,
+      lookupFn: (async () => {
+        transientAttempts++;
+        if (transientAttempts === 1) {
+          const err = new Error('temporary DNS timeout') as NodeJS.ErrnoException;
+          err.code = 'EAI_AGAIN';
+          throw err;
+        }
+        return [{ address: '93.184.216.34', family: 4 }];
+      }) as never
+    });
+    expect(recovered.hostname).toBe('cdn.example.com');
+    expect(transientAttempts).toBe(2);
+
+    let failedErr: unknown;
+    try {
+      await assertSafeExternalUrl('https://always-fail-dns.example.com/sub.srt', {
+        resolveDns: true,
+        lookupFn: (async () => {
+          const err = new Error('temporary DNS timeout') as NodeJS.ErrnoException;
+          err.code = 'EAI_AGAIN';
+          throw err;
+        }) as never
+      });
+    } catch (err) {
+      failedErr = err;
+    }
+    expect(failedErr).toBeInstanceOf(Error);
+    expect(failedErr).not.toBeInstanceOf(UnsafeUrlError);
+
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      vi.spyOn(dns.promises, 'lookup').mockImplementation((async (hostname: string) => {
+        if (hostname === 'flaky-dns.example.com') {
+          const err = new Error('queryA EAI_AGAIN') as NodeJS.ErrnoException;
+          err.code = 'EAI_AGAIN';
+          throw err;
+        }
+        return [{ address: '93.184.216.34', family: 4 }];
+      }) as never);
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url === 'https://working-mirror.example.com/b.srt') {
+          return new Response('1\n00:00:01,000 --> 00:00:02,000\nMirror OK\n', { status: 200 });
+        }
+        return new Response('Should not hit unresolved host', { status: 500 });
+      });
+
+      const tok = encodeProxyToken({
+        u: 'https://flaky-dns.example.com/a.srt',
+        fb: 'https://working-mirror.example.com/b.srt',
+        f: 'srt'
+      });
+      const res = await request(app).get(`/sub/${tok}.srt`);
+      expect(res.status).toBe(200);
+      expect(res.text).toContain('Mirror OK');
+    } finally {
+      process.env.NODE_ENV = prevEnv;
     }
   });
 });

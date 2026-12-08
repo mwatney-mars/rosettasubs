@@ -20,7 +20,63 @@ const BLOCKED_HOSTNAMES = new Set([
 
 const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
 
-const dnsSafetyCache = new TTLCache<boolean>(5_000, 2000);
+const DEFAULT_DNS_SAFETY_TTL_MS = 5_000;
+const TRUSTED_PROVIDER_DNS_TTL_MS = 60_000;
+const DNS_LOOKUP_TIMEOUT_MS = 1_500;
+const TRUSTED_PROVIDER_SUFFIXES = [
+  'wyzie.io',
+  'wyzie.ru',
+  'strem.io',
+  'subdl.com',
+  'opensubtitles.com',
+  'opensubtitles.org'
+];
+const RETRYABLE_DNS_CODES = new Set(['EAI_AGAIN', 'ETIMEDOUT', 'ESERVFAIL', 'EREFUSED']);
+
+const dnsSafetyCache = new TTLCache<boolean>(DEFAULT_DNS_SAFETY_TTL_MS, 2000);
+const inFlightDns = new Map<string, Promise<dns.LookupAddress[]>>();
+
+function isTrustedProviderHost(host: string): boolean {
+  return TRUSTED_PROVIDER_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
+function isRetryableDnsError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.message === 'DNS lookup timeout') return true;
+  const code = (err as NodeJS.ErrnoException).code;
+  return typeof code === 'string' && RETRYABLE_DNS_CODES.has(code);
+}
+
+async function lookupWithRetry(
+  host: string,
+  lookupFn: NonNullable<SafeUrlOptions['lookupFn']>
+): Promise<dns.LookupAddress[]> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        lookupFn(host, { all: true, verbatim: true }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('DNS lookup timeout')), DNS_LOOKUP_TIMEOUT_MS);
+          timer.unref?.();
+        })
+      ]);
+    } catch (err) {
+      if (attempt === 0 && isRetryableDnsError(err)) {
+        continue;
+      }
+      throw new Error(`Failed safe DNS resolution for host: ${host}`);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  throw new Error(`Failed safe DNS resolution for host: ${host}`);
+}
+
+export function clearDnsSafetyCacheForTests(): void {
+  dnsSafetyCache.clear();
+  inFlightDns.clear();
+}
 
 export function isPrivateOrReservedIpv4Octets(
   a: number,
@@ -225,34 +281,41 @@ export async function assertSafeExternalUrl(
     options?.lookupFn ??
     ((h: string, opts: dns.LookupAllOptions) => dns.promises.lookup(h, opts));
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let records: dns.LookupAddress[];
-  try {
-    records = await Promise.race([
-      lookupFn(host, { all: true, verbatim: true }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('DNS lookup timeout')), 2000);
-      })
-    ]);
-  } catch {
-    throw new UnsafeUrlError(`Failed safe DNS resolution for host: ${host}`);
-  } finally {
-    if (timer) clearTimeout(timer);
+  if (useCache) {
+    let pending = inFlightDns.get(host);
+    if (!pending) {
+      pending = lookupWithRetry(host, lookupFn);
+      inFlightDns.set(host, pending);
+      void pending
+        .catch(() => {})
+        .finally(() => {
+          if (inFlightDns.get(host) === pending) {
+            inFlightDns.delete(host);
+          }
+        });
+    }
+    records = await pending;
+  } else {
+    records = await lookupWithRetry(host, lookupFn);
   }
 
   if (!Array.isArray(records) || records.length === 0) {
-    throw new UnsafeUrlError(`No DNS records resolved for host: ${host}`);
+    throw new Error(`No DNS records resolved for host: ${host}`);
   }
 
   for (const rec of records) {
     if (isPrivateOrReservedIp(rec.address)) {
-      if (useCache) dnsSafetyCache.set(host, false);
+      if (useCache) dnsSafetyCache.set(host, false, DEFAULT_DNS_SAFETY_TTL_MS);
       throw new UnsafeUrlError(`Blocked host resolving to private or reserved IP: ${host}`);
     }
   }
 
   if (useCache) {
-    dnsSafetyCache.set(host, true);
+    const ttlMs = isTrustedProviderHost(host)
+      ? TRUSTED_PROVIDER_DNS_TTL_MS
+      : DEFAULT_DNS_SAFETY_TTL_MS;
+    dnsSafetyCache.set(host, true, ttlMs);
   }
   return parsed;
 }
