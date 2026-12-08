@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import zlib from 'zlib';
+import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 
 interface CacheEntry<T> {
   value: T;
@@ -95,9 +97,14 @@ const MAX_SEARCH_INDEX_GUNZIP_BYTES = 384 * 1024 * 1024;
 const MAX_SRT_GUNZIP_BYTES = 10 * 1024 * 1024;
 const FLUSH_INTERVAL_MS = 30_000;
 const MAX_LOADED_RAW_ITEMS = 60;
+const NDJSON_BATCH_SIZE = 200;
+
+function makeTempFilePath(targetFile: string, seq: number): string {
+  return `${targetFile}.${process.pid}.${seq}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+}
 
 function writeTempFileExclusive(targetFile: string, seq: number, data: Buffer): string {
-  const tmpFile = `${targetFile}.${process.pid}.${seq}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const tmpFile = makeTempFilePath(targetFile, seq);
   fs.writeFileSync(tmpFile, data, { flag: 'wx', mode: 0o600 });
   return tmpFile;
 }
@@ -490,52 +497,102 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     }
   }
 
+  private applyLoadedCounters(hits?: unknown, misses?: unknown): void {
+    if (typeof hits === 'number' && Number.isFinite(hits) && hits >= 0) {
+      this.hits = hits;
+    }
+    if (typeof misses === 'number' && Number.isFinite(misses) && misses >= 0) {
+      this.misses = misses;
+    }
+  }
+
+  private insertLoadedEntry(k: unknown, entry: unknown, now: number): void {
+    if (typeof k !== 'string' || !k || (k.startsWith('wyzie-raw:') && k.endsWith(':all'))) {
+      return;
+    }
+    const candidate = entry as CacheEntry<unknown> | undefined;
+    if (
+      !candidate ||
+      typeof candidate.expiresAt !== 'number' ||
+      !Number.isFinite(candidate.expiresAt) ||
+      candidate.expiresAt <= now
+    ) {
+      return;
+    }
+    const value =
+      k.startsWith('raw:') &&
+      Array.isArray(candidate.value) &&
+      candidate.value.length > MAX_LOADED_RAW_ITEMS
+        ? candidate.value.slice(0, MAX_LOADED_RAW_ITEMS)
+        : candidate.value;
+
+    if (this.store.has(k)) {
+      this.store.delete(k);
+    } else if (this.store.size >= this.maxEntries) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey !== undefined) this.store.delete(oldestKey);
+    }
+    this.store.set(k, { value, expiresAt: candidate.expiresAt });
+  }
+
+  private loadNdjsonFromBuffer(buf: Buffer, now: number): void {
+    let start = 0;
+    let firstLine = true;
+    while (start < buf.length) {
+      let end = buf.indexOf(0x0a, start);
+      if (end === -1) end = buf.length;
+      if (end > start) {
+        const line = buf.toString('utf8', start, end).trim();
+        if (line) {
+          try {
+            const parsed = JSON.parse(line) as unknown;
+            if (firstLine && parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+              const hdr = parsed as { hits?: unknown; misses?: unknown };
+              this.applyLoadedCounters(hdr.hits, hdr.misses);
+            } else if (Array.isArray(parsed) && parsed.length >= 2) {
+              this.insertLoadedEntry(parsed[0], parsed[1], now);
+            }
+          } catch {
+            // skip malformed NDJSON line
+          }
+          firstLine = false;
+        }
+      }
+      start = end + 1;
+    }
+  }
+
   private loadFromDisk(): void {
     if (!this.persistFile || this.maxEntries <= 0) return;
     try {
       if (!fs.existsSync(this.persistFile)) return;
       const gz = fs.readFileSync(this.persistFile);
-      const raw = zlib
-        .gunzipSync(gz, { maxOutputLength: MAX_SEARCH_INDEX_GUNZIP_BYTES })
-        .toString('utf8');
-      const data = JSON.parse(raw) as {
+      const buf = zlib.gunzipSync(gz, { maxOutputLength: MAX_SEARCH_INDEX_GUNZIP_BYTES });
+      const now = Date.now();
+      if (buf.subarray(0, 7).toString('utf8') === '{"v":2,') {
+        this.loadNdjsonFromBuffer(buf, now);
+        return;
+      }
+
+      const data = JSON.parse(buf.toString('utf8')) as {
         hits?: number;
         misses?: number;
         entries?: Array<[string, CacheEntry<unknown>]>;
       };
-      if (typeof data.hits === 'number' && Number.isFinite(data.hits) && data.hits >= 0) {
-        this.hits = data.hits;
-      }
-      if (typeof data.misses === 'number' && Number.isFinite(data.misses) && data.misses >= 0) {
-        this.misses = data.misses;
-      }
+      this.applyLoadedCounters(data.hits, data.misses);
       if (!Array.isArray(data.entries)) return;
-
-      const now = Date.now();
       for (const [k, entry] of data.entries.slice(-this.maxEntries)) {
-        if (typeof k !== 'string' || !k || (k.startsWith('wyzie-raw:') && k.endsWith(':all'))) {
-          continue;
-        }
-        if (
-          !entry ||
-          typeof entry.expiresAt !== 'number' ||
-          !Number.isFinite(entry.expiresAt) ||
-          entry.expiresAt <= now
-        ) {
-          continue;
-        }
-        const value =
-          k.startsWith('raw:') && Array.isArray(entry.value) && entry.value.length > MAX_LOADED_RAW_ITEMS
-            ? entry.value.slice(0, MAX_LOADED_RAW_ITEMS)
-            : entry.value;
-        this.store.set(k, { value, expiresAt: entry.expiresAt });
+        this.insertLoadedEntry(k, entry, now);
       }
     } catch {
       // ignore corrupt cache file
     }
   }
 
-  private buildFlushPayload(): Buffer {
+  private snapshotValidEntries(): {
+    headerLine: string;
+    entries: Array<[string, CacheEntry<unknown>]>;
+  } {
     const now = Date.now();
     const validEntries: Array<[string, CacheEntry<unknown>]> = [];
     for (const [k, v] of this.store.entries()) {
@@ -543,12 +600,54 @@ export class PersistentSearchCache extends TTLCache<unknown> {
         validEntries.push([k, v]);
       }
     }
-    const payload = JSON.stringify({
-      hits: this.hits,
-      misses: this.misses,
+    return {
+      headerLine: `${JSON.stringify({ v: 2, hits: this.hits, misses: this.misses })}\n`,
       entries: validEntries.slice(-this.maxEntries)
-    });
-    return Buffer.from(payload, 'utf8');
+    };
+  }
+
+  private formatBatchLines(entries: Array<[string, CacheEntry<unknown>]>, offset: number): string {
+    const end = Math.min(entries.length, offset + NDJSON_BATCH_SIZE);
+    let out = '';
+    for (let i = offset; i < end; i++) {
+      out += `${JSON.stringify(entries[i])}\n`;
+    }
+    return out;
+  }
+
+  private flushSyncToDisk(
+    persistFile: string,
+    headerLine: string,
+    entries: Array<[string, CacheEntry<unknown>]>,
+    seq: number,
+    version: number
+  ): void {
+    fs.mkdirSync(path.dirname(persistFile), { recursive: true });
+    const tmp = makeTempFilePath(persistFile, seq);
+    try {
+      const fd = fs.openSync(tmp, 'wx', 0o600);
+      try {
+        fs.writeSync(fd, zlib.gzipSync(Buffer.from(headerLine, 'utf8'), { level: 1 }));
+        for (let i = 0; i < entries.length; i += NDJSON_BATCH_SIZE) {
+          const chunk = this.formatBatchLines(entries, i);
+          if (chunk) {
+            fs.writeSync(fd, zlib.gzipSync(Buffer.from(chunk, 'utf8'), { level: 1 }));
+          }
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(tmp, persistFile);
+      if (this.stateVersion === version && seq === this.writeSeq) {
+        this.dirty = false;
+      }
+    } catch {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        // ignore cleanup error
+      }
+    }
   }
 
   public flushToDisk(sync: boolean = true): void {
@@ -558,46 +657,49 @@ export class PersistentSearchCache extends TTLCache<unknown> {
 
     const version = this.stateVersion;
     try {
-      const payloadBuf = this.buildFlushPayload();
+      const { headerLine, entries } = this.snapshotValidEntries();
+      const seq = ++this.writeSeq;
       if (sync) {
-        fs.mkdirSync(path.dirname(persistFile), { recursive: true });
-        const gz = zlib.gzipSync(payloadBuf, { level: 1 });
-        const tmp = writeTempFileExclusive(persistFile, ++this.writeSeq, gz);
-        fs.renameSync(tmp, persistFile);
-        if (this.stateVersion === version) {
-          this.dirty = false;
-        }
+        this.flushSyncToDisk(persistFile, headerLine, entries, seq, version);
         return;
       }
 
       this.flushingAsync = true;
-      const seq = ++this.writeSeq;
-      zlib.gzip(payloadBuf, { level: 1 }, (gzErr, gz) => {
-        if (gzErr || !gz || seq !== this.writeSeq) {
-          this.flushingAsync = false;
-          return;
+      const tmp = makeTempFilePath(persistFile, seq);
+      const formatBatch = this.formatBatchLines.bind(this);
+      const getCurSeq = () => this.writeSeq;
+      async function* ndjsonChunks(): AsyncGenerator<string> {
+        yield headerLine;
+        for (let i = 0; i < entries.length; i += NDJSON_BATCH_SIZE) {
+          if (seq !== getCurSeq()) return;
+          yield formatBatch(entries, i);
+          await new Promise<void>((resolve) => setImmediate(resolve));
         }
-        void (async () => {
-          const tmp = `${persistFile}.${process.pid}.${seq}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-          try {
-            await fs.promises.mkdir(path.dirname(persistFile), { recursive: true });
-            if (seq !== this.writeSeq) return;
-            await fs.promises.writeFile(tmp, gz, { flag: 'wx', mode: 0o600 });
-            if (seq !== this.writeSeq) {
-              await fs.promises.unlink(tmp).catch(() => {});
-              return;
-            }
-            await fs.promises.rename(tmp, persistFile);
-            if (this.stateVersion === version && seq === this.writeSeq) {
-              this.dirty = false;
-            }
-          } catch {
+      }
+
+      void (async () => {
+        try {
+          await fs.promises.mkdir(path.dirname(persistFile), { recursive: true });
+          if (seq !== this.writeSeq) return;
+          await pipeline(
+            Readable.from(ndjsonChunks()),
+            zlib.createGzip({ level: 1 }),
+            fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 })
+          );
+          if (seq !== this.writeSeq) {
             await fs.promises.unlink(tmp).catch(() => {});
-          } finally {
-            this.flushingAsync = false;
+            return;
           }
-        })();
-      });
+          await fs.promises.rename(tmp, persistFile);
+          if (this.stateVersion === version && seq === this.writeSeq) {
+            this.dirty = false;
+          }
+        } catch {
+          await fs.promises.unlink(tmp).catch(() => {});
+        } finally {
+          this.flushingAsync = false;
+        }
+      })();
     } catch {
       this.flushingAsync = false;
     }
@@ -605,8 +707,8 @@ export class PersistentSearchCache extends TTLCache<unknown> {
 }
 
 const defaultTtl = Number(process.env.CACHE_TTL_MS) || 12 * 60 * 60 * 1000;
-const searchCacheMax = Number(process.env.SEARCH_CACHE_MAX) || 25000;
-const subtitleCacheMax = Number(process.env.SUBTITLE_CACHE_MAX) || 6000;
+const searchCacheMax = Number(process.env.SEARCH_CACHE_MAX) || 15000;
+const subtitleCacheMax = Number(process.env.SUBTITLE_CACHE_MAX) || 3500;
 export const searchCache = new PersistentSearchCache(defaultTtl, searchCacheMax);
 export const subtitleContentCache = new PersistentSubtitleCache(
   24 * 60 * 60 * 1000,

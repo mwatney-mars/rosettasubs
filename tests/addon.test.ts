@@ -261,10 +261,26 @@ describe('TTLCache', () => {
 
       cache1.set('fresh-key', { ok: true });
       cache1.flushToDisk(false);
-      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 120));
+
+      const asyncRaw = zlib.gunzipSync(fs.readFileSync(persistFile)).toString('utf8');
+      expect(asyncRaw.startsWith('{"v":2,')).toBe(true);
 
       cache2 = new PersistentSearchCache(60_000, 3, persistFile);
       expect(cache2.get('fresh-key')).toEqual({ ok: true });
+      expect(cache2.stats().hits).toBeGreaterThanOrEqual(5);
+
+      for (let i = 0; i < 450; i++) {
+        cache2.set(`batch-${i}`, { i });
+      }
+      cache2.flushToDisk(true);
+      const syncRaw = zlib.gunzipSync(fs.readFileSync(persistFile)).toString('utf8');
+      expect(syncRaw.startsWith('{"v":2,')).toBe(true);
+
+      cache2.dispose();
+      cache2 = new PersistentSearchCache(60_000, 3, persistFile);
+      expect(cache2.stats().size).toBe(3);
+      expect(cache2.get('batch-449')).toEqual({ i: 449 });
     } finally {
       cache1?.dispose();
       cache2?.dispose();
