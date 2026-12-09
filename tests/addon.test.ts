@@ -39,11 +39,12 @@ import {
   subToSrt,
   vttToSrt
 } from '../src/subtitleConverter';
-import { parseStremioSubtitleRequest } from '../src/providers';
+import { fetchRawSubtitles, parseStremioSubtitleRequest } from '../src/providers';
 import { scoreReleaseMatch } from '../src/providers/releaseScorer';
 import { clearModelCooldowns, transcribeMediaToSrt, translateSrtContent } from '../src/ai/multimodal';
 import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
 import { UnsafeUrlError, assertSafeExternalUrl } from '../src/urlSafety';
+import { getSearchLatencyExperimentArm, metrics } from '../src/metrics';
 
 function createMockZip(filename: string, content: string): Buffer {
   const fileData = Buffer.from(content, 'utf8');
@@ -424,6 +425,10 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
+    delete process.env.SUBTITLE_SEARCH_AB_TEST_UNTIL;
+    delete process.env.SUBTITLE_SEARCH_AB_TEST_SALT;
+    delete process.env.SUBTITLE_SEARCH_AB_TEST_BUDGET_PERCENT;
+    delete process.env.SUBTITLE_SEARCH_AB_TEST_BUDGET_MS;
   });
 
   it('parses Stremio series id and extra parameters', () => {
@@ -969,6 +974,84 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     } as Response);
     await expect(fetchAndNormalizeSubtitle({ u: 'https://example.com/large.srt' }))
       .rejects.toThrow('exceeds maximum download size');
+  });
+
+  it('assigns stable, balanced client cohorts while the search experiment is active', () => {
+    process.env.SUBTITLE_SEARCH_AB_TEST_UNTIL = new Date(Date.now() + 60_000).toISOString();
+    process.env.SUBTITLE_SEARCH_AB_TEST_SALT = 'test-salt';
+    const arms = new Set<string>();
+    for (let i = 1; i <= 30; i++) {
+      const req = {
+        headers: { 'x-real-client-ip': `198.51.100.${i}` },
+        socket: { remoteAddress: '127.0.0.1' },
+        query: {}
+      } as unknown as import('express').Request;
+      const arm = getSearchLatencyExperimentArm(req);
+      expect(arm).toBe(getSearchLatencyExperimentArm(req));
+      arms.add(arm!);
+    }
+    expect(arms).toEqual(new Set(['control', 'budget']));
+    expect(
+      getSearchLatencyExperimentArm({ headers: {}, socket: { remoteAddress: '127.0.0.1' }, query: {} } as unknown as import('express').Request, Date.now() + 60_001)
+    ).toBeUndefined();
+  });
+
+  it('returns budget-arm search results on deadline and fills the cache when slow providers finish', async () => {
+    searchCache.clear();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('opensubtitles-v3.strem.io') && url.includes('tt8888801')) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return new Response(JSON.stringify({ subtitles: [{
+          id: 'late-osv3',
+          url: 'https://subs5.strem.io/en/sub/late-osv3.srt',
+          lang: 'eng'
+        }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('sub.wyzie.io/search')) return new Response('[]', { status: 200 });
+      return new Response('[]', { status: 200 });
+    });
+
+    const query = parseStremioSubtitleRequest('movie', 'tt8888801', undefined, ['eng']);
+    const config = decodeConfig(encodeConfig({ languages: ['eng'], providers: ['wyzie'], aiMode: 'off' }));
+    const start = Date.now();
+    const earlyResults = await fetchRawSubtitles(query, config, {
+      experimentArm: 'budget',
+      responseBudgetMs: 40
+    });
+    expect(Date.now() - start).toBeLessThan(200);
+    expect(earlyResults).toEqual([]);
+
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const cachedEntry = searchCache.entries().find(([key]) =>
+      key.startsWith('raw:movie:tt8888801') && key.endsWith(':ab-budget')
+    );
+    expect(cachedEntry?.[1]).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: expect.stringContaining('osv3-late'), provider: 'wyzie' })
+    ]));
+
+    // Control arm also uses an isolated aggregate cache key (:ab-control) to prevent pre-warmed cache bias
+    const controlResults = await fetchRawSubtitles(query, config, {
+      experimentArm: 'control'
+    });
+    expect(controlResults.length).toBeGreaterThan(0);
+    const controlCached = searchCache.entries().find(([key]) =>
+      key.startsWith('raw:movie:tt8888801') && key.endsWith(':ab-control')
+    );
+    expect(controlCached).toBeDefined();
+  });
+
+  it('exposes route, provider, and experiment latency distributions for dashboards and Prometheus', async () => {
+    metrics.recordProviderCall('subdl', 123, 1);
+    metrics.recordSearchExperimentOutcome('budget', 0);
+    const res = await request(app).get('/metrics');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('rosettasubs_route_latency_p95_ms{route="subtitles"}');
+    expect(res.text).toContain('rosettasubs_provider_latency_p95_ms{provider="subdl"}');
+    expect(res.text).toContain('rosettasubs_search_experiment_latency_p95_ms{arm="budget"}');
+    expect(res.text).toContain('rosettasubs_search_experiment_empty_responses_total{arm="budget"}');
+    expect(metrics.snapshot().latencyDistributions.providers.subdl.sampleCount).toBeGreaterThan(0);
+    expect(metrics.snapshot().latencyDistributions.searchExperimentOutcomes.budget.emptyResponses).toBeGreaterThan(0);
   });
 
   it('emits dual-language subtitle tracks and merges + annotates via /dual/:token.srt', async () => {

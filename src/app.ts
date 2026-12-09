@@ -17,6 +17,7 @@ import { mergeDualSrt } from './subtitleConverter';
 import { searchCache, subtitleContentCache } from './cache';
 import {
   compactRequestPathForLog,
+  getSearchLatencyExperimentArm,
   isPrivateLanRequest,
   metrics,
   sanitizeErrorMessageForLog,
@@ -53,6 +54,14 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
   app.use(express.json({ limit: '25mb' }));
 
   app.use(async (req: Request, res: Response, next) => {
+    if (req.path === '/metrics') {
+      if (!isPrivateLanRequest(req)) {
+        res.status(404).send('Not found');
+        return;
+      }
+      next();
+      return;
+    }
     const redirectBase = (
       process.env.REDIRECT_TO_URL ||
       (process.env.RENDER === 'true' ? 'https://rosettasubs.mwatney.com' : '')
@@ -62,6 +71,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     if (
       !redirectBase ||
       req.path === '/health' ||
+      req.path === '/metrics' ||
       req.path === '/robots.txt' ||
       req.path === '/favicon.ico' ||
       req.path === '/logo.svg' ||
@@ -138,6 +148,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
   app.use((req: Request, res: Response, next) => {
     if (
       req.path === '/health' ||
+      req.path === '/metrics' ||
       req.path === '/logo.svg' ||
       req.path === '/logo.png' ||
       req.path === '/icon.png' ||
@@ -160,7 +171,8 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
         status: res.statusCode,
         durationMs,
         bytesSent: contentLen,
-        bytesReceived: reqBytes
+        bytesReceived: reqBytes,
+        searchExperiment: res.locals.searchExperiment
       });
       const ua = req.headers['user-agent'] || '-';
       const compactUrl = compactRequestPathForLog(req.originalUrl);
@@ -187,6 +199,12 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       },
       ...(isPrivate ? { recentLogs } : {})
     });
+  });
+
+  app.get('/metrics', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(metrics.prometheusLatencyMetrics());
   });
 
   app.get('/stats', (req: Request, res: Response) => {
@@ -466,6 +484,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
   };
 
   const handleSubtitles = async (req: Request, res: Response) => {
+    let searchExperimentArm: ReturnType<typeof getSearchLatencyExperimentArm>;
     try {
       const config = resolveRequestConfig(req);
       const { type } = req.params;
@@ -477,11 +496,21 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       const baseUrl = resolveBaseUrl(req);
       const descriptiveLang = req.query.descriptiveLang === '1';
       const viaRender = req.query.via === 'render';
+      searchExperimentArm = getSearchLatencyExperimentArm(req);
+      const configuredBudget = Number(process.env.SUBTITLE_SEARCH_AB_TEST_BUDGET_MS);
+      const searchResponseBudgetMs =
+        searchExperimentArm === 'budget'
+          ? Number.isFinite(configuredBudget)
+            ? Math.max(100, Math.min(3500, Math.round(configuredBudget)))
+            : 1000
+          : undefined;
+      res.locals.searchExperiment = searchExperimentArm;
       const subtitles = await getStremioSubtitles(query, config, baseUrl, {
         descriptiveLang,
-        viaRender
+        viaRender,
+        searchExperimentArm,
+        searchResponseBudgetMs
       });
-
       if (
         prewarmEnabled &&
         Boolean(query.videoHash) &&
@@ -548,15 +577,23 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       res.setHeader('Vary', 'Origin');
       res.setHeader(
         'Cache-Control',
-        'public, max-age=900, s-maxage=3600, stale-while-revalidate=86400'
+        searchExperimentArm
+          ? 'private, no-store'
+          : 'public, max-age=900, s-maxage=3600, stale-while-revalidate=86400'
       );
+      if (searchExperimentArm) {
+        metrics.recordSearchExperimentOutcome(searchExperimentArm, subtitles.length);
+      }
       res.json({
         subtitles,
-        cacheMaxAge: 900,
-        staleRevalidate: 1800,
-        staleError: 86400
+        cacheMaxAge: searchExperimentArm ? 0 : 900,
+        staleRevalidate: searchExperimentArm ? 0 : 1800,
+        staleError: searchExperimentArm ? 0 : 86400
       });
     } catch (err) {
+      if (searchExperimentArm) {
+        metrics.recordSearchExperimentOutcome(searchExperimentArm, 0);
+      }
       logEvent(`[SUBTITLES-ERR] ${err instanceof Error ? err.message : String(err)}`);
       res.json({ subtitles: [] });
     }
@@ -740,6 +777,13 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
 export function createStatsApp() {
   const statsApp = express();
   statsApp.use(cors());
+  statsApp.use((req: Request, res: Response, next) => {
+    if (!isPrivateLanRequest(req)) {
+      res.status(404).send('Not found');
+      return;
+    }
+    next();
+  });
 
   statsApp.get('/logo.svg', (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
@@ -755,6 +799,12 @@ export function createStatsApp() {
   statsApp.get('/api/stats', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json(metrics.snapshot());
+  });
+
+  statsApp.get('/metrics', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(metrics.prometheusLatencyMetrics());
   });
 
   return statsApp;

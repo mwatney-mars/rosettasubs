@@ -51,6 +51,7 @@ export interface RecentRequestEvent {
   clientHash: string;
   country: string;
   viaRender: boolean;
+  searchExperiment?: SearchLatencyExperimentArm;
 }
 
 export type TranslationEngineName =
@@ -76,6 +77,59 @@ export interface UpstreamProviderMetrics {
 }
 
 export type StarClickSource = 'pre' | 'post' | 'topbar' | 'github';
+export type SearchLatencyExperimentArm = 'control' | 'budget';
+
+export interface LatencyDistribution {
+  sampleCount: number;
+  p50Ms: number;
+  p95Ms: number;
+  maxMs: number;
+}
+
+export interface SearchExperimentOutcome {
+  requests: number;
+  emptyResponses: number;
+  subtitlesReturned: number;
+}
+
+const MAX_LATENCY_SAMPLES = 1000;
+
+function addLatencySample(samples: number[], durationMs: number): void {
+  samples.push(Math.max(0, durationMs));
+  if (samples.length > MAX_LATENCY_SAMPLES) samples.shift();
+}
+
+function summarizeLatencies(samples: number[]): LatencyDistribution {
+  if (samples.length === 0) return { sampleCount: 0, p50Ms: 0, p95Ms: 0, maxMs: 0 };
+  const sorted = [...samples].sort((a, b) => a - b);
+  return {
+    sampleCount: sorted.length,
+    p50Ms: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.5))],
+    p95Ms: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))],
+    maxMs: sorted[sorted.length - 1]
+  };
+}
+
+export function getSearchLatencyExperimentArm(
+  req: Request,
+  now = Date.now()
+): SearchLatencyExperimentArm | undefined {
+  const until = Date.parse(process.env.SUBTITLE_SEARCH_AB_TEST_UNTIL || '');
+  if (!Number.isFinite(until) || now >= until) return undefined;
+
+  const salt = process.env.SUBTITLE_SEARCH_AB_TEST_SALT || 'rosettasubs-search-budget-v1';
+  const { clientHash } = extractClientHashAndCountry(req);
+  const bucket = crypto
+    .createHash('sha256')
+    .update(`${salt}:${clientHash}`)
+    .digest()
+    .readUInt32BE(0) % 100;
+  const budgetShare = Number(process.env.SUBTITLE_SEARCH_AB_TEST_BUDGET_PERCENT);
+  const treatmentPercent = Number.isFinite(budgetShare)
+    ? Math.max(0, Math.min(100, Math.round(budgetShare)))
+    : 50;
+  return bucket < treatmentPercent ? 'budget' : 'control';
+}
 
 interface PersistedMetrics {
   startedAt: number;
@@ -276,6 +330,13 @@ class MetricsCollector {
   >();
   private minuteBuckets = new Map<number, MinuteBucket>();
   private recentLatencies: number[] = [];
+  private routeLatencies = new Map<RouteCategory, number[]>();
+  private providerLatencies = new Map<UpstreamProviderMetricName, number[]>();
+  private searchExperimentLatencies = new Map<SearchLatencyExperimentArm, number[]>();
+  private searchExperimentOutcomes: Record<SearchLatencyExperimentArm, SearchExperimentOutcome> = {
+    control: { requests: 0, emptyResponses: 0, subtitlesReturned: 0 },
+    budget: { requests: 0, emptyResponses: 0, subtitlesReturned: 0 }
+  };
   private recentEvents: RecentRequestEvent[] = [];
   private recentErrors: RecentRequestEvent[] = [];
   private persistPath: string;
@@ -443,8 +504,9 @@ class MetricsCollector {
     durationMs: number;
     bytesSent: number;
     bytesReceived: number;
+    searchExperiment?: SearchLatencyExperimentArm;
   }): void {
-    const { req, status, durationMs, bytesSent, bytesReceived } = params;
+    const { req, status, durationMs, bytesSent, bytesReceived, searchExperiment } = params;
     if (
       req.path === '/health' ||
       req.path === '/logo.svg' ||
@@ -540,6 +602,14 @@ class MetricsCollector {
     if (this.recentLatencies.length > 500) {
       this.recentLatencies.shift();
     }
+    const routeSamples = this.routeLatencies.get(route) || [];
+    addLatencySample(routeSamples, durationMs);
+    this.routeLatencies.set(route, routeSamples);
+    if (route === 'subtitles' && searchExperiment) {
+      const experimentSamples = this.searchExperimentLatencies.get(searchExperiment) || [];
+      addLatencySample(experimentSamples, durationMs);
+      this.searchExperimentLatencies.set(searchExperiment, experimentSamples);
+    }
 
     const compactUrl = compactRequestPathForLog(req.originalUrl);
     const shortPath =
@@ -554,7 +624,8 @@ class MetricsCollector {
       bytesSent,
       clientHash,
       country,
-      viaRender
+      viaRender,
+      ...(route === 'subtitles' && searchExperiment ? { searchExperiment } : {})
     };
     this.recentEvents.unshift(ev);
     if (this.recentEvents.length > 120) {
@@ -595,7 +666,20 @@ class MetricsCollector {
     entry.totalMs += Math.max(0, durationMs);
     entry.resultsReturned += Math.max(0, resultsReturned);
     if (isError) entry.errors++;
+    const samples = this.providerLatencies.get(provider) || [];
+    addLatencySample(samples, durationMs);
+    this.providerLatencies.set(provider, samples);
     this.dirty = true;
+  }
+
+  public recordSearchExperimentOutcome(
+    arm: SearchLatencyExperimentArm,
+    subtitlesReturned: number
+  ): void {
+    const outcome = this.searchExperimentOutcomes[arm];
+    outcome.requests++;
+    if (subtitlesReturned === 0) outcome.emptyResponses++;
+    outcome.subtitlesReturned += Math.max(0, subtitlesReturned);
   }
 
   public recordStarClick(req: Request, rawSource?: string): StarClickSource {
@@ -634,6 +718,83 @@ class MetricsCollector {
       }
     }
     this.dirty = true;
+  }
+
+  private getLatencyDistributions() {
+    return {
+      routes: Object.fromEntries(
+        ROUTE_CATEGORIES.map((route) => [
+          route,
+          summarizeLatencies(this.routeLatencies.get(route) || [])
+        ])
+      ),
+      providers: Object.fromEntries(
+        UPSTREAM_PROVIDERS.map((provider) => [
+          provider,
+          summarizeLatencies(this.providerLatencies.get(provider) || [])
+        ])
+      ),
+      searchExperiment: {
+        control: summarizeLatencies(this.searchExperimentLatencies.get('control') || []),
+        budget: summarizeLatencies(this.searchExperimentLatencies.get('budget') || [])
+      },
+      searchExperimentOutcomes: this.searchExperimentOutcomes
+    };
+  }
+
+  public prometheusLatencyMetrics(): string {
+    const latency = this.getLatencyDistributions();
+    const lines = [
+      '# HELP rosettasubs_route_latency_p50_ms Route response P50 over the latest in-process samples.',
+      '# TYPE rosettasubs_route_latency_p50_ms gauge',
+      '# HELP rosettasubs_route_latency_p95_ms Route response P95 over the latest in-process samples.',
+      '# TYPE rosettasubs_route_latency_p95_ms gauge',
+      '# HELP rosettasubs_route_latency_samples Number of retained route latency samples.',
+      '# TYPE rosettasubs_route_latency_samples gauge'
+    ];
+    for (const [route, value] of Object.entries(latency.routes)) {
+      lines.push(`rosettasubs_route_latency_p50_ms{route="${route}"} ${value.p50Ms}`);
+      lines.push(`rosettasubs_route_latency_p95_ms{route="${route}"} ${value.p95Ms}`);
+      lines.push(`rosettasubs_route_latency_samples{route="${route}"} ${value.sampleCount}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_provider_latency_p50_ms Upstream provider call P50 over the latest in-process samples.',
+      '# TYPE rosettasubs_provider_latency_p50_ms gauge',
+      '# HELP rosettasubs_provider_latency_p95_ms Upstream provider call P95 over the latest in-process samples.',
+      '# TYPE rosettasubs_provider_latency_p95_ms gauge',
+      '# HELP rosettasubs_provider_latency_samples Number of retained provider latency samples.',
+      '# TYPE rosettasubs_provider_latency_samples gauge'
+    );
+    for (const [provider, value] of Object.entries(latency.providers)) {
+      lines.push(`rosettasubs_provider_latency_p50_ms{provider="${provider}"} ${value.p50Ms}`);
+      lines.push(`rosettasubs_provider_latency_p95_ms{provider="${provider}"} ${value.p95Ms}`);
+      lines.push(`rosettasubs_provider_latency_samples{provider="${provider}"} ${value.sampleCount}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_search_experiment_latency_p50_ms Subtitle search response P50 by A/B arm.',
+      '# TYPE rosettasubs_search_experiment_latency_p50_ms gauge',
+      '# HELP rosettasubs_search_experiment_latency_p95_ms Subtitle search response P95 by A/B arm.',
+      '# TYPE rosettasubs_search_experiment_latency_p95_ms gauge',
+      '# HELP rosettasubs_search_experiment_samples Number of retained subtitle search samples by A/B arm.',
+      '# TYPE rosettasubs_search_experiment_samples gauge',
+      '# HELP rosettasubs_search_experiment_requests_total Subtitle search requests by A/B arm.',
+      '# TYPE rosettasubs_search_experiment_requests_total counter',
+      '# HELP rosettasubs_search_experiment_empty_responses_total Subtitle searches returning zero results by A/B arm.',
+      '# TYPE rosettasubs_search_experiment_empty_responses_total counter',
+      '# HELP rosettasubs_search_experiment_subtitles_returned_total Subtitle entries returned by A/B arm.',
+      '# TYPE rosettasubs_search_experiment_subtitles_returned_total counter'
+    );
+    for (const arm of ['control', 'budget'] as const) {
+      const value = latency.searchExperiment[arm];
+      lines.push(`rosettasubs_search_experiment_latency_p50_ms{arm="${arm}"} ${value.p50Ms}`);
+      lines.push(`rosettasubs_search_experiment_latency_p95_ms{arm="${arm}"} ${value.p95Ms}`);
+      lines.push(`rosettasubs_search_experiment_samples{arm="${arm}"} ${value.sampleCount}`);
+      const outcome = this.searchExperimentOutcomes[arm];
+      lines.push(`rosettasubs_search_experiment_requests_total{arm="${arm}"} ${outcome.requests}`);
+      lines.push(`rosettasubs_search_experiment_empty_responses_total{arm="${arm}"} ${outcome.emptyResponses}`);
+      lines.push(`rosettasubs_search_experiment_subtitles_returned_total{arm="${arm}"} ${outcome.subtitlesReturned}`);
+    }
+    return `${lines.join('\n')}\n`;
   }
 
   public snapshot() {
@@ -760,6 +921,7 @@ class MetricsCollector {
       },
       translations: this.translationStats,
       providers: this.providerStats,
+      latencyDistributions: this.getLatencyDistributions(),
       wyzieQuota: getWyzieQuotaSnapshot(),
       starClicks: {
         total:

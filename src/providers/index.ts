@@ -6,6 +6,7 @@ import {
   StremioSubtitle,
   SubtitleQuery
 } from '../types';
+import type { SearchLatencyExperimentArm } from '../metrics';
 import { deadUrlCache, searchCache } from '../cache';
 import { encodeDualToken, encodeProxyToken, encodeTranslateToken } from '../config';
 import { hasActiveWyzieKey, searchWyzie } from './wyzie';
@@ -102,6 +103,10 @@ export function parseStremioSubtitleRequest(
 
 const EMPTY_RAW_SEARCH_TTL_MS = 15 * 60 * 1000;
 const MAX_RAW_RESULTS_PER_LANG = 15;
+export interface RawSubtitleSearchOptions {
+  experimentArm?: SearchLatencyExperimentArm;
+  responseBudgetMs?: number;
+}
 
 function trimCombinedResults(
   combined: RawSubtitleResult[],
@@ -153,7 +158,8 @@ function dedupeAndTrimResults(
 
 export async function fetchRawSubtitles(
   query: SubtitleQuery,
-  config: AddonConfig
+  config: AddonConfig,
+  options?: RawSubtitleSearchOptions
 ): Promise<RawSubtitleResult[]> {
   if (!query.imdbId || !/^(?:tt)?\d+$/i.test(query.imdbId.trim())) {
     return [];
@@ -179,7 +185,8 @@ export async function fetchRawSubtitles(
     query.languages.slice().sort().join(','),
     osTag,
     sdTag,
-    wzTag
+    wzTag,
+    ...(options?.experimentArm ? [`ab-${options.experimentArm}`] : [])
   ].join(':');
 
   const cached = searchCache.get(cacheKey) as RawSubtitleResult[] | undefined;
@@ -224,43 +231,84 @@ export async function fetchRawSubtitles(
     tasks.push(searchSubdl(query, userSubdlKey, 3500));
   }
 
-  const settled = await Promise.allSettled(tasks);
-  const resultLists: RawSubtitleResult[][] = [];
-  for (const item of settled) {
-    if (item.status === 'fulfilled' && Array.isArray(item.value)) {
-      resultLists.push(item.value);
+  const taskResults: Array<RawSubtitleResult[] | undefined> = new Array(tasks.length);
+  tasks.forEach((task, index) => {
+    void task.then(
+      (value) => {
+        taskResults[index] = Array.isArray(value) ? value : [];
+      },
+      () => {
+        taskResults[index] = [];
+      }
+    );
+  });
+
+  const completeSearch = (async (): Promise<RawSubtitleResult[]> => {
+    const settled = await Promise.allSettled(tasks);
+    const resultLists: RawSubtitleResult[][] = [];
+    for (let i = 0; i < settled.length; i++) {
+      const item = settled[i];
+      if (item.status === 'fulfilled' && Array.isArray(item.value)) {
+        resultLists.push(item.value);
+      } else if (taskResults[i]) {
+        resultLists.push(taskResults[i]!);
+      }
     }
-  }
 
-  let trimmed = dedupeAndTrimResults(resultLists, requestedSet);
-  // Only consume server-level fallback SUBDL_API_KEY (or shared SubDL cache) during search if primary providers returned 0 live results for requested languages and dl.subdl.com is not rate-limited
-  const hasRequestedLiveResult = trimmed.some((sub) => requestedSet.has(sub.lang));
-  if (
-    !hasRequestedLiveResult &&
-    !userSubdlKey &&
-    fallbackSubdlKey &&
-    config.providers.includes('subdl') &&
-    !isSubdlDownloadRateLimited()
-  ) {
-    const fallbackSubs = await searchSubdl(query, fallbackSubdlKey, 2800);
-    if (fallbackSubs.length > 0) {
-      resultLists.push(fallbackSubs);
-      trimmed = dedupeAndTrimResults(resultLists, requestedSet);
+    let trimmed = dedupeAndTrimResults(resultLists, requestedSet);
+    // Keep the quota fallback in the background if the response budget expires.
+    const hasRequestedLiveResult = trimmed.some((sub) => requestedSet.has(sub.lang));
+    if (
+      !hasRequestedLiveResult &&
+      !userSubdlKey &&
+      fallbackSubdlKey &&
+      config.providers.includes('subdl') &&
+      !isSubdlDownloadRateLimited()
+    ) {
+      const fallbackSubs = await searchSubdl(query, fallbackSubdlKey, 2800);
+      if (fallbackSubs.length > 0) {
+        resultLists.push(fallbackSubs);
+        trimmed = dedupeAndTrimResults(resultLists, requestedSet);
+      }
     }
+
+    settledLists = resultLists;
+    if (pendingLateWyzie) {
+      trimmed = dedupeAndTrimResults([pendingLateWyzie, ...resultLists], requestedSet);
+    }
+
+    searchCache.set(
+      cacheKey,
+      trimmed,
+      trimmed.length > 0 ? undefined : EMPTY_RAW_SEARCH_TTL_MS
+    );
+    return trimmed;
+  })();
+
+  const responseBudgetMs = options?.responseBudgetMs;
+  if (!responseBudgetMs || !Number.isFinite(responseBudgetMs) || responseBudgetMs <= 0) {
+    return completeSearch;
   }
 
-  settledLists = resultLists;
-  if (pendingLateWyzie) {
-    trimmed = dedupeAndTrimResults([pendingLateWyzie, ...resultLists], requestedSet);
+  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = Symbol('search-response-budget-expired');
+  try {
+    const result = await Promise.race([
+      completeSearch,
+      new Promise<typeof timedOut>((resolve) => {
+        budgetTimer = setTimeout(() => resolve(timedOut), responseBudgetMs);
+        budgetTimer.unref?.();
+      })
+    ]);
+    if (result !== timedOut) return result;
+
+    const partialLists = taskResults.filter(
+      (value): value is RawSubtitleResult[] => Array.isArray(value)
+    );
+    return dedupeAndTrimResults(partialLists, requestedSet);
+  } finally {
+    if (budgetTimer) clearTimeout(budgetTimer);
   }
-
-  searchCache.set(
-    cacheKey,
-    trimmed,
-    trimmed.length > 0 ? undefined : EMPTY_RAW_SEARCH_TTL_MS
-  );
-
-  return trimmed;
 }
 
 function toProxyPayload(
@@ -355,7 +403,12 @@ export async function getStremioSubtitles(
   query: SubtitleQuery,
   config: AddonConfig,
   baseUrl: string,
-  options?: { descriptiveLang?: boolean; viaRender?: boolean }
+  options?: {
+    descriptiveLang?: boolean;
+    viaRender?: boolean;
+    searchExperimentArm?: SearchLatencyExperimentArm;
+    searchResponseBudgetMs?: number;
+  }
 ): Promise<StremioSubtitle[]> {
   const descriptiveLang = Boolean(options?.descriptiveLang);
   const viaSuffix = options?.viaRender ? '?via=render' : '';
@@ -368,7 +421,11 @@ export async function getStremioSubtitles(
         }
       : query;
 
-  const rawResults = await fetchRawSubtitles(effectiveQuery, config);
+  const searchStartedAt = Date.now();
+  const rawResults = await fetchRawSubtitles(effectiveQuery, config, {
+    experimentArm: options?.searchExperimentArm,
+    responseBudgetMs: options?.searchResponseBudgetMs
+  });
 
   const nonSubdlAlive = rawResults.filter(
     (r) => !deadUrlCache.get(r.downloadUrl) && !r.downloadUrl.includes('dl.subdl.com')
@@ -591,20 +648,36 @@ export async function getStremioSubtitles(
       let allSourcePool = filtered.filter((s) => !s.downloadUrl.startsWith('os://'));
       let englishSource = allSourcePool.find((s) => s.lang === 'eng') || filtered.find((s) => s.lang === 'eng');
       if (!englishSource && !requestedLangs.has('eng')) {
-        const engRaw = await fetchRawSubtitles(
-          { ...query, languages: ['eng'] },
-          { ...config, languages: ['eng'] }
-        );
-        const engLive = engRaw.filter((r) => !deadUrlCache.get(r.downloadUrl));
-        const engPool = engLive.length > 0 ? engLive : engRaw;
-        const engFiltered = config.includeHearingImpaired
-          ? engPool
-          : engPool.filter((r) => !r.hearingImpaired);
-        englishSource = engFiltered.find((s) => s.lang === 'eng') || engFiltered[0];
-        allSourcePool = [
-          ...engFiltered.filter((s) => !s.downloadUrl.startsWith('os://')),
-          ...allSourcePool
-        ];
+        const remainingBudgetMs =
+          options?.searchResponseBudgetMs !== undefined
+            ? options.searchResponseBudgetMs - (Date.now() - searchStartedAt)
+            : undefined;
+        if (remainingBudgetMs !== undefined && remainingBudgetMs <= 50) {
+          void fetchRawSubtitles(
+            { ...query, languages: ['eng'] },
+            { ...config, languages: ['eng'] },
+            { experimentArm: options?.searchExperimentArm }
+          ).catch(() => {});
+        } else {
+          const engRaw = await fetchRawSubtitles(
+            { ...query, languages: ['eng'] },
+            { ...config, languages: ['eng'] },
+            {
+              experimentArm: options?.searchExperimentArm,
+              responseBudgetMs: remainingBudgetMs
+            }
+          );
+          const engLive = engRaw.filter((r) => !deadUrlCache.get(r.downloadUrl));
+          const engPool = engLive.length > 0 ? engLive : engRaw;
+          const engFiltered = config.includeHearingImpaired
+            ? engPool
+            : engPool.filter((r) => !r.hearingImpaired);
+          englishSource = engFiltered.find((s) => s.lang === 'eng') || engFiltered[0];
+          allSourcePool = [
+            ...engFiltered.filter((s) => !s.downloadUrl.startsWith('os://')),
+            ...allSourcePool
+          ];
+        }
       }
       const bestSource = englishSource || allSourcePool[0] || filtered[0];
 

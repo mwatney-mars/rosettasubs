@@ -533,6 +533,7 @@ export function renderDashboardPage(): string {
                 <th class="num">Reqs</th>
                 <th class="num">Egress</th>
                 <th class="num hide-sm">Avg</th>
+                <th class="num hide-sm">P95</th>
                 <th class="num" title="Errors in last 1h (all-time historical errors in parentheses)">Err 1h (All)</th>
               </tr>
             </thead>
@@ -565,6 +566,10 @@ export function renderDashboardPage(): string {
         <div class="card">
           <h2>Upstream providers</h2>
           <div id="providerPills" class="rank-list"></div>
+        </div>
+        <div class="card">
+          <h2>Subtitle search A/B</h2>
+          <div id="searchExperimentPills" class="rank-list"></div>
         </div>
         <div class="card">
           <h2>Top languages</h2>
@@ -716,7 +721,8 @@ export function renderDashboardPage(): string {
       list.forEach((ev) => {
         const tr = document.createElement('tr');
         const stClass = ev.status >= 500 ? 'status-err' : ev.status >= 400 ? 'status-warn' : 'status-ok';
-        const srcTag = ev.viaRender ? ' • <span class="status-warn">render</span>' : '';
+        const srcTag = (ev.viaRender ? ' • <span class="status-warn">render</span>' : '') +
+          (ev.searchExperiment ? ' • <span class="meta-status">' + ev.searchExperiment + '</span>' : '');
         const safePath = ev.path
           .replace(/&/g, '&amp;')
           .replace(/</g, '&lt;')
@@ -844,6 +850,8 @@ export function renderDashboardPage(): string {
           if (rm.count === 0 && key === 'other') return;
           const tr = document.createElement('tr');
           const avg = rm.count > 0 ? Math.round(rm.totalMs / rm.count) + ' ms' : '-';
+          const routeLatency = (d.latencyDistributions && d.latencyDistributions.routes[key]) || {};
+          const p95 = routeLatency.sampleCount > 0 ? routeLatency.p95Ms + ' ms' : '-';
           const err1h = rm.errors1h || 0;
           const errCell =
             err1h > 0
@@ -856,6 +864,7 @@ export function renderDashboardPage(): string {
             '<td class="num">' + rm.count.toLocaleString() + '</td>' +
             '<td class="num">' + fmtBytes(rm.bytesSent) + '</td>' +
             '<td class="num hide-sm">' + avg + '</td>' +
+            '<td class="num hide-sm">' + p95 + '</td>' +
             '<td class="num">' + errCell + '</td>';
           routeBody.appendChild(tr);
         });
@@ -965,6 +974,8 @@ export function renderDashboardPage(): string {
             .map(([k, label]) => {
               const st = d.providers[k] || { requests: 0, errors: 0, resultsReturned: 0, totalMs: 0 };
               const avg = st.requests > 0 ? Math.round(st.totalMs / st.requests) + ' ms' : '-';
+              const providerLatency = (d.latencyDistributions && d.latencyDistributions.providers[k]) || {};
+              const p95 = providerLatency.sampleCount > 0 ? providerLatency.p95Ms + ' ms p95' : '- p95';
               const errBadge = st.errors > 0 ? ' • <span class="status-err">' + st.errors + ' err</span>' : '';
               return (
                 '<div class="rank-row"><span>' +
@@ -973,11 +984,26 @@ export function renderDashboardPage(): string {
                 st.requests.toLocaleString() +
                 ' <span class="meta-status">(' +
                 avg +
+                ', ' + p95 +
                 errBadge +
                 ')</span></strong></div>'
               );
             })
             .join('');
+        }
+
+        const searchExperimentPills = document.getElementById('searchExperimentPills');
+        if (searchExperimentPills) {
+          const experimentStats = (d.latencyDistributions && d.latencyDistributions.searchExperiment) || {};
+          const outcomes = (d.latencyDistributions && d.latencyDistributions.searchExperimentOutcomes) || {};
+          searchExperimentPills.innerHTML = ['control', 'budget'].map((arm) => {
+            const stat = experimentStats[arm] || { sampleCount: 0, p50Ms: 0, p95Ms: 0 };
+            const outcome = outcomes[arm] || { emptyResponses: 0, subtitlesReturned: 0 };
+            return '<div class="rank-row"><span>' + arm + '</span><strong>' +
+              stat.sampleCount.toLocaleString() +
+              ' <span class="meta-status">(' + stat.p50Ms + ' ms p50, ' + stat.p95Ms + ' ms p95; ' +
+              outcome.emptyResponses.toLocaleString() + ' empty, ' + outcome.subtitlesReturned.toLocaleString() + ' subtitles)</span></strong></div>';
+          }).join('');
         }
 
         const langPills = document.getElementById('langPills');

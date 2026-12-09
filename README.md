@@ -34,6 +34,18 @@ npm run dev
 - **Default Manifest**: `http://localhost:7000/manifest.json`
 - **Health & Cache Stats**: `http://localhost:7000/health`
 
+## Subtitle Search Latency Experiment
+
+The service exposes rolling route/provider P50 and P95 latency samples in the private `/api/stats` dashboard and Prometheus text at `/metrics`. During a controlled search experiment, the Prometheus series `rosettasubs_search_experiment_latency_p95_ms{arm="control"|"budget"}` compares subtitle request latency by stable client cohort.
+
+To enable a temporary 50/50 experiment, set `SUBTITLE_SEARCH_AB_TEST_UNTIL` to a future UTC timestamp before starting/restarting the service. For example, set it five minutes ahead to run a five-minute trial. Optional settings are:
+
+- `SUBTITLE_SEARCH_AB_TEST_BUDGET_MS` — treatment response budget, default `1000` and clamped to 100–3500 ms.
+- `SUBTITLE_SEARCH_AB_TEST_BUDGET_PERCENT` — percentage assigned to the budget arm, default `50`.
+- `SUBTITLE_SEARCH_AB_TEST_SALT` — optional assignment salt; keep it unchanged for the duration of a trial.
+
+The assignment is stable per client hash. Control and treatment use separate aggregate search-cache keys; provider-specific caches remain shared. Both arms bypass HTTP response caches for the trial so one cohort cannot receive the other cohort's response. Late treatment results complete in the background and refresh the treatment cache. The dashboard and Prometheus metrics include response P50/P95, request counts, empty responses, and returned subtitle totals by arm.
+
 ## Home Server + Cloudflare Tunnel Deployment (Recommended)
 
 Run RosettaSubs on your home server behind a Cloudflare Tunnel (`cloudflared`) with zero port-forwarding:
