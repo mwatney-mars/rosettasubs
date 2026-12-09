@@ -133,6 +133,24 @@ function trimCombinedResults(
   return trimmed;
 }
 
+function dedupeAndTrimResults(
+  lists: RawSubtitleResult[][],
+  requestedSet: Set<string>
+): RawSubtitleResult[] {
+  const combined: RawSubtitleResult[] = [];
+  const seenUrls = new Set<string>();
+  for (const list of lists) {
+    for (const sub of list) {
+      if (!seenUrls.has(sub.downloadUrl) && !deadUrlCache.get(sub.downloadUrl)) {
+        seenUrls.add(sub.downloadUrl);
+        combined.push(sub);
+      }
+    }
+  }
+  combined.sort((a, b) => b.score - a.score);
+  return trimCombinedResults(combined, requestedSet);
+}
+
 export async function fetchRawSubtitles(
   query: SubtitleQuery,
   config: AddonConfig
@@ -173,10 +191,31 @@ export async function fetchRawSubtitles(
     }
   }
 
+  const requestedSet = new Set(query.languages);
+  if (requestedSet.has('pob') || requestedSet.has('por')) {
+    requestedSet.add('pob');
+    requestedSet.add('por');
+  }
+
+  let settledLists: RawSubtitleResult[][] | null = null;
+  let pendingLateWyzie: RawSubtitleResult[] | null = null;
   const tasks: Promise<RawSubtitleResult[]>[] = [];
 
   if (config.providers.includes('wyzie')) {
-    tasks.push(searchWyzie(query));
+    tasks.push(
+      searchWyzie(query, undefined, {
+        onLateWyzieResults: (lateMerged) => {
+          if (settledLists === null) {
+            pendingLateWyzie = lateMerged;
+            return;
+          }
+          const upgraded = dedupeAndTrimResults([lateMerged, ...settledLists], requestedSet);
+          if (upgraded.length > 0) {
+            searchCache.set(cacheKey, upgraded);
+          }
+        }
+      })
+    );
   }
   if (config.providers.includes('opensubtitles') && osKey) {
     tasks.push(searchOpenSubtitles(query, osKey, 3500));
@@ -186,27 +225,16 @@ export async function fetchRawSubtitles(
   }
 
   const settled = await Promise.allSettled(tasks);
-  const combined: RawSubtitleResult[] = [];
-  const seenUrls = new Set<string>();
-
+  const resultLists: RawSubtitleResult[][] = [];
   for (const item of settled) {
     if (item.status === 'fulfilled' && Array.isArray(item.value)) {
-      for (const sub of item.value) {
-        if (!seenUrls.has(sub.downloadUrl) && !deadUrlCache.get(sub.downloadUrl)) {
-          seenUrls.add(sub.downloadUrl);
-          combined.push(sub);
-        }
-      }
+      resultLists.push(item.value);
     }
   }
 
+  let trimmed = dedupeAndTrimResults(resultLists, requestedSet);
   // Only consume server-level fallback SUBDL_API_KEY (or shared SubDL cache) during search if primary providers returned 0 live results for requested languages and dl.subdl.com is not rate-limited
-  const requestedSet = new Set(query.languages);
-  if (requestedSet.has('pob') || requestedSet.has('por')) {
-    requestedSet.add('pob');
-    requestedSet.add('por');
-  }
-  const hasRequestedLiveResult = combined.some((sub) => requestedSet.has(sub.lang));
+  const hasRequestedLiveResult = trimmed.some((sub) => requestedSet.has(sub.lang));
   if (
     !hasRequestedLiveResult &&
     !userSubdlKey &&
@@ -215,16 +243,16 @@ export async function fetchRawSubtitles(
     !isSubdlDownloadRateLimited()
   ) {
     const fallbackSubs = await searchSubdl(query, fallbackSubdlKey, 2800);
-    for (const sub of fallbackSubs) {
-      if (!seenUrls.has(sub.downloadUrl) && !deadUrlCache.get(sub.downloadUrl)) {
-        seenUrls.add(sub.downloadUrl);
-        combined.push(sub);
-      }
+    if (fallbackSubs.length > 0) {
+      resultLists.push(fallbackSubs);
+      trimmed = dedupeAndTrimResults(resultLists, requestedSet);
     }
   }
 
-  combined.sort((a, b) => b.score - a.score);
-  const trimmed = trimCombinedResults(combined, requestedSet);
+  settledLists = resultLists;
+  if (pendingLateWyzie) {
+    trimmed = dedupeAndTrimResults([pendingLateWyzie, ...resultLists], requestedSet);
+  }
 
   searchCache.set(
     cacheKey,

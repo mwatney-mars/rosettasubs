@@ -108,7 +108,7 @@ const WYZIE_DEPLETED_RECHECK_MS = 5 * 60 * 1000;
 const WYZIE_USAGE_SYNC_DEBOUNCE_MS = 60 * 1000;
 const WYZIE_SEARCH_TIMEOUT_MS = 2500;
 const OSV3_SEARCH_TIMEOUT_MS = 3000;
-const WYZIE_SOFT_RACE_GRACE_MS = 250;
+const WYZIE_SOFT_RACE_GRACE_MS = 200;
 const MAX_WYZIE_ITEMS_PER_LANG = 15;
 const MAX_OSV3_ITEMS_PER_LANG = 20;
 
@@ -920,16 +920,6 @@ async function fetchWyzieDirect(
   return mapWyzieItemsToResults(rawItems, query);
 }
 
-function coversRequestedLanguages(results: RawSubtitleResult[], languages: string[]): boolean {
-  if (languages.length === 0) return true;
-  const presentLangs = new Set(results.map((r) => r.lang));
-  if (presentLangs.has('pob') || presentLangs.has('por')) {
-    presentLangs.add('pob');
-    presentLangs.add('por');
-  }
-  return languages.every((lang) => presentLangs.has(lang));
-}
-
 function mergeWyzieAndOsv3(
   wyzieResults: RawSubtitleResult[],
   osv3Results: RawSubtitleResult[]
@@ -945,9 +935,40 @@ function mergeWyzieAndOsv3(
   return combined;
 }
 
+async function raceWyzieWithGrace(
+  wyziePromise: Promise<RawSubtitleResult[]>,
+  osv3Results: RawSubtitleResult[],
+  onLateWyzieResults?: (merged: RawSubtitleResult[]) => void
+): Promise<RawSubtitleResult[]> {
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const fastWyzie = await Promise.race<RawSubtitleResult[] | null>([
+      wyziePromise,
+      new Promise<null>((resolve) => {
+        graceTimer = setTimeout(() => resolve(null), WYZIE_SOFT_RACE_GRACE_MS);
+        graceTimer.unref?.();
+      })
+    ]);
+    if (fastWyzie !== null) {
+      return mergeWyzieAndOsv3(fastWyzie, osv3Results);
+    }
+    void wyziePromise
+      .then((lateWyzie) => {
+        if (lateWyzie.length > 0 && onLateWyzieResults) {
+          onLateWyzieResults(mergeWyzieAndOsv3(lateWyzie, osv3Results));
+        }
+      })
+      .catch(() => {});
+    return osv3Results;
+  } finally {
+    if (graceTimer) clearTimeout(graceTimer);
+  }
+}
+
 export async function searchWyzie(
   query: SubtitleQuery,
-  timeoutMs = 5000
+  timeoutMs = 5000,
+  options?: { onLateWyzieResults?: (merged: RawSubtitleResult[]) => void }
 ): Promise<RawSubtitleResult[]> {
   if (!query.imdbId || !/^tt\d+$/i.test(query.imdbId.trim())) return [];
 
@@ -970,24 +991,10 @@ export async function searchWyzie(
     return osv3Results;
   }
 
-  if (coversRequestedLanguages(osv3Results, query.languages)) {
-    let graceTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const fastWyzie = await Promise.race<RawSubtitleResult[] | null>([
-        wyziePromise,
-        new Promise<null>((resolve) => {
-          graceTimer = setTimeout(() => resolve(null), WYZIE_SOFT_RACE_GRACE_MS);
-          graceTimer.unref?.();
-        })
-      ]);
-      if (fastWyzie !== null) {
-        return mergeWyzieAndOsv3(fastWyzie, osv3Results);
-      }
-      void wyziePromise.catch(() => {});
-      return osv3Results;
-    } finally {
-      if (graceTimer) clearTimeout(graceTimer);
-    }
+  // Whenever OSv3 returns any subtitle, cap synchronous wait on Wyzie to 200ms so secondary
+  // requested languages don't stall the response; late Wyzie hits upgrade the cache in background.
+  if (osv3Results.length > 0) {
+    return raceWyzieWithGrace(wyziePromise, osv3Results, options?.onLateWyzieResults);
   }
 
   const wyzieResults = await wyziePromise;

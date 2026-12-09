@@ -2164,6 +2164,39 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
           }
         }
 
+        if (url.includes('tt7777774')) {
+          if (url.includes('opensubtitles-v3.strem.io')) {
+            await new Promise((r) => setTimeout(r, 5));
+            return new Response(
+              JSON.stringify({
+                subtitles: [
+                  {
+                    id: 'osv3-partial-en',
+                    url: 'https://subs5.strem.io/en/sub/osv3-partial-en.srt',
+                    lang: 'eng'
+                  }
+                ]
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url.includes('sub.wyzie.io/search')) {
+            await new Promise((r) => setTimeout(r, 700));
+            return new Response(
+              JSON.stringify([
+                {
+                  id: 'late-w-es',
+                  url: 'https://sub.wyzie.io/c/a/id/late-w-es?format=srt&lang=es&tok=LATEES',
+                  language: 'es',
+                  format: 'srt',
+                  ai: false
+                }
+              ]),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+        }
+
         return new Response('[]', { status: 200 });
       });
 
@@ -2208,6 +2241,23 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       const resC2 = await request(app).get(`/${cfgB}/subtitles/movie/tt7777773.json`);
       expect(resC2.status).toBe(200);
       expect(allFetchCalls).toBe(callsAfterC1);
+
+      // Sub-case D: Race Wyzie with 200ms grace on ANY OSv3 hit and background-upgrade search cache
+      const cfgD = encodeConfig({ languages: ['eng', 'spa', 'fre'], providers: ['wyzie'], aiMode: 'fallback' });
+      const tD = Date.now();
+      const resD1 = await request(app).get(`/${cfgD}/subtitles/movie/tt7777774.json`);
+      const elapsedD1 = Date.now() - tD;
+      expect(resD1.status).toBe(200);
+      expect(elapsedD1).toBeLessThan(400);
+      expect(resD1.body.subtitles.some((s: { label: string }) => s.label === 'EN • OSv3')).toBe(true);
+
+      await new Promise((r) => setTimeout(r, 750));
+      const tD2 = Date.now();
+      const resD2 = await request(app).get(`/${cfgD}/subtitles/movie/tt7777774.json`);
+      const elapsedD2 = Date.now() - tD2;
+      expect(resD2.status).toBe(200);
+      expect(elapsedD2).toBeLessThan(50);
+      expect(resD2.body.subtitles.some((s: { label: string }) => s.label === 'ES • Wyzie')).toBe(true);
     } finally {
       delete process.env.WYZIE_API_KEY;
     }
