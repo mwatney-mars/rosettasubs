@@ -41,7 +41,8 @@ import {
 } from '../src/subtitleConverter';
 import { parseStremioSubtitleRequest } from '../src/providers';
 import { scoreReleaseMatch } from '../src/providers/releaseScorer';
-import { clearModelCooldowns, translateSrtContent } from '../src/ai/multimodal';
+import { clearModelCooldowns, transcribeMediaToSrt, translateSrtContent } from '../src/ai/multimodal';
+import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
 import { UnsafeUrlError, assertSafeExternalUrl } from '../src/urlSafety';
 
 function createMockZip(filename: string, content: string): Buffer {
@@ -359,6 +360,21 @@ describe('Subtitle Encoding & Format Normalization', () => {
     expect(normalizeToSrt(extracted!.buffer.toString('utf8'))).toContain('From ZIP');
   });
 
+  it('refuses ZIP subtitle entries whose inflated output exceeds the size limit', () => {
+    const zipBuf = createMockZip('large.srt', 'x'.repeat(10 * 1024 * 1024 + 1));
+    expect(extractSubtitleFromZip(zipBuf)).toBeNull();
+  });
+
+  it('caps cumulative ZIP subtitle extraction across multiple entries', () => {
+    const zipBuf = Buffer.concat([
+      createMockZip('one.srt', 'a'.repeat(10 * 1024 * 1024)),
+      createMockZip('two.srt', 'b'.repeat(10 * 1024 * 1024)),
+      createMockZip('Show.S01E02.srt', 'c'.repeat(1024))
+    ]);
+    const extracted = extractSubtitleFromZip(zipBuf, 1, 2);
+    expect(extracted?.filename).toBe('one.srt');
+  });
+
   it('timestamp-aligns and merges two SRT tracks into a dual-language SRT', () => {
     const primary = [
       '1',
@@ -407,6 +423,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it('parses Stremio series id and extra parameters', () => {
@@ -870,6 +887,88 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.srt).toContain('Transcribed from audio');
+  });
+
+  it('does not use a deployment Gemini key for unauthenticated transcription requests', async () => {
+    process.env.GEMINI_API_KEY = 'deployment-secret';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const res = await request(app)
+      .post('/api/multimodal/transcribe')
+      .send({ mediaBase64: 'ZmFrZQ==', mimeType: 'audio/mp3' });
+    expect(res.status).toBe(401);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    delete process.env.GEMINI_API_KEY;
+  });
+
+  it('rejects transcription media larger than 16 MiB before calling Gemini', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const tooLarge = Buffer.alloc(16 * 1024 * 1024 + 1).toString('base64');
+    const res = await request(app)
+      .post('/api/multimodal/transcribe')
+      .send({ mediaBase64: tooLarge, mimeType: 'audio/mp3', apiKey: 'caller-key' });
+    expect(res.status).toBe(413);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('uses a full-content transcription cache key and separates identical-prefix media', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '1\n00:00:00,000 --> 00:00:01,000\nFirst' }] } }] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '1\n00:00:00,000 --> 00:00:01,000\nSecond' }] } }] }), { status: 200 }));
+    const prefix = 'A'.repeat(80);
+    const options = { mimeType: 'audio/mp3', targetLang: 'eng', apiKey: 'caller-key' };
+    const first = await transcribeMediaToSrt({ ...options, mediaBase64: `${prefix}AAAA` });
+    const second = await transcribeMediaToSrt({ ...options, mediaBase64: `${prefix}AAAB` });
+    expect(first).toContain('First');
+    expect(second).toContain('Second');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts a transcription request after its timeout', async () => {
+    vi.useFakeTimers();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      })
+    );
+    const pending = transcribeMediaToSrt({
+      mediaBase64: 'ZmFrZQ==', mimeType: 'audio/mp3', targetLang: 'eng', apiKey: 'caller-key'
+    });
+    const rejection = expect(pending).rejects.toThrow('Gemini multimodal transcription error');
+    await vi.advanceTimersByTimeAsync(30_000);
+    await rejection;
+    expect(fetchSpy.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  });
+
+  it('keeps the transcription timeout active while reading the Gemini response body', async () => {
+    vi.useFakeTimers();
+    let requestSignal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+      requestSignal = init?.signal as AbortSignal;
+      const body = new ReadableStream({
+        start(controller) {
+          requestSignal?.addEventListener('abort', () => controller.error(new Error('aborted')), { once: true });
+        }
+      });
+      return Promise.resolve(new Response(body, { status: 200 }));
+    });
+    const pending = transcribeMediaToSrt({
+      mediaBase64: 'ZmFrZQ==', mimeType: 'audio/mp3', targetLang: 'eng', apiKey: 'caller-key'
+    });
+    const rejection = expect(pending).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await rejection;
+    expect(requestSignal?.aborted).toBe(true);
+  });
+
+  it('rejects upstream subtitle downloads with oversized Content-Length headers', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'Content-Length': String(21 * 1024 * 1024) }),
+      body: null
+    } as Response);
+    await expect(fetchAndNormalizeSubtitle({ u: 'https://example.com/large.srt' }))
+      .rejects.toThrow('exceeds maximum download size');
   });
 
   it('emits dual-language subtitle tracks and merges + annotates via /dual/:token.srt', async () => {

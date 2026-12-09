@@ -1,4 +1,5 @@
 import { setMaxListeners } from 'events';
+import crypto from 'crypto';
 import { AIProviderName, SrtCue } from '../types';
 import { getLanguageName, toIso639_1 } from '../languages';
 import { normalizeToSrt, parseSrt, serializeSrt } from '../subtitleConverter';
@@ -23,6 +24,7 @@ async function assertSafeAiBaseUrl(baseUrl: string): Promise<string> {
 }
 
 const LLM_REQUEST_TIMEOUT_MS = 18_000;
+const MULTIMODAL_REQUEST_TIMEOUT_MS = 30_000;
 const GOOGLE_FREE_CHUNK_SIZE = 50;
 const GOOGLE_FREE_CONCURRENCY = 16;
 const MAX_GLOBAL_GOOGLE_FREE_CHUNKS = 32;
@@ -919,7 +921,8 @@ export async function transcribeMediaToSrt(
     options.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
   );
 
-  const cacheKey = `mm:${model}:${options.targetLang}:${options.mediaBase64.slice(0, 64)}:${options.mediaBase64.length}`;
+  const mediaDigest = crypto.createHash('sha256').update(options.mediaBase64).digest('hex');
+  const cacheKey = `mm:${model}:${baseUrl}:${options.mimeType}:${options.targetLang}:${mediaDigest}`;
   const cached = subtitleContentCache.get(cacheKey);
   if (cached) return cached;
 
@@ -931,11 +934,14 @@ export async function transcribeMediaToSrt(
 
   const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   let res: Response;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MULTIMODAL_REQUEST_TIMEOUT_MS);
   try {
     res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       redirect: 'error',
+      signal: controller.signal,
       body: JSON.stringify({
         contents: [
           {
@@ -957,29 +963,34 @@ export async function transcribeMediaToSrt(
       })
     });
   } catch (netErr) {
+    clearTimeout(timer);
     const rawMsg = netErr instanceof Error ? netErr.message : String(netErr);
     throw new Error(`Gemini multimodal transcription error: ${sanitizeErrorMessageForLog(rawMsg)}`);
   }
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(
-      `Gemini multimodal transcription error (${res.status}): ${sanitizeErrorMessageForLog(errText).slice(0, 800)}`
-    );
+  try {
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(
+        `Gemini multimodal transcription error (${res.status}): ${sanitizeErrorMessageForLog(errText).slice(0, 800)}`
+      );
+    }
+
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+
+    const rawText = (data.candidates?.[0]?.content?.parts?.[0]?.text || '')
+      .replace(/^```(?:srt)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+
+    const normalized = normalizeToSrt(rawText, 'srt');
+    if (normalized.trim()) {
+      subtitleContentCache.set(cacheKey, normalized);
+    }
+    return normalized;
+  } finally {
+    clearTimeout(timer);
   }
-
-  const data = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-
-  const rawText = (data.candidates?.[0]?.content?.parts?.[0]?.text || '')
-    .replace(/^```(?:srt)?\s*/i, '')
-    .replace(/\s*```$/, '')
-    .trim();
-
-  const normalized = normalizeToSrt(rawText, 'srt');
-  if (normalized.trim()) {
-    subtitleContentCache.set(cacheKey, normalized);
-  }
-  return normalized;
 }

@@ -694,10 +694,31 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       res.status(400).json({ error: 'mediaBase64 and mimeType are required' });
       return;
     }
+    // This route is public, so only accept caller-owned keys; never spend the
+    // deployment's shared Gemini quota on an unauthenticated request.
+    if (typeof apiKey !== 'string' || !apiKey.trim()) {
+      res.status(401).json({ error: 'apiKey is required for transcription' });
+      return;
+    }
+    const encodedMedia = String(mediaBase64);
+    const maxEncodedBytes = 4 * Math.ceil((16 * 1024 * 1024) / 3);
+    if (Buffer.byteLength(encodedMedia, 'utf8') > maxEncodedBytes) {
+      res.status(413).json({ error: 'Media exceeds the 16 MiB limit' });
+      return;
+    }
+    const decodedMedia = Buffer.from(encodedMedia, 'base64');
+    if (decodedMedia.toString('base64') !== encodedMedia) {
+      res.status(400).json({ error: 'mediaBase64 must be valid base64' });
+      return;
+    }
+    if (decodedMedia.length > 16 * 1024 * 1024) {
+      res.status(413).json({ error: 'Media exceeds the 16 MiB limit' });
+      return;
+    }
 
     try {
       const srt = await transcribeMediaToSrt({
-        mediaBase64: String(mediaBase64),
+        mediaBase64: encodedMedia,
         mimeType: String(mimeType),
         targetLang: String(targetLang || 'eng'),
         apiKey: apiKey ? String(apiKey) : undefined,

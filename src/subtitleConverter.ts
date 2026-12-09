@@ -2,6 +2,10 @@ import zlib from 'zlib';
 import iconv from 'iconv-lite';
 import { SrtCue } from './types';
 
+const MAX_EXTRACTED_SUBTITLE_BYTES = 10 * 1024 * 1024;
+const MAX_TOTAL_ZIP_SUBTITLE_BYTES = 20 * 1024 * 1024;
+const MAX_ZIP_SUBTITLE_ENTRIES = 100;
+
 export function isValidUtf8(buf: Buffer): boolean {
   let i = 0;
   const len = buf.length;
@@ -92,6 +96,18 @@ export function extractSubtitleFromZip(
   episode?: number
 ): { buffer: Buffer; filename: string } | null {
   const candidates: { filename: string; buffer: Buffer }[] = [];
+  let totalExtractedBytes = 0;
+  let processedSubtitleEntries = 0;
+
+  const keepExtractedCandidate = (filename: string, buffer: Buffer): void => {
+    if (
+      buffer.length <= MAX_EXTRACTED_SUBTITLE_BYTES &&
+      totalExtractedBytes + buffer.length <= MAX_TOTAL_ZIP_SUBTITLE_BYTES
+    ) {
+      candidates.push({ filename, buffer });
+      totalExtractedBytes += buffer.length;
+    }
+  };
 
   // Locate End of Central Directory (EOCD: 0x06054b50) for reliable sizes even with data descriptors
   let eocdOffset = -1;
@@ -154,6 +170,16 @@ export function extractSubtitleFromZip(
       if (!/\.(srt|vtt|ass|ssa|sub)$/i.test(filename) || filename.startsWith('__MACOSX')) {
         continue;
       }
+      if (
+        processedSubtitleEntries >= MAX_ZIP_SUBTITLE_ENTRIES ||
+        totalExtractedBytes >= MAX_TOTAL_ZIP_SUBTITLE_BYTES
+      ) {
+        continue;
+      }
+      processedSubtitleEntries++;
+      if (uncompressedSize !== 0xffffffff && uncompressedSize > MAX_EXTRACTED_SUBTITLE_BYTES) {
+        continue;
+      }
 
       if (compressedSize === 0xffffffff && extraBuf.length >= 4) {
         let pos = 0;
@@ -201,10 +227,10 @@ export function extractSubtitleFromZip(
           compressionMethod === 0
             ? rawData
             : compressionMethod === 8
-              ? zlib.inflateRawSync(rawData)
+              ? zlib.inflateRawSync(rawData, { maxOutputLength: MAX_EXTRACTED_SUBTITLE_BYTES })
               : null;
         if (uncompressed) {
-          candidates.push({ filename, buffer: uncompressed });
+          keepExtractedCandidate(filename, uncompressed);
         }
       } catch {
         // Ignore corrupt entry
@@ -225,16 +251,24 @@ export function extractSubtitleFromZip(
       if (dataEnd > zipBuf.length) break;
 
       if (/\.(srt|vtt|ass|ssa|sub)$/i.test(filename) && !filename.startsWith('__MACOSX')) {
+        if (
+          processedSubtitleEntries >= MAX_ZIP_SUBTITLE_ENTRIES ||
+          totalExtractedBytes >= MAX_TOTAL_ZIP_SUBTITLE_BYTES
+        ) {
+          offset = dataEnd;
+          continue;
+        }
+        processedSubtitleEntries++;
         const rawData = zipBuf.subarray(dataStart, dataEnd);
         try {
           const uncompressed =
             compressionMethod === 0
               ? rawData
               : compressionMethod === 8
-                ? zlib.inflateRawSync(rawData)
+                ? zlib.inflateRawSync(rawData, { maxOutputLength: MAX_EXTRACTED_SUBTITLE_BYTES })
                 : null;
           if (uncompressed) {
-            candidates.push({ filename, buffer: uncompressed });
+            keepExtractedCandidate(filename, uncompressed);
           }
         } catch {
           // Ignore corrupt entry

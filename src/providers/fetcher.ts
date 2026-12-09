@@ -25,6 +25,34 @@ import {
 import { translateSrtContent } from '../ai/multimodal';
 import { UnsafeUrlError, assertSafeExternalUrl } from '../urlSafety';
 
+const MAX_UPSTREAM_SUBTITLE_BYTES = 20 * 1024 * 1024;
+
+async function readResponseBodyLimited(response: Response): Promise<Buffer> {
+  const declaredLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_UPSTREAM_SUBTITLE_BYTES) {
+    throw new Error('Upstream subtitle exceeds maximum download size');
+  }
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_UPSTREAM_SUBTITLE_BYTES) {
+        await reader.cancel();
+        throw new Error('Upstream subtitle exceeds maximum download size');
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
+
 export function canonicalSubtitleCacheUrl(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
@@ -305,8 +333,7 @@ async function downloadAndDecodeSingleUrl(
         throw err;
       }
 
-      const arrayBuf = await res.arrayBuffer();
-      let buffer: Buffer = Buffer.from(arrayBuf);
+      let buffer = await readResponseBodyLimited(res);
       let effectiveFormat = formatHint;
 
       if (effectiveFormat === 'zip' || isZipBuffer(buffer)) {
@@ -333,6 +360,7 @@ async function downloadAndDecodeSingleUrl(
       lastErr = err instanceof Error ? err : new Error(String(err));
       const isRetryable =
         attempt + 1 < attempts &&
+        !lastErr.message.includes('maximum download size') &&
         !/HTTP 4(?!29)\d\d/.test(lastErr.message) &&
         !lastErr.message.includes('cached dead URL') &&
         !lastErr.message.includes('ZIP archive');
