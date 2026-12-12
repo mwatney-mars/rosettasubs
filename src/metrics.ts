@@ -93,6 +93,8 @@ export interface SearchExperimentOutcome {
 }
 
 const MAX_LATENCY_SAMPLES = 1000;
+const MAX_TRACKED_USERS = 50_000;
+const MAX_TRACKED_MEDIA = 2_000;
 
 function addLatencySample(samples: number[], durationMs: number): void {
   samples.push(Math.max(0, durationMs));
@@ -138,6 +140,7 @@ interface PersistedMetrics {
   totalBytesReceived: number;
   renderRedirectRequests?: number;
   renderOffloadedBytes?: number;
+  lifetimeUniqueUsers?: number;
   byRoute: Record<RouteCategory, RouteMetrics>;
   byStatus: Record<'2xx' | '3xx' | '4xx' | '5xx', number>;
   translationStats?: Record<TranslationEngineName, TranslationEngineMetrics>;
@@ -297,13 +300,15 @@ export function isPrivateLanRequest(req: Request): boolean {
   return false;
 }
 
-class MetricsCollector {
+export class MetricsCollector {
+  private processStartedAt = Date.now();
   private startedAt = Date.now();
   private totalRequests = 0;
   private totalBytesSent = 0;
   private totalBytesReceived = 0;
   private renderRedirectRequests = 0;
   private renderOffloadedBytes = 0;
+  private lifetimeUniqueUsers = 0;
   private byRoute: Record<RouteCategory, RouteMetrics> = createEmptyRouteMap();
   private byStatus: Record<'2xx' | '3xx' | '4xx' | '5xx', number> = {
     '2xx': 0,
@@ -340,10 +345,21 @@ class MetricsCollector {
   private recentEvents: RecentRequestEvent[] = [];
   private recentErrors: RecentRequestEvent[] = [];
   private persistPath: string;
+  private readonly maxUsers: number;
+  private readonly maxMedia: number;
+  private readonly persistInTest: boolean;
   private dirty = false;
 
-  constructor() {
-    this.persistPath = process.env.METRICS_FILE || '/data/metrics.json';
+  constructor(options?: {
+    persistPath?: string;
+    maxUsers?: number;
+    maxMedia?: number;
+    persistInTest?: boolean;
+  }) {
+    this.persistPath = options?.persistPath || process.env.METRICS_FILE || '/data/metrics.json';
+    this.maxUsers = options?.maxUsers ?? MAX_TRACKED_USERS;
+    this.maxMedia = options?.maxMedia ?? MAX_TRACKED_MEDIA;
+    this.persistInTest = options?.persistInTest ?? false;
     const isRenderEdge = Boolean(process.env.REDIRECT_TO_URL || process.env.RENDER === 'true');
     if (!isRenderEdge) {
       this.loadFromDisk();
@@ -406,13 +422,37 @@ class MetricsCollector {
         this.starClickUsers = new Set(data.starClickUsers);
       }
       if (Array.isArray(data.users)) {
-        this.users = new Map(data.users.slice(-25000));
+        const validUsers = data.users.filter(
+          (entry): entry is [string, UserRecord] =>
+            Array.isArray(entry) &&
+            typeof entry[0] === 'string' &&
+            Boolean(entry[1]) &&
+            typeof entry[1] === 'object'
+        );
+        validUsers.sort((a, b) => (a[1].lastSeen || 0) - (b[1].lastSeen || 0));
+        this.users = new Map(validUsers.slice(-this.maxUsers));
       }
+      this.lifetimeUniqueUsers =
+        typeof data.lifetimeUniqueUsers === 'number' && Number.isFinite(data.lifetimeUniqueUsers)
+          ? Math.max(data.lifetimeUniqueUsers, this.users.size)
+          : this.users.size;
       if (Array.isArray(data.topLanguages)) {
         this.topLanguages = new Map(data.topLanguages);
       }
       if (Array.isArray(data.topMedia)) {
-        this.topMedia = new Map(data.topMedia.slice(-2000));
+        const validMedia = data.topMedia.filter(
+          (
+            entry
+          ): entry is [string, { imdbId: string; type: string; count: number; lastSeen: number }] =>
+            Array.isArray(entry) &&
+            typeof entry[0] === 'string' &&
+            Boolean(entry[1]) &&
+            typeof entry[1] === 'object'
+        );
+        validMedia.sort(
+          (a, b) => (b[1].count || 0) - (a[1].count || 0) || (b[1].lastSeen || 0) - (a[1].lastSeen || 0)
+        );
+        this.topMedia = new Map(validMedia.slice(0, this.maxMedia));
       }
       if (Array.isArray(data.recentEvents)) {
         this.recentEvents = data.recentEvents.slice(0, 120);
@@ -455,12 +495,18 @@ class MetricsCollector {
   }
 
   public flushToDisk(): void {
-    if (!this.dirty || process.env.NODE_ENV === 'test') return;
+    if (!this.dirty || (process.env.NODE_ENV === 'test' && !this.persistInTest)) return;
+    const tmpPath = `${this.persistPath}.tmp.${process.pid}.${Date.now()}`;
     try {
       const dir = path.dirname(this.persistPath);
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
+      const sortedMedia = Array.from(this.topMedia.entries())
+        .sort(
+          (a, b) => (b[1].count || 0) - (a[1].count || 0) || (b[1].lastSeen || 0) - (a[1].lastSeen || 0)
+        )
+        .slice(0, this.maxMedia);
       const payload: PersistedMetrics = {
         startedAt: this.startedAt,
         totalRequests: this.totalRequests,
@@ -468,15 +514,16 @@ class MetricsCollector {
         totalBytesReceived: this.totalBytesReceived,
         renderRedirectRequests: this.renderRedirectRequests,
         renderOffloadedBytes: this.renderOffloadedBytes,
+        lifetimeUniqueUsers: this.lifetimeUniqueUsers,
         byRoute: this.byRoute,
         byStatus: this.byStatus,
         translationStats: this.translationStats,
         providerStats: this.providerStats,
         starClicksBySource: this.starClicksBySource,
         starClickUsers: Array.from(this.starClickUsers),
-        users: Array.from(this.users.entries()).slice(-25000),
+        users: Array.from(this.users.entries()).slice(-this.maxUsers),
         topLanguages: Array.from(this.topLanguages.entries()),
-        topMedia: Array.from(this.topMedia.entries()).slice(-1000),
+        topMedia: sortedMedia,
         recentEvents: this.recentEvents.slice(0, 120),
         recentErrors: this.recentErrors.slice(0, 200),
         minuteBuckets: Array.from(this.minuteBuckets.entries()).map(([k, b]) => [
@@ -491,10 +538,15 @@ class MetricsCollector {
           }
         ])
       };
-      fs.writeFileSync(this.persistPath, JSON.stringify(payload), 'utf8');
+      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+      fs.renameSync(tmpPath, this.persistPath);
       this.dirty = false;
     } catch {
-      // Ignore read-only filesystem
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup failure
+      }
     }
   }
 
@@ -560,8 +612,10 @@ class MetricsCollector {
       existingUser.bytesSent += bytesSent;
       if (country !== 'LAN') existingUser.country = country;
       if (viaRender) existingUser.viaRender = true;
+      this.users.delete(clientHash);
+      this.users.set(clientHash, existingUser);
     } else {
-      if (this.users.size >= 50000) {
+      if (this.users.size >= this.maxUsers) {
         const oldestKey = this.users.keys().next().value;
         if (oldestKey) this.users.delete(oldestKey);
       }
@@ -573,6 +627,7 @@ class MetricsCollector {
         country,
         viaRender
       });
+      this.lifetimeUniqueUsers++;
     }
 
     const curMin = Math.floor(now / 60000);
@@ -705,9 +760,18 @@ class MetricsCollector {
         existing.count++;
         existing.lastSeen = Date.now();
       } else {
-        if (this.topMedia.size >= 2000) {
-          const oldest = this.topMedia.keys().next().value;
-          if (oldest) this.topMedia.delete(oldest);
+        if (this.topMedia.size >= this.maxMedia) {
+          let evictKey: string | undefined;
+          let evictCount = Infinity;
+          let evictLastSeen = Infinity;
+          for (const [k, v] of this.topMedia.entries()) {
+            if (v.count < evictCount || (v.count === evictCount && v.lastSeen < evictLastSeen)) {
+              evictKey = k;
+              evictCount = v.count;
+              evictLastSeen = v.lastSeen;
+            }
+          }
+          if (evictKey !== undefined) this.topMedia.delete(evictKey);
         }
         this.topMedia.set(cleanId, {
           imdbId: cleanId,
@@ -896,13 +960,14 @@ class MetricsCollector {
     return {
       now: new Date(now).toISOString(),
       startedAt: new Date(this.startedAt).toISOString(),
-      uptimeSeconds: Math.floor((now - this.startedAt) / 1000),
+      uptimeSeconds: Math.floor((now - this.processStartedAt) / 1000),
       users: {
         active5m,
         active1h,
         active24h,
         active7d,
         totalUnique: this.users.size,
+        lifetimeUnique: Math.max(this.lifetimeUniqueUsers, this.users.size),
         topCountries: Array.from(countryCounts.entries())
           .sort((a, b) => b[1] - a[1])
           .slice(0, 12)

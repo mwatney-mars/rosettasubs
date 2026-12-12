@@ -756,7 +756,7 @@ export function renderDashboardPage(): string {
         ind.textContent = 'Updated ' + fmtLocalTime(d.now) + ' • 3s';
 
         document.getElementById('uptimeText').textContent =
-          'Uptime ' + fmtUptime(d.uptimeSeconds) + ' • Since ' + fmtLocalDateTime(d.startedAt);
+          'Uptime ' + fmtUptime(d.uptimeSeconds) + ' • Metrics since ' + fmtLocalDateTime(d.startedAt);
 
         document.getElementById('kpiUsers24h').textContent = d.users.active24h.toLocaleString();
         document.getElementById('kpiUsers5m').textContent = d.users.active5m.toLocaleString();
