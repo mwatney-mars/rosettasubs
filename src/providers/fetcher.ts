@@ -1,6 +1,6 @@
 import { ProxyTokenPayload, RawSubtitleResult } from '../types';
 import { deadUrlCache, searchCache, subtitleContentCache } from '../cache';
-import { toIso639_2 } from '../languages';
+import { parseSubtitleLanguage, toIso639_2 } from '../languages';
 import {
   decodeSubtitleBuffer,
   extractSubtitleFromZip,
@@ -72,6 +72,30 @@ export function canonicalSubtitleCacheUrl(rawUrl: string): string {
   return rawUrl;
 }
 
+export function isDeadSubtitleUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  if (deadUrlCache.get(rawUrl)) return true;
+  const canon = canonicalSubtitleCacheUrl(rawUrl);
+  return canon !== rawUrl ? Boolean(deadUrlCache.get(canon)) : false;
+}
+
+function markDeadSubtitleUrl(rawUrl: string): void {
+  deadUrlCache.set(rawUrl, true);
+  const canon = canonicalSubtitleCacheUrl(rawUrl);
+  if (canon !== rawUrl) {
+    deadUrlCache.set(canon, true);
+  }
+}
+
+export function isPermanentSubtitleUnavailableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    /Upstream subtitle fetch failed with HTTP (?:404|410|422|469)\b/.test(msg) ||
+    msg.includes('No valid subtitle file found inside ZIP archive') ||
+    msg.includes('Decoded subtitle content is empty')
+  );
+}
+
 interface CachedUrlContext {
   imdbId?: string;
   season?: number;
@@ -117,6 +141,7 @@ function lookupUrlContextInSearchCache(
     if (
       !key.startsWith('osv3-raw:') &&
       !key.startsWith('osv3-hash:') &&
+      !key.startsWith('wyzie-raw:') &&
       !key.startsWith('raw:') &&
       !key.startsWith('subdl-')
     ) {
@@ -126,8 +151,9 @@ function lookupUrlContextInSearchCache(
     for (const item of val as Array<Record<string, unknown>>) {
       const itemUrl = String(item.downloadUrl || item.url || '');
       if (itemUrl === targetUrl) {
-        if (!detectedLang && typeof item.lang === 'string') {
-          detectedLang = toIso639_2(item.lang);
+        const rawItemLang = item.lang ?? item.language;
+        if (!detectedLang && typeof rawItemLang === 'string') {
+          detectedLang = parseSubtitleLanguage(rawItemLang) || toIso639_2(rawItemLang);
         }
         if (!releaseName) {
           const rel = item.releaseName || item.movieReleaseName || item.subtitleFileName;
@@ -135,7 +161,7 @@ function lookupUrlContextInSearchCache(
             releaseName = rel.trim();
           }
         }
-        if (key.startsWith('raw:')) {
+        if (key.startsWith('raw:') || key.startsWith('wyzie-raw:')) {
           const parts = key.split(':');
           if (!imdbId && parts[2]) imdbId = parts[2];
           if (season === undefined && parts[3]) season = Number(parts[3]);
@@ -193,12 +219,15 @@ function lookupUrlContextInSearchCache(
       if (
         !u ||
         u.startsWith('os://') ||
-        deadUrlCache.get(u) ||
+        isDeadSubtitleUrl(u) ||
         (isSubdlDownloadRateLimited() && u.includes('dl.subdl.com'))
       ) {
         continue;
       }
-      const itemLang = item.lang ? toIso639_2(String(item.lang)) : '';
+      const rawLang = item.lang || (item as { language?: string }).language;
+      const itemLang = rawLang
+        ? parseSubtitleLanguage(String(rawLang)) || toIso639_2(String(rawLang))
+        : '';
       const fmt = typeof item.format === 'string' ? item.format : 'srt';
 
       if (targetLangs.has(itemLang) && !seenSame.has(u)) {
@@ -247,7 +276,7 @@ async function downloadAndDecodeSingleUrl(
   }
   const cleanUrl = parsedUrl.toString();
 
-  if (deadUrlCache.get(cleanUrl)) {
+  if (isDeadSubtitleUrl(cleanUrl)) {
     throw new Error('Upstream subtitle fetch failed with HTTP 469 (cached dead URL)');
   }
   if (isWyzieUrlDepleted(cleanUrl)) {
@@ -317,8 +346,13 @@ async function downloadAndDecodeSingleUrl(
         ) {
           markWyzieDownloadHttpError(currentFetchUrl, res.status, res.headers);
         }
-        if (res.status === 404 || res.status === 410 || res.status === 469) {
-          deadUrlCache.set(cleanUrl, true);
+        if (
+          res.status === 404 ||
+          res.status === 410 ||
+          res.status === 422 ||
+          res.status === 469
+        ) {
+          markDeadSubtitleUrl(cleanUrl);
         }
         if (res.status === 429 && currentHost === 'dl.subdl.com') {
           const retryAfter = Number(res.headers?.get?.('retry-after') || 0);
@@ -346,6 +380,7 @@ async function downloadAndDecodeSingleUrl(
       if (effectiveFormat === 'zip' || isZipBuffer(buffer)) {
         const extracted = extractSubtitleFromZip(buffer, se, ep);
         if (!extracted) {
+          markDeadSubtitleUrl(cleanUrl);
           throw new Error('No valid subtitle file found inside ZIP archive');
         }
         buffer = extracted.buffer;
@@ -356,6 +391,7 @@ async function downloadAndDecodeSingleUrl(
       const decoded = decodeSubtitleBuffer(buffer, encodingHint);
       const srt = normalizeToSrt(decoded, effectiveFormat);
       if (!srt.trim()) {
+        markDeadSubtitleUrl(cleanUrl);
         throw new Error('Decoded subtitle content is empty');
       }
 
@@ -532,7 +568,7 @@ export async function fetchAndNormalizeSubtitle(
       }
 
       const osv3SameLang = osv3Results
-        .filter((r) => rescueLangs.includes(r.lang) && !seenUrls.has(r.downloadUrl) && !deadUrlCache.get(r.downloadUrl))
+        .filter((r) => rescueLangs.includes(r.lang) && !seenUrls.has(r.downloadUrl) && !isDeadSubtitleUrl(r.downloadUrl))
         .slice(0, 4);
       for (const cand of osv3SameLang) {
         if (seenUrls.has(cand.downloadUrl)) continue;
@@ -634,10 +670,10 @@ export async function fetchAndNormalizeSubtitle(
       ];
       const engOsv3 =
         targetLang !== 'eng'
-          ? osv3Results.filter((r) => r.lang === 'eng' && !deadUrlCache.get(r.downloadUrl))
+          ? osv3Results.filter((r) => r.lang === 'eng' && !isDeadSubtitleUrl(r.downloadUrl))
           : [];
       const otherOsv3 = osv3Results.filter(
-        (r) => r.lang !== 'eng' && !rescueLangs.includes(r.lang) && !deadUrlCache.get(r.downloadUrl)
+        (r) => r.lang !== 'eng' && !rescueLangs.includes(r.lang) && !isDeadSubtitleUrl(r.downloadUrl)
       );
       for (const r of [...engOsv3, ...otherOsv3].slice(0, 3)) {
         if (!seenUrls.has(r.downloadUrl)) {

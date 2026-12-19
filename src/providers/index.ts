@@ -7,8 +7,9 @@ import {
   SubtitleQuery
 } from '../types';
 import type { SearchLatencyExperimentArm } from '../metrics';
-import { deadUrlCache, searchCache } from '../cache';
+import { searchCache } from '../cache';
 import { encodeDualToken, encodeProxyToken, encodeTranslateToken } from '../config';
+import { isDeadSubtitleUrl } from './fetcher';
 import { hasActiveWyzieKey, searchWyzie } from './wyzie';
 import { searchOpenSubtitles } from './opensubtitles';
 import { isSubdlDownloadRateLimited, searchSubdl } from './subdl';
@@ -146,7 +147,7 @@ function dedupeAndTrimResults(
   const seenUrls = new Set<string>();
   for (const list of lists) {
     for (const sub of list) {
-      if (!seenUrls.has(sub.downloadUrl) && !deadUrlCache.get(sub.downloadUrl)) {
+      if (!seenUrls.has(sub.downloadUrl) && !isDeadSubtitleUrl(sub.downloadUrl)) {
         seenUrls.add(sub.downloadUrl);
         combined.push(sub);
       }
@@ -192,7 +193,7 @@ export async function fetchRawSubtitles(
   const cached = searchCache.get(cacheKey) as RawSubtitleResult[] | undefined;
   if (cached !== undefined) {
     if (cached.length === 0) return [];
-    const alive = cached.filter((r) => !deadUrlCache.get(r.downloadUrl));
+    const alive = cached.filter((r) => !isDeadSubtitleUrl(r.downloadUrl));
     if (alive.length > 0) {
       return alive;
     }
@@ -356,7 +357,7 @@ function pickFallbackSubs(
   const distinct = directCandidates.filter(
     (c) =>
       c.downloadUrl !== primary.downloadUrl &&
-      !deadUrlCache.get(c.downloadUrl) &&
+      !isDeadSubtitleUrl(c.downloadUrl) &&
       (!isSubdlDownloadRateLimited() || !c.downloadUrl.includes('dl.subdl.com'))
   );
   if (distinct.length === 0) return [];
@@ -429,12 +430,12 @@ export async function getStremioSubtitles(
   });
 
   const nonSubdlAlive = rawResults.filter(
-    (r) => !deadUrlCache.get(r.downloadUrl) && !r.downloadUrl.includes('dl.subdl.com')
+    (r) => !isDeadSubtitleUrl(r.downloadUrl) && !r.downloadUrl.includes('dl.subdl.com')
   );
   const activePool =
     isSubdlDownloadRateLimited() && nonSubdlAlive.length > 0
       ? nonSubdlAlive
-      : rawResults.filter((r) => !deadUrlCache.get(r.downloadUrl));
+      : rawResults.filter((r) => !isDeadSubtitleUrl(r.downloadUrl));
 
   const filtered = config.includeHearingImpaired
     ? activePool
@@ -669,11 +670,10 @@ export async function getStremioSubtitles(
               responseBudgetMs: remainingBudgetMs
             }
           );
-          const engLive = engRaw.filter((r) => !deadUrlCache.get(r.downloadUrl));
-          const engPool = engLive.length > 0 ? engLive : engRaw;
+          const engLive = engRaw.filter((r) => !isDeadSubtitleUrl(r.downloadUrl));
           const engFiltered = config.includeHearingImpaired
-            ? engPool
-            : engPool.filter((r) => !r.hearingImpaired);
+            ? engLive
+            : engLive.filter((r) => !r.hearingImpaired);
           englishSource = engFiltered.find((s) => s.lang === 'eng') || engFiltered[0];
           allSourcePool = [
             ...engFiltered.filter((s) => !s.downloadUrl.startsWith('os://')),

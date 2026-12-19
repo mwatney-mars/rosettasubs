@@ -2860,4 +2860,78 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       delete process.env.WYZIE_API_KEY;
     }
   });
+
+  it('blacklists Wyzie HTTP 422 unusable archives across tok rotations and returns 404 instead of 502 when no fallback exists', async () => {
+    process.env.WYZIE_API_KEY = 'wyzie-422-test-key-0001';
+    searchCache.clear();
+    deadUrlCache.clear();
+    let wyzieDownloadCalls = 0;
+    let tokSeq = 1;
+
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('opensubtitles-v3.strem.io')) {
+          return new Response(JSON.stringify({ subtitles: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        if (url.includes('sub.wyzie.io/search')) {
+          const tok = `ROT_${tokSeq++}`;
+          return new Response(
+            JSON.stringify([
+              {
+                id: '1557929803',
+                url: `https://sub.wyzie.io/c/delta/id/1557929803.delta?season=3&episode=1&lang=en&id=tt0168366&tok=${tok}`,
+                language: 'en',
+                format: 'srt',
+                ai: false
+              }
+            ]),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('sub.wyzie.io/c/delta/id/1557929803.delta')) {
+          wyzieDownloadCalls++;
+          return new Response(
+            JSON.stringify({ code: 422, message: 'No usable subtitle' }),
+            { status: 422, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('[]', { status: 200 });
+      });
+
+      const cfg = encodeConfig({
+        languages: ['eng', 'spa'],
+        providers: ['wyzie'],
+        aiMode: 'fallback'
+      });
+
+      const search1 = await request(app).get(`/${cfg}/subtitles/series/tt0168366:3:1.json`);
+      expect(search1.status).toBe(200);
+      expect(search1.body.subtitles).toHaveLength(2);
+
+      const enSubPath = search1.body.subtitles[0].url.replace(/^https?:\/\/[^/]+/, '');
+      const esTrPath = search1.body.subtitles[1].url.replace(/^https?:\/\/[^/]+/, '');
+
+      // 1. Clicking dead Wyzie 422 track returns 404 (not 502) and blacklists canonical Wyzie ID
+      const subRes = await request(app).get(enSubPath);
+      expect(subRes.status).toBe(404);
+      expect(wyzieDownloadCalls).toBe(1);
+
+      // 2. Clicking AI /translate built from the same dead source short-circuits with 404 (0 extra upstream calls)
+      const trRes = await request(app).get(esTrPath);
+      expect(trRes.status).toBe(404);
+      expect(wyzieDownloadCalls).toBe(1);
+
+      // 3. Subsequent search (even with fresh cache / rotated tok=) prunes the dead canonical Wyzie ID
+      searchCache.clear();
+      const search2 = await request(app).get(`/${cfg}/subtitles/series/tt0168366:3:1.json`);
+      expect(search2.status).toBe(200);
+      expect(search2.body.subtitles).toHaveLength(0);
+    } finally {
+      delete process.env.WYZIE_API_KEY;
+    }
+  });
 });

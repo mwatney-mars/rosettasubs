@@ -11,7 +11,11 @@ import { renderConfigurePage } from './ui/configureHtml';
 import { renderDashboardPage } from './ui/dashboardHtml';
 import { LOGO_PNG, LOGO_SVG } from './ui/logo';
 import { getStremioSubtitles, parseStremioSubtitleRequest } from './providers';
-import { canonicalSubtitleCacheUrl, fetchAndNormalizeSubtitle } from './providers/fetcher';
+import {
+  canonicalSubtitleCacheUrl,
+  fetchAndNormalizeSubtitle,
+  isPermanentSubtitleUnavailableError
+} from './providers/fetcher';
 import { annotateSrtIdioms, transcribeMediaToSrt, translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
 import { searchCache, subtitleContentCache } from './cache';
@@ -634,6 +638,13 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     res.send(body);
   };
 
+  const resolveSubtitleErrorStatus = (err: unknown): number =>
+    err instanceof UnsafeUrlError
+      ? 400
+      : isPermanentSubtitleUnavailableError(err)
+        ? 404
+        : 502;
+
   app.get('/sub/:token', async (req: Request, res: Response) => {
     const payload = decodeProxyToken(req.params.token);
     if (!payload || !payload.u) {
@@ -651,7 +662,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle fetch failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
-      const status = err instanceof UnsafeUrlError ? 400 : 502;
+      const status = resolveSubtitleErrorStatus(err);
       logEvent(
         `[SUB-ERR] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} err="${msg}"`
       );
@@ -683,7 +694,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle translation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
-      const status = err instanceof UnsafeUrlError ? 400 : 502;
+      const status = resolveSubtitleErrorStatus(err);
       logEvent(
         `[TRANSLATE-ERR] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
       );
@@ -720,7 +731,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Dual subtitle generation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
-      const status = err instanceof UnsafeUrlError ? 400 : 502;
+      const status = resolveSubtitleErrorStatus(err);
       logEvent(
         `[DUAL-ERR] ${payload.primaryLang}+${payload.secondaryLang} u=${sanitizeUpstreamUrlForLog(payload.primary?.u || payload.secondary?.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
       );
