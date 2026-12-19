@@ -111,8 +111,45 @@ export function encodeProxyToken(payload: ProxyTokenPayload): string {
   return encodeToken(payload);
 }
 
+function salvageTruncatedProxyToken(token: string): ProxyTokenPayload | null {
+  try {
+    const clean = token.replace(/\.(srt|vtt)$/i, '').replace(/[^A-Za-z0-9_-]/g, '');
+    const usableLen = clean.length - (clean.length % 4 === 1 ? 1 : 0);
+    if (usableLen < 24) return null;
+    const partial = Buffer.from(clean.slice(0, usableLen), 'base64url').toString('utf8');
+    const uMatch = partial.match(/"u":"(https?:\/\/[^"\\\s]+)"/);
+    if (!uMatch) return null;
+    const strField = (key: string): string | undefined =>
+      partial.match(new RegExp(`"${key}":"([^"\\\\]+)"`))?.[1];
+    const numField = (key: string): number | undefined => {
+      const m = partial.match(new RegExp(`"${key}":(\\d+)`));
+      return m ? Number(m[1]) : undefined;
+    };
+    const fmtField = (key: string): ProxyTokenPayload['f'] => {
+      const val = strField(key);
+      return val === 'srt' || val === 'vtt' || val === 'ass' || val === 'sub' || val === 'zip'
+        ? val
+        : undefined;
+    };
+    const fb = strField('fb');
+    return {
+      u: uMatch[1],
+      f: fmtField('f'),
+      e: strField('e'),
+      fb: fb && fb.startsWith('http') ? fb : undefined,
+      fbf: fmtField('fbf'),
+      id: strField('id'),
+      l: strField('l'),
+      se: numField('se'),
+      ep: numField('ep')
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function decodeProxyToken(token: string): ProxyTokenPayload | null {
-  return decodeToken<ProxyTokenPayload>(token);
+  return decodeToken<ProxyTokenPayload>(token) || salvageTruncatedProxyToken(token);
 }
 
 export function encodeTranslateToken(payload: TranslateTokenPayload): string {

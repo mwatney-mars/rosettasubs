@@ -313,6 +313,8 @@ export async function fetchRawSubtitles(
   }
 }
 
+const MAX_PROXY_PAYLOAD_JSON_BYTES = 520;
+
 function toProxyPayload(
   sub: RawSubtitleResult,
   query: SubtitleQuery,
@@ -320,32 +322,66 @@ function toProxyPayload(
   fallbackSub?: RawSubtitleResult,
   extraFallbacks?: RawSubtitleResult[]
 ): ProxyTokenPayload {
-  const hasDistinctFallback = Boolean(fallbackSub && fallbackSub.downloadUrl !== sub.downloadUrl);
-  const fbs =
-    extraFallbacks && extraFallbacks.length > 0
-      ? extraFallbacks
-          .filter(
-            (c) =>
-              c.downloadUrl !== sub.downloadUrl &&
-              c.downloadUrl !== fallbackSub?.downloadUrl &&
-              !c.downloadUrl.startsWith('os://')
-          )
-          .slice(0, 3)
-          .map((c) => ({ u: c.downloadUrl, f: c.format }))
-      : undefined;
-  return {
+  const normFormat = sub.format && sub.format.toLowerCase() !== 'srt' ? sub.format : undefined;
+  const normEnc =
+    sub.encoding && sub.encoding.toUpperCase() !== 'UTF-8' ? sub.encoding : undefined;
+
+  const payload: ProxyTokenPayload = {
     u: sub.downloadUrl,
-    f: sub.format,
-    e: sub.encoding,
-    osKey: sub.provider === 'opensubtitles' ? config.openSubtitlesApiKey : undefined,
-    fb: hasDistinctFallback ? fallbackSub!.downloadUrl : undefined,
-    fbf: hasDistinctFallback ? fallbackSub!.format : undefined,
-    fbs: fbs && fbs.length > 0 ? fbs : undefined,
+    ...(normFormat ? { f: normFormat } : {}),
+    ...(normEnc ? { e: normEnc } : {}),
+    ...(sub.provider === 'opensubtitles' && config.openSubtitlesApiKey
+      ? { osKey: config.openSubtitlesApiKey }
+      : {}),
     id: query.imdbId,
     l: sub.originalLang || sub.lang,
-    se: query.season,
-    ep: query.episode
+    ...(query.season !== undefined ? { se: query.season } : {}),
+    ...(query.episode !== undefined ? { ep: query.episode } : {})
   };
+
+  if (fallbackSub && fallbackSub.downloadUrl !== sub.downloadUrl) {
+    const fbFormat =
+      fallbackSub.format && fallbackSub.format.toLowerCase() !== 'srt'
+        ? fallbackSub.format
+        : undefined;
+    const withFb: ProxyTokenPayload = {
+      ...payload,
+      fb: fallbackSub.downloadUrl,
+      ...(fbFormat ? { fbf: fbFormat } : {})
+    };
+    if (Buffer.byteLength(JSON.stringify(withFb), 'utf8') <= MAX_PROXY_PAYLOAD_JSON_BYTES) {
+      payload.fb = withFb.fb;
+      if (fbFormat) payload.fbf = fbFormat;
+    }
+  }
+
+  if (extraFallbacks && extraFallbacks.length > 0 && payload.fb) {
+    const keptFbs: NonNullable<ProxyTokenPayload['fbs']> = [];
+    for (const c of extraFallbacks) {
+      if (
+        c.downloadUrl === sub.downloadUrl ||
+        c.downloadUrl === payload.fb ||
+        c.downloadUrl.startsWith('os://')
+      ) {
+        continue;
+      }
+      const nextItem: NonNullable<ProxyTokenPayload['fbs']>[number] =
+        c.format && c.format.toLowerCase() !== 'srt'
+          ? { u: c.downloadUrl, f: c.format }
+          : { u: c.downloadUrl };
+      const candidate: ProxyTokenPayload = { ...payload, fbs: [...keptFbs, nextItem] };
+      if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') > MAX_PROXY_PAYLOAD_JSON_BYTES) {
+        break;
+      }
+      keptFbs.push(nextItem);
+      if (keptFbs.length >= 3) break;
+    }
+    if (keptFbs.length > 0) {
+      payload.fbs = keptFbs;
+    }
+  }
+
+  return payload;
 }
 
 function pickFallbackSubs(

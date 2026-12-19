@@ -232,7 +232,11 @@ export function classifyRoute(reqPath: string): RouteCategory {
 
 export function compactRequestPathForLog(originalUrl: string): string {
   return originalUrl
-    .replace(/^\/eyJ[A-Za-z0-9+/=_-]{20,}(?=\/)/, '/<cfg>')
+    .replace(
+      /^\/eyJ[A-Za-z0-9+/=_-]{20,}?(?=\/(?:manifest\.json|configure|subtitles|stream|catalog|meta|logo\.|icon\.|favicon\.)\b)/i,
+      '/<cfg>'
+    )
+    .replace(/^\/eyJ[A-Za-z0-9+=_-]{20,}(?=\/)/, '/<cfg>')
     .replace(/(\/(?:sub|translate|dual)\/)[A-Za-z0-9+/=_-]{16,}(?=\.(?:srt|vtt)\b|[/?#]|$)/gi, '$1<token>')
     .replace(/([?&](?:token|tok|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig)=)[^&#]+/gi, '$1<redacted>');
 }

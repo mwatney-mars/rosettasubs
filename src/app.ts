@@ -609,6 +609,13 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
   app.get('/:config/subtitles/:type/:id.json', handleSubtitles);
   app.get('/*/subtitles/:type/:id/:extra.json', handleSubtitles);
   app.get('/*/subtitles/:type/:id.json', handleSubtitles);
+  app.get(
+    ['/subtitles/:type/*', '/:config/subtitles/:type/*', '/*/subtitles/:type/*'],
+    (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');
+      res.json({ subtitles: [] });
+    }
+   );
 
   app.get(['/stream/*', '/:config/stream/*', '/*/stream/*'], (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400');

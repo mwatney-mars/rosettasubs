@@ -2934,4 +2934,88 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       delete process.env.WYZIE_API_KEY;
     }
   });
+
+  it('keeps Wyzie /sub URLs under 800 chars, salvages client-truncated legacy /sub tokens, and returns 200 empty subtitles on local:D:/ paths', async () => {
+    process.env.WYZIE_API_KEY = 'wyzie-compact-test-key-0001';
+    searchCache.clear();
+    try {
+      const longJwt = '3.' + 'wImstMVji-c6XGLongSignedTokenSegment_'.repeat(4);
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('opensubtitles-v3.strem.io')) {
+          return new Response(JSON.stringify({ subtitles: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        if (url.includes('sub.wyzie.io/search')) {
+          return new Response(
+            JSON.stringify(
+              Array.from({ length: 6 }, (_, idx) => ({
+                id: `378179${idx}`,
+                url: `https://sub.wyzie.io/c/papa/id/avengers-doomsday-2026%2Fenglish%2F378179${idx}.papa?format=srt&lang=en&id=tt21357150&tok=${longJwt}`,
+                language: 'en',
+                format: 'srt',
+                ai: false
+              }))
+            ),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('3781790.papa')) {
+          return new Response('1\n00:00:01,000 --> 00:00:03,000\nSalvaged subtitle OK\n', {
+            status: 200
+          });
+        }
+        return new Response('[]', { status: 200 });
+      });
+
+      const cfg = encodeConfig({ languages: ['eng'], providers: ['wyzie'], aiMode: 'off' });
+      const searchRes = await request(app)
+        .get(`/${cfg}/subtitles/movie/tt21357150.json`)
+        .set('Host', 'rosettasubs.mwatney.com');
+      expect(searchRes.status).toBe(200);
+      expect(searchRes.body.subtitles.length).toBeGreaterThan(0);
+      expect(searchRes.body.subtitles[0].url.length).toBeLessThan(800);
+
+      // Simulate a legacy bloated token truncated mid-fbs at 922 base64url chars by a 3rd-party player
+      const bloatedToken = Buffer.from(
+        JSON.stringify({
+          u: `https://sub.wyzie.io/c/papa/id/avengers-doomsday-2026%2Fenglish%2F3781790.papa?format=srt&lang=en&id=tt21357150&tok=${longJwt}`,
+          f: 'srt',
+          e: 'UTF-8',
+          fb: `https://sub.wyzie.io/c/papa/id/avengers-doomsday-2026%2Fenglish%2F3781791.papa?format=srt&lang=en&id=tt21357150&tok=${longJwt}`,
+          fbf: 'srt',
+          fbs: [
+            {
+              u: `https://sub.wyzie.io/c/victor/id/avengers-doomsday-2026%2Fenglish%2F10301380.victor?format=srt&lang=en&id=tt21357150&tok=${longJwt}`,
+              f: 'srt'
+            }
+          ],
+          id: 'tt21357150',
+          l: 'eng'
+        }),
+        'utf8'
+      ).toString('base64url');
+      const truncatedToken = bloatedToken.slice(0, 760);
+      const salvagedRes = await request(app).get(`/sub/${truncatedToken}`);
+      expect(salvagedRes.status).toBe(200);
+      expect(salvagedRes.text).toContain('Salvaged subtitle OK');
+
+      // Local Windows/POSIX path IDs with raw slashes return 200 { subtitles: [] } instead of 404
+      const localRes1 = await request(app).get(
+        '/subtitles/movie/local:D:/Downloads/The%20Odyssey%20(2026)%20[720p%20WEBRip].mkv.json?via=render'
+      );
+      expect(localRes1.status).toBe(200);
+      expect(localRes1.body).toEqual({ subtitles: [] });
+
+      const localRes2 = await request(app).get(
+        `/${cfg}/subtitles/movie/local:D:/Downloads/The%20Odyssey%20(2026).mkv/videoHash=abc.json`
+      );
+      expect(localRes2.status).toBe(200);
+      expect(localRes2.body).toEqual({ subtitles: [] });
+    } finally {
+      delete process.env.WYZIE_API_KEY;
+    }
+  });
 });

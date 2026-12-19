@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { Request } from 'express';
-import { MetricsCollector } from '../src/metrics';
+import { MetricsCollector, compactRequestPathForLog } from '../src/metrics';
 
 function makeReq(ip: string, reqPath = '/manifest.json'): Request {
   return {
@@ -170,5 +170,20 @@ describe('MetricsCollector persistence and eviction', () => {
     expect(snap.startedAt).toBe(new Date(tenDaysAgo).toISOString());
     expect(snap.uptimeSeconds).toBeLessThan(30);
     expect(snap.uptimeSeconds).toBeGreaterThanOrEqual(0);
+  });
+
+  it('compacts config prefixes without swallowing /subtitles/:type/:id segments', () => {
+    const stdB64WithSlash = 'eyJsYW5ndWFnZXMiOlsiZW5nIl0sInByb3ZpZGVycyI6WyJ3eXppZSJdfQ/extraSeg';
+    expect(
+      compactRequestPathForLog(
+        `/${stdB64WithSlash}/subtitles/movie/tt31036941/videoHash=5f49751aa6933efb.json`
+      )
+    ).toBe('/<cfg>/subtitles/movie/tt31036941/videoHash=5f49751aa6933efb.json');
+
+    const urlSafeCfg = 'eyJsYW5ndWFnZXMiOlsiZW5nIiwic3BhIl0sInByb3ZpZGVycyI6WyJ3eXppZSJdfQ';
+    expect(
+      compactRequestPathForLog(`/${urlSafeCfg}/subtitles/series/tt0903747:1:3/filename=BB.mkv.json`)
+    ).toBe('/<cfg>/subtitles/series/tt0903747:1:3/filename=BB.mkv.json');
+    expect(compactRequestPathForLog(`/${urlSafeCfg}/widgets.json`)).toBe('/<cfg>/widgets.json');
   });
 });
