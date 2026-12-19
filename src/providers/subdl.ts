@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { RawSubtitleResult, SubtitleQuery } from '../types';
 import { toIso639_1, toIso639_2, toSubdlCode } from '../languages';
-import { searchCache } from '../cache';
+import { SEARCH_COLD_TTL_MS, searchCache } from '../cache';
 import { metrics } from '../metrics';
 import { scoreReleaseMatch } from './releaseScorer';
 
@@ -230,7 +230,12 @@ export async function searchSubdl(
     }
 
     results.sort((a, b) => b.score - a.score);
-    searchCache.set(exactQueryKey, results);
+    searchCache.set(
+      exactQueryKey,
+      results,
+      undefined,
+      results.length > 0 ? SEARCH_COLD_TTL_MS : undefined
+    );
 
     if (results.length > 0) {
       const prev = (searchCache.get(sharedKey) as RawSubtitleResult[] | undefined) || [];
@@ -242,7 +247,7 @@ export async function searchSubdl(
           merged.push(r);
         }
       }
-      searchCache.set(sharedKey, merged);
+      searchCache.set(sharedKey, merged, undefined, SEARCH_COLD_TTL_MS);
     }
 
     return results;

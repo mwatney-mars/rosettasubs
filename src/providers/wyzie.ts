@@ -1,6 +1,6 @@
 import { RawSubtitleResult, SubtitleQuery } from '../types';
 import { parseSubtitleLanguage, toIso639_1, toIso639_2 } from '../languages';
-import { searchCache } from '../cache';
+import { SEARCH_COLD_TTL_MS, searchCache } from '../cache';
 import { metrics } from '../metrics';
 import { scoreReleaseMatch } from './releaseScorer';
 
@@ -107,7 +107,8 @@ const WYZIE_EMPTY_CACHE_TTL_MS = 30 * 60 * 1000;
 const WYZIE_DEPLETED_RECHECK_MS = 5 * 60 * 1000;
 const WYZIE_USAGE_SYNC_DEBOUNCE_MS = 60 * 1000;
 const WYZIE_SEARCH_TIMEOUT_MS = 2500;
-const OSV3_SEARCH_TIMEOUT_MS = 3000;
+const OSV3_SEARCH_TIMEOUT_MS = 1200;
+const OSV3_HASH_DELTA_TIMEOUT_MS = 600;
 const WYZIE_SOFT_RACE_GRACE_MS = 200;
 const MAX_WYZIE_ITEMS_PER_LANG = 15;
 const MAX_OSV3_ITEMS_PER_LANG = 20;
@@ -547,6 +548,53 @@ function compactOsv3Items(list: StremioOsV3Item[]): StremioOsV3Item[] {
   return compacted;
 }
 
+function mergeOsv3Items(
+  hashItems: StremioOsV3Item[],
+  imdbItems: StremioOsV3Item[]
+): StremioOsV3Item[] {
+  if (hashItems.length === 0) return imdbItems;
+  if (imdbItems.length === 0) return hashItems;
+  const seenUrls = new Set<string>();
+  const combined: StremioOsV3Item[] = [];
+  for (const item of [...hashItems, ...imdbItems]) {
+    if (item.url && !seenUrls.has(item.url)) {
+      seenUrls.add(item.url);
+      combined.push(item);
+    }
+  }
+  return combined;
+}
+
+function storeSplitOsv3Cache(
+  baseCacheKey: string,
+  hashCacheKey: string | undefined,
+  rawList: StremioOsV3Item[],
+  cachedBase: StremioOsV3Item[] | undefined
+): StremioOsV3Item[] {
+  const list = compactOsv3Items(rawList);
+  const hashItems = list.filter((item) => item.m === 'h');
+  const imdbItems = list.filter((item) => item.m !== 'h');
+  const emptyTtlMs = 15 * 60 * 1000;
+
+  if (imdbItems.length > 0) {
+    searchCache.set(baseCacheKey, imdbItems, undefined, SEARCH_COLD_TTL_MS);
+  } else if (cachedBase === undefined && rawList.length === 0) {
+    searchCache.set(baseCacheKey, [], emptyTtlMs);
+  }
+
+  if (hashCacheKey) {
+    searchCache.set(
+      hashCacheKey,
+      hashItems,
+      rawList.length > 0 ? undefined : emptyTtlMs,
+      rawList.length > 0 ? SEARCH_COLD_TTL_MS : undefined
+    );
+  }
+
+  const effectiveBase = imdbItems.length > 0 ? imdbItems : cachedBase || [];
+  return hashCacheKey ? mergeOsv3Items(hashItems, effectiveBase) : effectiveBase;
+}
+
 async function searchStremioOsV3(
   query: SubtitleQuery,
   timeoutMs = OSV3_SEARCH_TIMEOUT_MS
@@ -560,11 +608,25 @@ async function searchStremioOsV3(
       ? `${cleanImdb}:${query.season}:${query.episode}`
       : cleanImdb;
 
-  const osv3CacheKey = `osv3-raw:${query.type}:${idPart}:${query.videoHash ?? ''}`;
-  let rawSubs = searchCache.get(osv3CacheKey) as StremioOsV3Item[] | undefined;
+  const baseCacheKey = `osv3-raw:${query.type}:${idPart}:`;
+  const hashCacheKey = query.videoHash
+    ? `osv3-hash:${query.type}:${idPart}:${query.videoHash}`
+    : undefined;
+  const cachedBase = searchCache.get(baseCacheKey) as StremioOsV3Item[] | undefined;
+  const cachedHash = hashCacheKey
+    ? (searchCache.get(hashCacheKey) as StremioOsV3Item[] | undefined)
+    : undefined;
+
+  let rawSubs: StremioOsV3Item[] | undefined;
+  if (!hashCacheKey && cachedBase !== undefined) {
+    rawSubs = cachedBase;
+  } else if (hashCacheKey && cachedHash !== undefined && cachedBase !== undefined) {
+    rawSubs = mergeOsv3Items(cachedHash, cachedBase);
+  }
 
   if (rawSubs === undefined) {
-    let inflight = inFlightOsv3.get(osv3CacheKey);
+    const inflightKey = `${baseCacheKey}${query.videoHash ?? ''}`;
+    let inflight = inFlightOsv3.get(inflightKey);
     if (!inflight) {
       inflight = (async (): Promise<StremioOsV3Item[]> => {
         const extraParts: string[] = [];
@@ -574,19 +636,21 @@ async function searchStremioOsV3(
         }
         if (query.filename) extraParts.push(`filename=${encodeURIComponent(query.filename)}`);
 
-        const path =
+        const reqPath =
           extraParts.length > 0
             ? `/subtitles/${query.type}/${encodeURIComponent(idPart)}/${extraParts.join('&')}.json`
             : `/subtitles/${query.type}/${encodeURIComponent(idPart)}.json`;
 
-        const effectiveTimeout = Math.min(timeoutMs, OSV3_SEARCH_TIMEOUT_MS);
+        const hasBaseFallback = Boolean(hashCacheKey && cachedBase && cachedBase.length > 0);
+        const capMs = hasBaseFallback ? OSV3_HASH_DELTA_TIMEOUT_MS : OSV3_SEARCH_TIMEOUT_MS;
+        const effectiveTimeout = Math.min(timeoutMs, capMs);
         const t0 = Date.now();
         for (let attempt = 0; attempt < 2; attempt++) {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), effectiveTimeout);
           const attemptStart = Date.now();
           try {
-            const res = await fetch(`${STREMIO_OSV3_BASE}${path}`, {
+            const res = await fetch(`${STREMIO_OSV3_BASE}${reqPath}`, {
               headers: {
                 Accept: 'application/json',
                 'User-Agent': 'RosettaSubs/1.0'
@@ -596,33 +660,31 @@ async function searchStremioOsV3(
             if (res.ok) {
               const json = (await res.json()) as { subtitles?: StremioOsV3Item[] };
               const rawList = Array.isArray(json.subtitles) ? json.subtitles : [];
-              const list = compactOsv3Items(rawList);
               metrics.recordProviderCall('osv3', Date.now() - t0, rawList.length, false);
-              searchCache.set(osv3CacheKey, list, list.length > 0 ? undefined : 15 * 60 * 1000);
-              return list;
+              return storeSplitOsv3Cache(baseCacheKey, hashCacheKey, rawList, cachedBase);
             }
-            if (res.status >= 500 && attempt === 0 && Date.now() - attemptStart < 1000) {
+            if (res.status >= 500 && attempt === 0 && Date.now() - attemptStart < 500) {
               await new Promise((r) => setTimeout(r, 150));
               continue;
             }
             metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
-            return [];
+            return hasBaseFallback ? cachedBase! : [];
           } catch {
-            if (attempt === 0 && !controller.signal.aborted && Date.now() - attemptStart < 1000) {
+            if (attempt === 0 && !controller.signal.aborted && Date.now() - attemptStart < 500) {
               await new Promise((r) => setTimeout(r, 150));
               continue;
             }
             metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
-            return [];
+            return hasBaseFallback ? cachedBase! : [];
           } finally {
             clearTimeout(timer);
           }
         }
-        return [];
+        return hasBaseFallback ? cachedBase! : [];
       })();
-      inFlightOsv3.set(osv3CacheKey, inflight);
+      inFlightOsv3.set(inflightKey, inflight);
       void inflight.finally(() => {
-        inFlightOsv3.delete(osv3CacheKey);
+        inFlightOsv3.delete(inflightKey);
       });
     }
     rawSubs = await inflight;
@@ -799,7 +861,8 @@ async function fetchWyzieItems(
             searchCache.set(
               upstreamCacheKey,
               compacted,
-              compacted.length > 0 ? undefined : WYZIE_EMPTY_CACHE_TTL_MS
+              compacted.length > 0 ? undefined : WYZIE_EMPTY_CACHE_TTL_MS,
+              0
             );
             return compacted;
           }
@@ -809,7 +872,7 @@ async function fetchWyzieItems(
               recordWyzieResponseHeaders(res.headers, active.key, false, 0);
             }
             metrics.recordProviderCall('wyzie', Date.now() - t0, 0, false);
-            searchCache.set(upstreamCacheKey, [], WYZIE_EMPTY_CACHE_TTL_MS);
+            searchCache.set(upstreamCacheKey, [], WYZIE_EMPTY_CACHE_TTL_MS, 0);
             return [];
           }
 
@@ -935,31 +998,32 @@ function mergeWyzieAndOsv3(
   return combined;
 }
 
-async function raceWyzieWithGrace(
-  wyziePromise: Promise<RawSubtitleResult[]>,
-  osv3Results: RawSubtitleResult[],
-  onLateWyzieResults?: (merged: RawSubtitleResult[]) => void
+async function racePeerWithGrace(
+  peerPromise: Promise<RawSubtitleResult[]>,
+  winnerResults: RawSubtitleResult[],
+  mergeResults: (winner: RawSubtitleResult[], peer: RawSubtitleResult[]) => RawSubtitleResult[],
+  onLateResults?: (merged: RawSubtitleResult[]) => void
 ): Promise<RawSubtitleResult[]> {
   let graceTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const fastWyzie = await Promise.race<RawSubtitleResult[] | null>([
-      wyziePromise,
+    const fastPeer = await Promise.race<RawSubtitleResult[] | null>([
+      peerPromise,
       new Promise<null>((resolve) => {
         graceTimer = setTimeout(() => resolve(null), WYZIE_SOFT_RACE_GRACE_MS);
         graceTimer.unref?.();
       })
     ]);
-    if (fastWyzie !== null) {
-      return mergeWyzieAndOsv3(fastWyzie, osv3Results);
+    if (fastPeer !== null) {
+      return mergeResults(winnerResults, fastPeer);
     }
-    void wyziePromise
-      .then((lateWyzie) => {
-        if (lateWyzie.length > 0 && onLateWyzieResults) {
-          onLateWyzieResults(mergeWyzieAndOsv3(lateWyzie, osv3Results));
+    void peerPromise
+      .then((latePeer) => {
+        if (latePeer.length > 0 && onLateResults) {
+          onLateResults(mergeResults(winnerResults, latePeer));
         }
       })
       .catch(() => {});
-    return osv3Results;
+    return winnerResults;
   } finally {
     if (graceTimer) clearTimeout(graceTimer);
   }
@@ -968,7 +1032,10 @@ async function raceWyzieWithGrace(
 export async function searchWyzie(
   query: SubtitleQuery,
   timeoutMs = 5000,
-  options?: { onLateWyzieResults?: (merged: RawSubtitleResult[]) => void }
+  options?: {
+    onLateResults?: (merged: RawSubtitleResult[]) => void;
+    onLateWyzieResults?: (merged: RawSubtitleResult[]) => void;
+  }
 ): Promise<RawSubtitleResult[]> {
   if (!query.imdbId || !/^tt\d+$/i.test(query.imdbId.trim())) return [];
 
@@ -984,19 +1051,42 @@ export async function searchWyzie(
         () => [] as RawSubtitleResult[]
       )
     : Promise.resolve([]);
-  const osv3Promise = searchStremioOsV3(query, Math.min(timeoutMs, OSV3_SEARCH_TIMEOUT_MS));
+  const osv3Promise = searchStremioOsV3(query, Math.min(timeoutMs, OSV3_SEARCH_TIMEOUT_MS)).catch(
+    () => [] as RawSubtitleResult[]
+  );
 
-  const osv3Results = await osv3Promise;
   if (!canCallWyzie) {
-    return osv3Results;
+    return osv3Promise;
   }
 
-  // Whenever OSv3 returns any subtitle, cap synchronous wait on Wyzie to 200ms so secondary
-  // requested languages don't stall the response; late Wyzie hits upgrade the cache in background.
-  if (osv3Results.length > 0) {
-    return raceWyzieWithGrace(wyziePromise, osv3Results, options?.onLateWyzieResults);
+  const first = await Promise.race([
+    osv3Promise.then((items) => ({ source: 'osv3' as const, items })),
+    wyziePromise.then((items) => ({ source: 'wyzie' as const, items }))
+  ]);
+
+  const onLateMerged = options?.onLateResults ?? options?.onLateWyzieResults;
+
+  if (first.source === 'osv3') {
+    if (first.items.length > 0) {
+      return racePeerWithGrace(
+        wyziePromise,
+        first.items,
+        (osv3Items, wyzieItems) => mergeWyzieAndOsv3(wyzieItems, osv3Items),
+        onLateMerged
+      );
+    }
+    const wyzieResults = await wyziePromise;
+    return mergeWyzieAndOsv3(wyzieResults, first.items);
   }
 
-  const wyzieResults = await wyziePromise;
-  return mergeWyzieAndOsv3(wyzieResults, osv3Results);
+  if (first.items.length > 0) {
+    return racePeerWithGrace(
+      osv3Promise,
+      first.items,
+      (wyzieItems, osv3Items) => mergeWyzieAndOsv3(wyzieItems, osv3Items),
+      onLateMerged
+    );
+  }
+  const osv3Results = await osv3Promise;
+  return mergeWyzieAndOsv3(first.items, osv3Results);
 }

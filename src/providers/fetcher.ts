@@ -114,7 +114,14 @@ function lookupUrlContextInSearchCache(
   // First pass: find imdbId/season/episode/lang for targetUrl if not already known
   for (const [key, val] of entries) {
     if (!Array.isArray(val)) continue;
-    if (!key.startsWith('osv3-raw:') && !key.startsWith('raw:') && !key.startsWith('subdl-')) continue;
+    if (
+      !key.startsWith('osv3-raw:') &&
+      !key.startsWith('osv3-hash:') &&
+      !key.startsWith('raw:') &&
+      !key.startsWith('subdl-')
+    ) {
+      continue;
+    }
 
     for (const item of val as Array<Record<string, unknown>>) {
       const itemUrl = String(item.downloadUrl || item.url || '');
@@ -133,7 +140,7 @@ function lookupUrlContextInSearchCache(
           if (!imdbId && parts[2]) imdbId = parts[2];
           if (season === undefined && parts[3]) season = Number(parts[3]);
           if (episode === undefined && parts[4]) episode = Number(parts[4]);
-        } else if (key.startsWith('osv3-raw:')) {
+        } else if (key.startsWith('osv3-raw:') || key.startsWith('osv3-hash:')) {
           const parts = key.split(':');
           if (!imdbId && parts[2]) imdbId = parts[2];
           if (parts.length >= 6 && parts[3] && parts[4]) {

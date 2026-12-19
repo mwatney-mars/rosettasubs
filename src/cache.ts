@@ -4,6 +4,15 @@ import crypto from 'crypto';
 import zlib from 'zlib';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import {
+  DiskShardStore,
+  makeTempFilePath,
+  scanAndSweepShardDirectory,
+  writeTempFileExclusive
+} from './diskShardStore';
+
+export const SEARCH_COLD_TTL_MS =
+  Number(process.env.SEARCH_COLD_TTL_MS) || 7 * 24 * 60 * 60 * 1000;
 
 interface CacheEntry<T> {
   value: T;
@@ -99,16 +108,6 @@ const FLUSH_INTERVAL_MS = 30_000;
 const MAX_LOADED_RAW_ITEMS = 60;
 const NDJSON_BATCH_SIZE = 200;
 
-function makeTempFilePath(targetFile: string, seq: number): string {
-  return `${targetFile}.${process.pid}.${seq}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-}
-
-function writeTempFileExclusive(targetFile: string, seq: number, data: Buffer): string {
-  const tmpFile = makeTempFilePath(targetFile, seq);
-  fs.writeFileSync(tmpFile, data, { flag: 'wx', mode: 0o600 });
-  return tmpFile;
-}
-
 export class PersistentSubtitleCache extends TTLCache<string> {
   private readonly diskDir: string | null;
   private readonly indexFile: string | null;
@@ -153,37 +152,9 @@ export class PersistentSubtitleCache extends TTLCache<string> {
 
   private initDiskDirectory(): void {
     if (!this.diskDir) return;
-    try {
-      fs.mkdirSync(this.diskDir, { recursive: true });
-      let files = 0;
-      let bytes = 0;
-      const now = Date.now();
-      const shards = fs.readdirSync(this.diskDir, { withFileTypes: true });
-      for (const shard of shards) {
-        if (!shard.isDirectory()) continue;
-        const shardPath = path.join(this.diskDir, shard.name);
-        const entries = fs.readdirSync(shardPath, { withFileTypes: true });
-        for (const entry of entries) {
-          if (!entry.isFile() || !entry.name.endsWith('.srt.gz')) continue;
-          const fullPath = path.join(shardPath, entry.name);
-          try {
-            const st = fs.statSync(fullPath);
-            if (now - st.mtimeMs > this.diskTtlMs) {
-              fs.unlinkSync(fullPath);
-            } else {
-              files++;
-              bytes += st.size;
-            }
-          } catch {
-            // ignore race condition
-          }
-        }
-      }
-      this.diskFiles = files;
-      this.diskBytes = bytes;
-    } catch {
-      // ignore disk init errors if volume is read-only
-    }
+    const scanned = scanAndSweepShardDirectory(this.diskDir, '.srt.gz', this.diskTtlMs);
+    this.diskFiles = scanned.files;
+    this.diskBytes = scanned.bytes;
   }
 
   private loadRamFromDisk(): void {
@@ -445,14 +416,23 @@ export class PersistentSubtitleCache extends TTLCache<string> {
 
 export class PersistentSearchCache extends TTLCache<unknown> {
   private readonly persistFile: string | null;
+  private readonly coldStore: DiskShardStore<unknown> | null;
+  private readonly diskTtlMs: number;
   private dirty = false;
   private stateVersion = 0;
   private writeSeq = 0;
   private flushingAsync = false;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(defaultTtlMs: number, maxEntries: number, persistFile?: string | null) {
+  constructor(
+    defaultTtlMs: number,
+    maxEntries: number,
+    persistFile?: string | null,
+    diskDir?: string | null,
+    diskTtlMs: number = SEARCH_COLD_TTL_MS
+  ) {
     super(defaultTtlMs, maxEntries);
+    this.diskTtlMs = diskTtlMs;
     const isRenderEdge = Boolean(process.env.REDIRECT_TO_URL || process.env.RENDER === 'true');
     if (persistFile !== undefined) {
       this.persistFile = persistFile;
@@ -461,6 +441,16 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     } else {
       this.persistFile = process.env.SEARCH_CACHE_FILE || '/data/cache/search-cache.json.gz';
     }
+
+    let resolvedDiskDir: string | null;
+    if (diskDir !== undefined) {
+      resolvedDiskDir = diskDir;
+    } else if (persistFile !== undefined || process.env.NODE_ENV === 'test' || isRenderEdge) {
+      resolvedDiskDir = null;
+    } else {
+      resolvedDiskDir = process.env.SEARCH_CACHE_DIR || '/data/cache/search';
+    }
+    this.coldStore = resolvedDiskDir ? new DiskShardStore<unknown>(resolvedDiskDir, diskTtlMs) : null;
 
     if (this.persistFile) {
       this.loadFromDisk();
@@ -471,23 +461,116 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     }
   }
 
-  override get(key: string): unknown {
-    const val = super.get(key);
-    this.dirty = true;
-    this.stateVersion++;
-    return val;
+  private promoteColdHit(key: string, value: unknown, coldExpiresAt: number, now: number): void {
+    if (this.maxEntries <= 0) return;
+    if (this.store.has(key)) {
+      this.store.delete(key);
+    } else if (this.store.size >= this.maxEntries) {
+      this.evictOldestRamEntry(now);
+    }
+    this.store.set(key, {
+      value,
+      expiresAt: Math.min(coldExpiresAt, now + this.defaultTtlMs)
+    });
   }
 
-  override set(key: string, value: unknown, ttlMs: number = this.defaultTtlMs): void {
+  private isTokenlessColdEligibleKey(key: string): boolean {
+    return (
+      key.startsWith('osv3-raw:') ||
+      key.startsWith('osv3-hash:') ||
+      key.startsWith('subdl-shared:') ||
+      key.startsWith('subdl-q:')
+    );
+  }
+
+  private evictOldestRamEntry(now: number): void {
+    const oldestKey = this.store.keys().next().value;
+    if (oldestKey === undefined) return;
+    const oldestEntry = this.store.get(oldestKey);
+    this.store.delete(oldestKey);
+    if (
+      this.coldStore &&
+      oldestEntry &&
+      oldestEntry.expiresAt > now &&
+      this.isTokenlessColdEligibleKey(oldestKey) &&
+      !this.coldStore.hasFileOrPending(oldestKey)
+    ) {
+      this.coldStore.writeEntry(
+        oldestKey,
+        oldestEntry.value,
+        oldestEntry.expiresAt,
+        process.env.NODE_ENV === 'test'
+      );
+    }
+  }
+
+  override get(key: string): unknown {
+    const now = Date.now();
+    const entry = this.store.get(key);
+    if (entry) {
+      if (now <= entry.expiresAt) {
+        this.store.delete(key);
+        this.store.set(key, entry);
+        this.hits++;
+        return entry.value;
+      }
+      this.store.delete(key);
+    }
+
+    if (this.coldStore) {
+      const coldHit = this.coldStore.readEntrySync(key, now);
+      if (coldHit !== undefined) {
+        this.promoteColdHit(key, coldHit.value, coldHit.expiresAt, now);
+        this.hits++;
+        this.dirty = true;
+        this.stateVersion++;
+        return coldHit.value;
+      }
+    }
+
+    this.misses++;
+    return undefined;
+  }
+
+  override set(
+    key: string,
+    value: unknown,
+    ttlMs: number = this.defaultTtlMs,
+    diskTtlMs?: number
+  ): void {
+    const now = Date.now();
+    if (!this.store.has(key) && this.store.size >= this.maxEntries && this.maxEntries > 0) {
+      this.evictOldestRamEntry(now);
+    }
     super.set(key, value, ttlMs);
+    if (this.coldStore && diskTtlMs !== 0) {
+      const effectiveColdTtl =
+        diskTtlMs !== undefined ? Math.min(diskTtlMs, this.diskTtlMs) : Math.min(ttlMs, this.diskTtlMs);
+      if (effectiveColdTtl > 0) {
+        this.coldStore.writeEntry(
+          key,
+          value,
+          now + effectiveColdTtl,
+          process.env.NODE_ENV === 'test'
+        );
+      }
+    }
     this.dirty = true;
     this.stateVersion++;
   }
 
   override clear(): void {
     super.clear();
+    this.coldStore?.clear();
     this.dirty = false;
     this.stateVersion++;
+  }
+
+  override stats(): CacheStats {
+    return {
+      ...super.stats(),
+      ...(this.coldStore ? this.coldStore.stats() : {})
+    };
   }
 
   public dispose(): void {
@@ -651,6 +734,9 @@ export class PersistentSearchCache extends TTLCache<unknown> {
   }
 
   public flushToDisk(sync: boolean = true): void {
+    if (sync && this.coldStore) {
+      this.coldStore.flushPendingSync();
+    }
     if (!this.persistFile || !this.dirty) return;
     const persistFile = this.persistFile;
     if (!sync && this.flushingAsync) return;

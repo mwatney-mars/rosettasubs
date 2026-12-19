@@ -211,14 +211,14 @@ export async function fetchRawSubtitles(
   if (config.providers.includes('wyzie')) {
     tasks.push(
       searchWyzie(query, undefined, {
-        onLateWyzieResults: (lateMerged) => {
+        onLateResults: (lateMerged) => {
           if (settledLists === null) {
             pendingLateWyzie = lateMerged;
             return;
           }
           const upgraded = dedupeAndTrimResults([lateMerged, ...settledLists], requestedSet);
           if (upgraded.length > 0) {
-            searchCache.set(cacheKey, upgraded);
+            searchCache.set(cacheKey, upgraded, undefined, 0);
           }
         }
       })
@@ -280,7 +280,8 @@ export async function fetchRawSubtitles(
     searchCache.set(
       cacheKey,
       trimmed,
-      trimmed.length > 0 ? undefined : EMPTY_RAW_SEARCH_TTL_MS
+      trimmed.length > 0 ? undefined : EMPTY_RAW_SEARCH_TTL_MS,
+      0
     );
     return trimmed;
   })();

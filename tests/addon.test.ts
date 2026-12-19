@@ -289,6 +289,47 @@ describe('TTLCache', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('recovers LRU-evicted search entries from cold disk shards, enforces per-entry disk TTL, and avoids rewriting persistFile on reads', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-search-cold-'));
+    const persistFile = path.join(tmpDir, 'search-cache.json.gz');
+    const coldDir = path.join(tmpDir, 'search-cold');
+    let cache1: PersistentSearchCache | undefined;
+    let cache2: PersistentSearchCache | undefined;
+    try {
+      cache1 = new PersistentSearchCache(60_000, 2, persistFile, coldDir, 60_000);
+      cache1.set('osv3-raw:movie:tt1001:', [{ id: 'osv3-1', lang: 'eng' }], 40, 60_000);
+      cache1.set('wyzie-raw:movie:tt1001:::en', [{ id: 'wyz-1', language: 'en' }], 45);
+      cache1.set('wyzie-ram-only:movie:tt1001', [{ id: 'wyz-ram' }], 60_000, 0);
+      cache1.set('raw:movie:tt1002:::wyzie:eng', [{ id: 'r-2' }], 60_000);
+      cache1.set('raw:movie:tt1003:::wyzie:eng', [{ id: 'r-3' }], 60_000);
+      cache1.flushToDisk(true);
+
+      expect(cache1.stats().size).toBe(2);
+      expect(cache1.stats().diskFiles).toBe(4);
+
+      const mtimeBeforeRead = fs.statSync(persistFile).mtimeMs;
+      await new Promise((r) => setTimeout(r, 15));
+      expect(cache1.get('raw:movie:tt1002:::wyzie:eng')).toEqual([{ id: 'r-2' }]);
+      cache1.flushToDisk(true);
+      expect(fs.statSync(persistFile).mtimeMs).toBe(mtimeBeforeRead);
+
+      // Wait for short 40-45ms RAM/token TTL to expire while 60s cold disk TTL stays alive
+      await new Promise((r) => setTimeout(r, 50));
+
+      cache2 = new PersistentSearchCache(60_000, 2, persistFile, coldDir, 60_000);
+      // Signed-token Wyzie entry (no extended diskTtlMs) must expire cleanly at 45ms
+      expect(cache2.get('wyzie-raw:movie:tt1001:::en')).toBeUndefined();
+      // diskTtlMs=0 entry must never persist to cold disk shards once evicted from RAM
+      expect(cache2.get('wyzie-ram-only:movie:tt1001')).toBeUndefined();
+      // Permanent tokenless OSv3 base entry (60s diskTtlMs) must survive RAM expiry & eviction
+      expect(cache2.get('osv3-raw:movie:tt1001:')).toEqual([{ id: 'osv3-1', lang: 'eng' }]);
+    } finally {
+      cache1?.dispose();
+      cache2?.dispose();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('Subtitle Encoding & Format Normalization', () => {
@@ -2630,5 +2671,193 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     const dualDirect = await request(app).get(`/dual/${dualTok}.srt`);
     expect(dualDirect.status).toBe(200);
     expect(dualDirect.text).not.toContain('rosettasubs.mwatney.com');
+  });
+
+  it('deduplicates OSv3 IMDb base across videoHashes, races fast Wyzie during OSv3 brownouts, and caps OSv3 timeouts below 1.6s', async () => {
+    process.env.WYZIE_API_KEY = 'wyzie-brownout-test-key-0001';
+    searchCache.clear();
+    let osv3Healthy = true;
+
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input);
+        const waitAbortable = (ms: number) =>
+          new Promise<void>((resolve, reject) => {
+            const t = setTimeout(resolve, ms);
+            init?.signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(t);
+                reject(new DOMException('Aborted', 'AbortError'));
+              },
+              { once: true }
+            );
+          });
+
+      if (url === 'https://subs5.strem.io/en/sub/osv3-h1.srt') {
+          return new Response('Dead hash URL', { status: 404 });
+        }
+        if (url === 'https://subs5.strem.io/en/sub/osv3-imdb-base.srt') {
+          return new Response('1\n00:00:01,000 --> 00:00:02,000\nIMDb rescue OK\n', { status: 200 });
+        }
+
+        if (url.includes('tt8888881')) {
+          if (url.includes('opensubtitles-v3.strem.io')) {
+            if (!osv3Healthy) {
+              await waitAbortable(4000);
+            }
+            return new Response(
+              JSON.stringify({
+                subtitles: [
+                  ...(url.includes('videoHash=hashmatch1')
+                    ? [
+                        {
+                          id: 'osv3-h1',
+                          url: 'https://subs5.strem.io/en/sub/osv3-h1.srt',
+                          lang: 'eng',
+                          m: 'h',
+                          movieReleaseName: 'Movie.2026.1080p.WEB-DL'
+                        }
+                      ]
+                    : []),
+                  {
+                    id: 'osv3-imdb-base',
+                    url: 'https://subs5.strem.io/en/sub/osv3-imdb-base.srt',
+                    lang: 'eng',
+                    m: 'i',
+                    movieReleaseName: 'Movie.2026.WEBRip'
+                  }
+                ]
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url.includes('sub.wyzie.io/search')) {
+            return new Response('[]', { status: 404 });
+          }
+        }
+
+        if (url.includes('tt8888882')) {
+          if (url.includes('opensubtitles-v3.strem.io')) {
+            await waitAbortable(650);
+            return new Response(
+              JSON.stringify({
+                subtitles: [
+                  {
+                    id: 'osv3-late-fr',
+                    url: 'https://subs5.strem.io/fr/sub/osv3-late-fr.srt',
+                    lang: 'fre',
+                    m: 'i'
+                  }
+                ]
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (url.includes('sub.wyzie.io/search')) {
+            await waitAbortable(25);
+            return new Response(
+              JSON.stringify([
+                {
+                  id: 'wyz-fast-en',
+                  url: 'https://sub.wyzie.io/c/a/id/wyz-fast-en?format=srt&lang=en&tok=FASTEN',
+                  language: 'en',
+                  format: 'srt',
+                  ai: false
+                }
+              ]),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+        }
+
+        if (url.includes('tt8888883')) {
+          if (url.includes('opensubtitles-v3.strem.io')) {
+            await waitAbortable(5000);
+          }
+          if (url.includes('sub.wyzie.io/search')) {
+            return new Response('[]', { status: 404 });
+          }
+        }
+
+        return new Response('[]', { status: 200 });
+      });
+
+      const app = createApp();
+      const cfgEn = encodeConfig({ languages: ['eng'], providers: ['wyzie'], aiMode: 'off' });
+
+      // 1. Seed IMDb base + hash delta via videoHash=hashmatch1
+      const resSeed = await request(app).get(
+        `/${cfgEn}/subtitles/movie/tt8888881/videoHash=hashmatch1.json`
+      );
+      expect(resSeed.status).toBe(200);
+      expect(resSeed.body.subtitles.length).toBeGreaterThanOrEqual(2);
+
+      const baseEntry = searchCache.get('osv3-raw:movie:tt8888881:') as Array<{ m?: string }>;
+      const hashEntry = searchCache.get('osv3-hash:movie:tt8888881:hashmatch1') as Array<{
+        m?: string;
+      }>;
+      expect(Array.isArray(baseEntry) && baseEntry.length === 1 && baseEntry[0].m !== 'h').toBe(
+        true
+      );
+      expect(Array.isArray(hashEntry) && hashEntry.length === 1 && hashEntry[0].m === 'h').toBe(
+        true
+      );
+
+      // Verify fetcher context lookup resolves imdbId + fallback candidate from osv3-hash: when raw: is evicted
+      for (const [k] of searchCache.entries()) {
+        if (k.startsWith('raw:')) searchCache.set(k, undefined, 1, 0);
+      }
+      const legacyHashOnlyTok = encodeProxyToken({
+        u: 'https://subs5.strem.io/en/sub/osv3-h1.srt',
+        f: 'srt'
+      });
+      const resRescue = await request(app).get(`/sub/${legacyHashOnlyTok}.srt`);
+      expect(resRescue.status).toBe(200);
+      expect(resRescue.text).toContain('IMDb rescue OK');
+
+      // 2. Simulate OSv3 brownout on a brand-new torrent videoHash=otherhash2 -> serves cached IMDb base in <800ms
+      osv3Healthy = false;
+      const tHashMiss = Date.now();
+      const resHashFallback = await request(app).get(
+        `/${cfgEn}/subtitles/movie/tt8888881/videoHash=otherhash2.json`
+      );
+      const elapsedHashFallback = Date.now() - tHashMiss;
+      expect(resHashFallback.status).toBe(200);
+      expect(elapsedHashFallback).toBeLessThan(850);
+      expect(
+        resHashFallback.body.subtitles.some((s: { label: string }) => s.label === 'EN • OSv3')
+      ).toBe(true);
+
+      // 3. Symmetric race: fast Wyzie returns after 200ms grace when OSv3 stalls, then late OSv3 upgrades cache
+      const cfgEnFr = encodeConfig({
+        languages: ['eng', 'fre'],
+        providers: ['wyzie'],
+        aiMode: 'off'
+      });
+      const tSym = Date.now();
+      const resSym1 = await request(app).get(`/${cfgEnFr}/subtitles/movie/tt8888882.json`);
+      const elapsedSym1 = Date.now() - tSym;
+      expect(resSym1.status).toBe(200);
+      expect(elapsedSym1).toBeLessThan(420);
+      expect(resSym1.body.subtitles.some((s: { label: string }) => s.label === 'EN • Wyzie')).toBe(
+        true
+      );
+
+      await new Promise((r) => setTimeout(r, 550));
+      const resSym2 = await request(app).get(`/${cfgEnFr}/subtitles/movie/tt8888882.json`);
+      expect(resSym2.body.subtitles.some((s: { label: string }) => s.label === 'FR • OSv3')).toBe(
+        true
+      );
+
+      // 4. Cold miss during OSv3 brownout + Wyzie 404 aborts OSv3 at ~1.2s (<1.6s, well below 2s alert)
+      const tCold = Date.now();
+      const resCold = await request(app).get(`/${cfgEn}/subtitles/movie/tt8888883.json`);
+      const elapsedCold = Date.now() - tCold;
+      expect(resCold.status).toBe(200);
+      expect(elapsedCold).toBeLessThan(1600);
+    } finally {
+      delete process.env.WYZIE_API_KEY;
+    }
   });
 });
