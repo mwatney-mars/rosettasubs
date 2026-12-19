@@ -685,3 +685,63 @@ export function mergeDualSrt(primarySrt: string, secondarySrt: string): string {
     }))
   );
 }
+
+const RENDER_MIGRATION_BANNER_TEXT =
+  '⚠️ RosettaSubs moved — reinstall from Community Addons\nor https://rosettasubs.mwatney.com (legacy Render URL retiring)';
+
+function msToSrtTime(rawMs: number): string {
+  const totalMs = Math.max(0, Math.round(rawMs));
+  const hours = Math.floor(totalMs / 3600000);
+  const minutes = Math.floor((totalMs % 3600000) / 60000);
+  const seconds = Math.floor((totalMs % 60000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+export function prependRenderMigrationBanner(srtContent: string): string {
+  if (!srtContent.trim() || srtContent.includes('rosettasubs.mwatney.com')) {
+    return srtContent;
+  }
+  const cues = parseSrt(srtContent);
+  if (cues.length === 0) {
+    return serializeSrt([
+      {
+        index: 1,
+        startTime: '00:00:00,500',
+        endTime: '00:00:06,500',
+        text: RENDER_MIGRATION_BANNER_TEXT
+      }
+    ]);
+  }
+
+  const firstStartMs = srtTimeToMs(cues[0].startTime);
+  if (firstStartMs >= 6600) {
+    return serializeSrt([
+      {
+        index: 1,
+        startTime: '00:00:00,500',
+        endTime: '00:00:06,500',
+        text: RENDER_MIGRATION_BANNER_TEXT
+      },
+      ...cues
+    ]);
+  }
+
+  const updatedCues: SrtCue[] = [];
+  if (firstStartMs >= 1500) {
+    updatedCues.push({
+      index: 1,
+      startTime: '00:00:00,200',
+      endTime: msToSrtTime(firstStartMs - 100),
+      text: RENDER_MIGRATION_BANNER_TEXT
+    });
+  }
+  for (let i = 0; i < cues.length; i++) {
+    const cue = cues[i];
+    const shouldPrefix = i === 0 || srtTimeToMs(cue.startTime) < 6000;
+    updatedCues.push(
+      shouldPrefix ? { ...cue, text: `${RENDER_MIGRATION_BANNER_TEXT}\n${cue.text}` } : cue
+    );
+  }
+  return serializeSrt(updatedCues);
+}

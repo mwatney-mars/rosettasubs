@@ -13,7 +13,7 @@ import { LOGO_PNG, LOGO_SVG } from './ui/logo';
 import { getStremioSubtitles, parseStremioSubtitleRequest } from './providers';
 import { canonicalSubtitleCacheUrl, fetchAndNormalizeSubtitle } from './providers/fetcher';
 import { annotateSrtIdioms, transcribeMediaToSrt, translateSrtContent } from './ai/multimodal';
-import { mergeDualSrt } from './subtitleConverter';
+import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
 import { searchCache, subtitleContentCache } from './cache';
 import {
   compactRequestPathForLog,
@@ -621,6 +621,19 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     res.json({ meta: null });
   });
 
+  const sendSubtitleResponse = (
+    req: Request,
+    res: Response,
+    srt: string,
+    directCacheControl: string
+  ) => {
+    const viaRender = req.query.via === 'render';
+    const body = viaRender ? prependRenderMigrationBanner(srt) : srt;
+    res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
+    res.setHeader('Cache-Control', viaRender ? 'public, max-age=3600' : directCacheControl);
+    res.send(body);
+  };
+
   app.get('/sub/:token', async (req: Request, res: Response) => {
     const payload = decodeProxyToken(req.params.token);
     if (!payload || !payload.u) {
@@ -634,9 +647,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       logEvent(
         `[SUB-OK] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} bytes=${Buffer.byteLength(srt, 'utf8')} se=${payload.se ?? '-'} ep=${payload.ep ?? '-'}`
       );
-      res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, immutable');
-      res.send(srt);
+      sendSubtitleResponse(req, res, srt, 'public, max-age=86400, s-maxage=604800, immutable');
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle fetch failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
@@ -658,9 +669,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     const { cached, getOrStartJob } = prepareTranslationJob(payload);
     if (cached) {
       metrics.recordTranslation('cacheHit', 1, false);
-      res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(cached);
+      sendSubtitleResponse(req, res, cached, 'public, max-age=86400');
       return;
     }
 
@@ -670,9 +679,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       logEvent(
         `[TRANSLATE-OK] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} bytes=${Buffer.byteLength(translatedSrt, 'utf8')}`
       );
-      res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(translatedSrt);
+      sendSubtitleResponse(req, res, translatedSrt, 'public, max-age=86400');
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle translation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
@@ -699,9 +706,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     const { cached, getOrStartJob } = prepareDualJob(payload);
     if (cached) {
       metrics.recordTranslation('cacheHit', 1, false);
-      res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(cached);
+      sendSubtitleResponse(req, res, cached, 'public, max-age=86400');
       return;
     }
 
@@ -711,9 +716,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       logEvent(
         `[DUAL-OK] ${payload.primaryLang}+${payload.secondaryLang} bytes=${Buffer.byteLength(merged, 'utf8')}`
       );
-      res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(merged);
+      sendSubtitleResponse(req, res, merged, 'public, max-age=86400');
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Dual subtitle generation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);

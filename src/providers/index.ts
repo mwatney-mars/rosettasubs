@@ -604,6 +604,7 @@ export async function getStremioSubtitles(
       const sub = topMatches[idx];
       const isWyzieDirect = sub.downloadUrl.includes('wyzie.');
       const needsProxy =
+        Boolean(options?.viaRender) ||
         config.proxySubtitles ||
         isWyzieDirect ||
         sub.downloadUrl.startsWith('os://') ||

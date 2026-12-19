@@ -39,7 +39,7 @@ export function buildManifest(
 
   return {
     id: 'org.stremio.rosettasubs',
-    version: '1.1.6',
+    version: '1.1.7',
     name: 'RosettaSubs',
     description,
     logo: `${cleanBase}/logo.svg`,

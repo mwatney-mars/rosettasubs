@@ -450,6 +450,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     const res1 = await request(app).get('/manifest.json');
     expect(res1.status).toBe(200);
     expect(res1.body.id).toBe('org.stremio.rosettasubs');
+    expect(res1.body.version).toBe('1.1.7');
     expect(res1.body.resources).toContain('subtitles');
     expect(res1.body.logo).toContain('/logo.svg');
     expect(res1.body.description).toContain('dual-language immersion tracks');
@@ -2509,5 +2510,125 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     } finally {
       process.env.NODE_ENV = prevEnv;
     }
+  });
+
+  it('forces /sub proxy on via=render and prepends a monotonic migration banner without polluting shared cache', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('sub.wyzie.io') || url.includes('sub.wyzie.ru')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'osv3-plain',
+              url: 'https://subs5.strem.io/en/plain.srt',
+              language: 'en',
+              format: 'srt',
+              encoding: 'UTF-8'
+            }
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url === 'https://subs5.strem.io/en/late-start.srt') {
+        return new Response('1\n00:00:10,000 --> 00:00:12,500\nLate dialogue line\n', {
+          status: 200
+        });
+      }
+      if (url === 'https://subs5.strem.io/en/early-start.srt') {
+        return new Response('1\n00:00:01,000 --> 00:00:04,000\nEarly dialogue line\n', {
+          status: 200
+        });
+      }
+      if (url === 'https://subs5.strem.io/es/early-es.srt') {
+        return new Response('1\n00:00:01,000 --> 00:00:04,000\nLinea temprana\n', {
+          status: 200
+        });
+      }
+      if (url.includes('clients5.google.com/translate_a/t')) {
+        return new Response(JSON.stringify(['Ligne tardive']), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('[]', { status: 200 });
+    });
+
+    const noProxyCfg = encodeConfig({
+      languages: ['eng'],
+      providers: ['wyzie'],
+      aiMode: 'off',
+      proxySubtitles: false
+    });
+
+    const directSearch = await request(app).get(
+      `/${noProxyCfg}/subtitles/movie/tt0133093.json`
+    );
+    expect(directSearch.status).toBe(200);
+    expect(directSearch.body.subtitles[0].url).toBe('https://subs5.strem.io/en/plain.srt');
+
+    const renderSearch = await request(app).get(
+      `/${noProxyCfg}/subtitles/movie/tt0133093.json?via=render`
+    );
+    expect(renderSearch.status).toBe(200);
+    expect(renderSearch.body.subtitles[0].url).toMatch(/\/sub\/.+\.srt\?via=render$/);
+
+    // Late-start SRT: standalone cue 1 (0.5s -> 6.5s) + clean shared cache for direct callers
+    const lateTok = encodeProxyToken({ u: 'https://subs5.strem.io/en/late-start.srt', f: 'srt' });
+    const renderLate = await request(app).get(`/sub/${lateTok}.srt?via=render`);
+    expect(renderLate.status).toBe(200);
+    const lateCues = parseSrt(renderLate.text);
+    expect(lateCues).toHaveLength(2);
+    expect(lateCues[0].startTime).toBe('00:00:00,500');
+    expect(lateCues[0].endTime).toBe('00:00:06,500');
+    expect(lateCues[0].text).toContain('rosettasubs.mwatney.com');
+    expect(lateCues[1].text).toBe('Late dialogue line');
+
+    const directLate = await request(app).get(`/sub/${lateTok}.srt`);
+    expect(directLate.status).toBe(200);
+    expect(directLate.text).not.toContain('rosettasubs.mwatney.com');
+    expect(parseSrt(directLate.text)).toHaveLength(1);
+
+    // Early-start SRT: strictly monotonic non-overlapping timestamps + preserved dialogue
+    const earlyTok = encodeProxyToken({ u: 'https://subs5.strem.io/en/early-start.srt', f: 'srt' });
+    const renderEarly = await request(app).get(`/sub/${earlyTok}.srt?via=render`);
+    expect(renderEarly.status).toBe(200);
+    const earlyCues = parseSrt(renderEarly.text);
+    expect(earlyCues.length).toBeGreaterThanOrEqual(1);
+    expect(renderEarly.text).toContain('rosettasubs.mwatney.com');
+    expect(renderEarly.text).toContain('Early dialogue line');
+    for (let i = 1; i < earlyCues.length; i++) {
+      expect(earlyCues[i].startTime >= earlyCues[i - 1].endTime).toBe(true);
+    }
+
+    // /translate and /dual also inject banner only on via=render without polluting shared cache
+    const trTok = encodeTranslateToken({
+      src: { u: 'https://subs5.strem.io/en/late-start.srt', f: 'srt' },
+      fromLang: 'eng',
+      toLang: 'fre',
+      aiProvider: 'gemini'
+    });
+    const trRender = await request(app).get(`/translate/${trTok}.srt?via=render`);
+    expect(trRender.status).toBe(200);
+    expect(trRender.text).toContain('rosettasubs.mwatney.com');
+    expect(trRender.text).toContain('Ligne tardive');
+
+    const trDirect = await request(app).get(`/translate/${trTok}.srt`);
+    expect(trDirect.status).toBe(200);
+    expect(trDirect.text).not.toContain('rosettasubs.mwatney.com');
+
+    const dualTok = encodeDualToken({
+      primary: { u: 'https://subs5.strem.io/es/early-es.srt', f: 'srt' },
+      secondary: { u: 'https://subs5.strem.io/en/early-start.srt', f: 'srt' },
+      primaryLang: 'spa',
+      secondaryLang: 'eng'
+    });
+    const dualRender = await request(app).get(`/dual/${dualTok}.srt?via=render`);
+    expect(dualRender.status).toBe(200);
+    expect(dualRender.text).toContain('rosettasubs.mwatney.com');
+    expect(dualRender.text).toContain('Linea temprana');
+
+    const dualDirect = await request(app).get(`/dual/${dualTok}.srt`);
+    expect(dualDirect.status).toBe(200);
+    expect(dualDirect.text).not.toContain('rosettasubs.mwatney.com');
   });
 });
