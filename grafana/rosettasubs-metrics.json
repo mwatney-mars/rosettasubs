@@ -1,10 +1,13 @@
 {
-  "title": "RosettaSubs — Plus Product & AI Metrics",
+  "title": "RosettaSubs \u2014 Plus Product & AI Metrics",
   "uid": "rosettasubs-plus-metrics",
   "schemaVersion": 39,
   "version": 1,
   "refresh": "30s",
-  "time": { "from": "now-7d", "to": "now" },
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
   "templating": {
     "list": [
       {
@@ -21,66 +24,167 @@
       "id": 1,
       "title": "Fetch-to-Search Conversion (%)",
       "type": "stat",
-      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
-      "fieldConfig": { "defaults": { "unit": "percent" } },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        }
+      },
       "targets": [
         {
           "expr": "100 * (sum(rosettasubs_playback_events_total{kind=~\"sub_fetch|translate_user|dual_user\"}) / clamp_min(sum(rosettasubs_playback_events_total{kind=\"search\"}), 1))",
-          "legendFormat": "Fetch / Search"
+          "legendFormat": "Fetch / Search",
+          "refId": "A",
+          "instant": true
         }
-      ]
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
     },
     {
       "id": 2,
       "title": "Rolling Retention (D1 / D7 / D30)",
       "type": "stat",
-      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
-      "fieldConfig": { "defaults": { "unit": "percent" } },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        }
+      },
       "targets": [
         {
           "expr": "rosettasubs_retention_rate_percent",
-          "legendFormat": "{{window}}"
+          "legendFormat": "{{window}}",
+          "refId": "A",
+          "instant": true
         }
-      ]
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
     },
     {
       "id": 3,
       "title": "Active Users Today",
       "type": "stat",
-      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
       "targets": [
         {
           "expr": "rosettasubs_active_today_users",
-          "legendFormat": "UTC day"
+          "legendFormat": "UTC day",
+          "refId": "A",
+          "instant": true
         }
-      ]
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
     },
     {
       "id": 4,
       "title": "AI Token Totals (by task)",
       "type": "stat",
-      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
       "targets": [
         {
           "expr": "sum by (task, direction) (rosettasubs_ai_tokens_total)",
-          "legendFormat": "{{task}} ({{direction}})"
+          "legendFormat": "{{task}} ({{direction}})",
+          "refId": "A",
+          "instant": true
         }
-      ]
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
     },
     {
       "id": 5,
       "title": "Playback vs Search & Prewarm Events (rate/min)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
       "targets": [
         {
           "expr": "rate(rosettasubs_playback_events_total[5m]) * 60",
-          "legendFormat": "{{kind}}"
+          "legendFormat": "{{kind}}",
+          "refId": "A"
         }
       ]
     },
@@ -88,16 +192,26 @@
       "id": 6,
       "title": "AI Calls by Task & Origin (user vs prewarm)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
       "targets": [
         {
           "expr": "rate(rosettasubs_ai_calls_total[5m]) * 60",
-          "legendFormat": "{{task}} ({{origin}})"
+          "legendFormat": "{{task}} ({{origin}})",
+          "refId": "A"
         },
         {
           "expr": "rate(rosettasubs_ai_errors_total[5m]) * 60",
-          "legendFormat": "{{task}} errors"
+          "legendFormat": "{{task}} errors",
+          "refId": "B"
         }
       ]
     },
@@ -105,69 +219,157 @@
       "id": 7,
       "title": "Feature Adoption (7d Active Users)",
       "type": "bargauge",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 13
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
       "targets": [
         {
           "expr": "rosettasubs_feature_users{window=\"7d\"}",
-          "legendFormat": "{{feature}}"
+          "legendFormat": "{{feature}}",
+          "refId": "A",
+          "instant": true
         }
-      ]
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "gradient"
+      }
     },
     {
       "id": 8,
       "title": "Translation Engines & Cache Hits",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 13
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
       "targets": [
         {
           "expr": "rate(rosettasubs_translation_engine_total[5m]) * 60",
-          "legendFormat": "{{engine}}"
+          "legendFormat": "{{engine}}",
+          "refId": "A"
         },
         {
           "expr": "rate(rosettasubs_translation_origin_total[5m]) * 60",
-          "legendFormat": "origin={{origin}}"
+          "legendFormat": "origin={{origin}}",
+          "refId": "B"
         }
       ]
     },
     {
       "id": 9,
-      "title": "Language Empty Rate (%) — Translation Demand",
+      "title": "Language Empty Rate (%) \u2014 Translation Demand",
       "type": "bargauge",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 21 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
-      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 21
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        }
+      },
       "targets": [
         {
           "expr": "100 * (rosettasubs_language_provider_empty_total / clamp_min(rosettasubs_language_queries_total, 1))",
-          "legendFormat": "{{lang}}"
+          "legendFormat": "{{lang}}",
+          "refId": "A",
+          "instant": true
         }
-      ]
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "gradient"
+      }
     },
     {
       "id": 10,
       "title": "Played Languages (Served Subtitles)",
       "type": "bargauge",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 21 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 21
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
       "targets": [
         {
           "expr": "rosettasubs_played_languages_total",
-          "legendFormat": "{{lang}}"
+          "legendFormat": "{{lang}}",
+          "refId": "A",
+          "instant": true
         }
-      ]
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "gradient"
+      }
     },
     {
       "id": 11,
       "title": "Per-User Request Quantiles (Daily / Peak / Lifetime)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 29 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 29
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
       "targets": [
         {
           "expr": "rosettasubs_user_requests_quantile",
-          "legendFormat": "{{scope}} q={{quantile}}"
+          "legendFormat": "{{scope}} q={{quantile}}",
+          "refId": "A"
         }
       ]
     },
@@ -175,17 +377,31 @@
       "id": 12,
       "title": "Route & Provider P95 Latency (ms)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 29 },
-      "datasource": { "type": "prometheus", "uid": "${datasource}" },
-      "fieldConfig": { "defaults": { "unit": "ms" } },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 29
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        }
+      },
       "targets": [
         {
           "expr": "rosettasubs_route_latency_p95_ms",
-          "legendFormat": "route={{route}}"
+          "legendFormat": "route={{route}}",
+          "refId": "A"
         },
         {
           "expr": "rosettasubs_provider_latency_p95_ms",
-          "legendFormat": "provider={{provider}}"
+          "legendFormat": "provider={{provider}}",
+          "refId": "B"
         }
       ]
     }
