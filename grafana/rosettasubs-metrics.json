@@ -21,6 +21,114 @@
   },
   "panels": [
     {
+      "id": 13,
+      "title": "Real Unique Users (Downloaded Subs)",
+      "type": "stat",
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "expr": "rosettasubs_unique_downloaders",
+          "legendFormat": "{{window}}",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Downloader Conversion % (of Searchers)",
+      "type": "stat",
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1
+        }
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "expr": "rosettasubs_downloader_conversion_percent",
+          "legendFormat": "{{window}}",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Search-Only Users (No Download)",
+      "type": "stat",
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "expr": "rosettasubs_search_only_users",
+          "legendFormat": "{{window}}",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
       "id": 1,
       "title": "Fetch-to-Search Conversion (%)",
       "type": "stat",
@@ -28,7 +136,7 @@
         "h": 5,
         "w": 6,
         "x": 0,
-        "y": 0
+        "y": 5
       },
       "datasource": {
         "type": "prometheus",
@@ -67,7 +175,7 @@
         "h": 5,
         "w": 6,
         "x": 6,
-        "y": 0
+        "y": 5
       },
       "datasource": {
         "type": "prometheus",
@@ -106,7 +214,7 @@
         "h": 5,
         "w": 6,
         "x": 12,
-        "y": 0
+        "y": 5
       },
       "datasource": {
         "type": "prometheus",
@@ -140,7 +248,7 @@
         "h": 5,
         "w": 6,
         "x": 18,
-        "y": 0
+        "y": 5
       },
       "datasource": {
         "type": "prometheus",
@@ -174,7 +282,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 5
+        "y": 10
       },
       "datasource": {
         "type": "prometheus",
@@ -196,7 +304,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 5
+        "y": 10
       },
       "datasource": {
         "type": "prometheus",
@@ -223,7 +331,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 13
+        "y": 18
       },
       "datasource": {
         "type": "prometheus",
@@ -257,7 +365,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 13
+        "y": 18
       },
       "datasource": {
         "type": "prometheus",
@@ -284,7 +392,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 21
+        "y": 26
       },
       "datasource": {
         "type": "prometheus",
@@ -325,7 +433,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 21
+        "y": 26
       },
       "datasource": {
         "type": "prometheus",
@@ -359,7 +467,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 29
+        "y": 34
       },
       "datasource": {
         "type": "prometheus",
@@ -381,7 +489,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 29
+        "y": 34
       },
       "datasource": {
         "type": "prometheus",

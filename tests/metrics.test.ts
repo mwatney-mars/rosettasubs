@@ -210,6 +210,8 @@ describe('MetricsCollector persistence and eviction', () => {
     collector.recordPlaybackEvent(userReq, 'subFetch', { lang: 'spa' });
     collector.recordPlaybackEvent(userReq, 'translate', { cacheHit: true, lang: 'jpn', origin: 'user' });
     collector.recordPlaybackEvent(userReq, 'dual', { cacheHit: true, lang: 'jpn+eng', origin: 'user' });
+    const searchOnlyReq = makeReq('203.0.113.11', '/cfg/subtitles/movie/tt0111161.json');
+    collector.recordPlaybackEvent(searchOnlyReq, 'search');
     collector.recordPlaybackEvent(null, 'translate', { origin: 'prewarm' });
     collector.recordPlaybackEvent(null, 'dual', { origin: 'prewarm' });
     collector.recordTranslation('cacheHit', 1, false, 'user');
@@ -264,10 +266,21 @@ describe('MetricsCollector persistence and eviction', () => {
       uniqueConfigs: 1,
       usersWithSubFetch: 1,
       usersWithTranslate: 1,
-      usersWithDual: 1
+      usersWithDual: 1,
+      uniqueDownloaders: 1,
+      usersSubOnly: 0,
+      usersMultiDownload: 1,
+      usersSearchOnly: 1
+    });
+    expect(snap.downloaders.active7d).toEqual({
+      unique: 1,
+      subOnly: 0,
+      multiDownload: 1,
+      searchOnly: 1,
+      conversionPercent: 50
     });
     expect(snap.playback).toEqual({
-      searches: 1,
+      searches: 2,
       subFetches: 1,
       translateUserHits: 1,
       translateCacheHits: 1,
@@ -308,6 +321,10 @@ describe('MetricsCollector persistence and eviction', () => {
     expect(prom).toContain('rosettasubs_translation_engine_total{engine="dualCacheHit"} 1');
     expect(prom).toContain('rosettasubs_translation_origin_total{origin="prewarm"} 1');
     expect(prom).toContain('rosettasubs_feature_users{window="7d",feature="dual"} 1');
+    expect(prom).toContain('rosettasubs_feature_users{window="7d",feature="unique_downloaders"} 1');
+    expect(prom).toContain('rosettasubs_unique_downloaders{window="7d"} 1');
+    expect(prom).toContain('rosettasubs_search_only_users{window="7d"} 1');
+    expect(prom).toContain('rosettasubs_downloader_conversion_percent{window="7d"} 50');
     expect(prom).toContain('rosettasubs_retention_rate_percent{window="d1"}');
     expect(prom).toContain('rosettasubs_user_requests_quantile{scope="daily",quantile="0.95"}');
   });

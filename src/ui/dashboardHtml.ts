@@ -1003,7 +1003,9 @@ export function renderDashboardPage(): string {
             ['AI fallback / always / off', (f7.aiFallback || 0) + ' / ' + (f7.aiAlways || 0) + ' / ' + (f7.aiOff || 0)],
             ['BYOK AI / OS / SubDL', (f7.hasByokAi || 0) + ' / ' + (f7.hasOsKey || 0) + ' / ' + (f7.hasSubdlKey || 0)],
             ['Proxy disabled', pair('proxyOff')],
-            ['Users w/ sub / tr / dual', (f7.usersWithSubFetch || 0) + ' / ' + (f7.usersWithTranslate || 0) + ' / ' + (f7.usersWithDual || 0)]
+            ['Users w/ sub / tr / dual', (f7.usersWithSubFetch || 0) + ' / ' + (f7.usersWithTranslate || 0) + ' / ' + (f7.usersWithDual || 0)],
+            ['Real unique downloaders', d.downloaders ? ((d.downloaders.active24h?.unique || 0).toLocaleString() + ' <span class="meta-status">24h • ' + (d.downloaders.active7d?.unique || 0).toLocaleString() + ' 7d (' + (d.downloaders.active7d?.conversionPercent || 0) + '%)</span>') : pair('uniqueDownloaders')],
+            ['Multi-dl / search-only (7d)', d.downloaders ? ((d.downloaders.active7d?.multiDownload || 0).toLocaleString() + ' / ' + (d.downloaders.active7d?.searchOnly || 0).toLocaleString()) : (f7.usersMultiDownload || 0) + ' / ' + (f7.usersSearchOnly || 0)]
           ].map(([label, val]) => '<div class="rank-row"><span>' + label + '</span><strong>' + val + '</strong></div>').join('');
         }
 

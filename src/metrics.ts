@@ -1149,8 +1149,13 @@ export class MetricsCollector {
       proxyOff: 0,
       usersWithSubFetch: 0,
       usersWithTranslate: 0,
-      usersWithDual: 0
+      usersWithDual: 0,
+      uniqueDownloaders: 0,
+      usersSubOnly: 0,
+      usersMultiDownload: 0,
+      usersSearchOnly: 0
     });
+    const features24h = createFeatureCounts();
     const features7d = createFeatureCounts();
     const featuresTotal = createFeatureCounts();
     const uniqueConfigs7d = new Set<string>();
@@ -1191,14 +1196,26 @@ export class MetricsCollector {
       if ((u.subFetchCount || 0) > 0) target.usersWithSubFetch++;
       if ((u.translateFetchCount || 0) > 0) target.usersWithTranslate++;
       if ((u.dualFetchCount || 0) > 0) target.usersWithDual++;
+      const subC = u.subFetchCount || 0;
+      const trC = u.translateFetchCount || 0;
+      const dualC = u.dualFetchCount || 0;
+      const totalDl = subC + trC + dualC;
+      if (totalDl > 0) {
+        target.uniqueDownloaders++;
+        if (subC > 0 && trC === 0 && dualC === 0) target.usersSubOnly++;
+        if (totalDl >= 2) target.usersMultiDownload++;
+      } else if ((u.searchCount || 0) > 0) {
+        target.usersSearchOnly++;
+      }
     };
 
     for (const u of this.users.values()) {
       const age = now - u.lastSeen;
+      const is24h = age <= DAY_MS;
       const is7d = age <= 7 * DAY_MS;
       if (age <= 5 * 60_000) active5m++;
       if (age <= 60 * 60_000) active1h++;
-      if (age <= DAY_MS) {
+      if (is24h) {
         active24h++;
         if (u.viaRender) renderUsers24h++;
       }
@@ -1208,6 +1225,9 @@ export class MetricsCollector {
 
       tallyFeatures(featuresTotal, u);
       if (u.configHash) uniqueConfigsTotal.add(u.configHash);
+      if (is24h) {
+        tallyFeatures(features24h, u);
+      }
       if (is7d) {
         tallyFeatures(features7d, u);
         if (u.configHash) uniqueConfigs7d.add(u.configHash);
@@ -1272,6 +1292,13 @@ export class MetricsCollector {
 
     const ratePct = (num: number, den: number) =>
       den > 0 ? Math.round((num / den) * 1000) / 10 : 0;
+    const summarizeDownloaders = (f: ReturnType<typeof createFeatureCounts>) => ({
+      unique: f.uniqueDownloaders,
+      subOnly: f.usersSubOnly,
+      multiDownload: f.usersMultiDownload,
+      searchOnly: f.usersSearchOnly,
+      conversionPercent: ratePct(f.uniqueDownloaders, f.uniqueDownloaders + f.usersSearchOnly)
+    });
 
     return {
       active5m,
@@ -1281,6 +1308,11 @@ export class MetricsCollector {
       renderUsers24h,
       renderUsersTotal,
       countryCounts,
+      downloaders: {
+        active24h: summarizeDownloaders(features24h),
+        active7d: summarizeDownloaders(features7d),
+        total: summarizeDownloaders(featuresTotal)
+      },
       features: {
         active7d: { ...features7d, uniqueConfigs: uniqueConfigs7d.size },
         total: { ...featuresTotal, uniqueConfigs: uniqueConfigsTotal.size }
@@ -1414,11 +1446,32 @@ export class MetricsCollector {
       ['unique_configs', 'uniqueConfigs'],
       ['users_with_sub_fetch', 'usersWithSubFetch'],
       ['users_with_translate', 'usersWithTranslate'],
-      ['users_with_dual', 'usersWithDual']
+      ['users_with_dual', 'usersWithDual'],
+      ['unique_downloaders', 'uniqueDownloaders'],
+      ['users_sub_only', 'usersSubOnly'],
+      ['users_multi_download', 'usersMultiDownload'],
+      ['users_search_only', 'usersSearchOnly']
     ];
     for (const [label, key] of featureKeys) {
       lines.push(`rosettasubs_feature_users{window="7d",feature="${label}"} ${product.features.active7d[key]}`);
       lines.push(`rosettasubs_feature_users{window="total",feature="${label}"} ${product.features.total[key]}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_unique_downloaders Deduplicated unique users who downloaded at least one subtitle.',
+      '# TYPE rosettasubs_unique_downloaders gauge',
+      '# HELP rosettasubs_search_only_users Unique users who searched subtitles without downloading one.',
+      '# TYPE rosettasubs_search_only_users gauge',
+      '# HELP rosettasubs_downloader_conversion_percent Percent of searching users who downloaded at least one subtitle.',
+      '# TYPE rosettasubs_downloader_conversion_percent gauge'
+    );
+    for (const [win, b] of [
+      ['24h', product.downloaders.active24h],
+      ['7d', product.downloaders.active7d],
+      ['total', product.downloaders.total]
+    ] as const) {
+      lines.push(`rosettasubs_unique_downloaders{window="${win}"} ${b.unique}`);
+      lines.push(`rosettasubs_search_only_users{window="${win}"} ${b.searchOnly}`);
+      lines.push(`rosettasubs_downloader_conversion_percent{window="${win}"} ${b.conversionPercent}`);
     }
     lines.push(
       '# HELP rosettasubs_retention_rate_percent Rolling on-or-after user retention percentage.',
@@ -1488,6 +1541,7 @@ export class MetricsCollector {
       renderUsers24h,
       renderUsersTotal,
       countryCounts,
+      downloaders,
       features,
       retention,
       usageQuantiles,
@@ -1598,6 +1652,7 @@ export class MetricsCollector {
       translationByOrigin: this.translationByOrigin,
       aiUsage: this.aiUsage,
       playback: this.playback,
+      downloaders,
       features,
       retention,
       usageQuantiles,
