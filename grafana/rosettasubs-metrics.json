@@ -1,477 +1,704 @@
 {
-  "title": "RosettaSubs \u2014 Plus Product & AI Metrics",
-  "uid": "rosettasubs-plus-metrics",
-  "schemaVersion": 39,
-  "version": 1,
-  "refresh": "30s",
-  "time": {
-    "from": "now-7d",
-    "to": "now"
-  },
-  "templating": {
+  "__inputs": [],
+  "__requires": [
+    { "type": "grafana", "id": "grafana", "name": "Grafana", "version": "10.0.0" },
+    { "type": "datasource", "id": "prometheus", "name": "Prometheus", "version": "1.0.0" }
+  ],
+  "annotations": {
     "list": [
       {
-        "name": "datasource",
-        "type": "datasource",
-        "query": "prometheus",
-        "current": {},
-        "hide": 0
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
       }
     ]
   },
+  "description": "RosettaSubs real-time operational, geography, reliability, AI, and product dashboard (Prometheus). High-cardinality forensic queries live in /data/logs/access-*.jsonl.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
   "panels": [
     {
-      "id": 13,
-      "title": "Real Unique Users (Downloaded Subs)",
-      "type": "stat",
-      "gridPos": {
-        "h": 5,
-        "w": 8,
-        "x": 0,
-        "y": 0
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "expr": "rosettasubs_unique_downloaders",
-          "legendFormat": "{{window}}",
-          "instant": true,
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "id": 14,
-      "title": "Downloader Conversion % (of Searchers)",
-      "type": "stat",
-      "gridPos": {
-        "h": 5,
-        "w": 8,
-        "x": 8,
-        "y": 0
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "decimals": 1
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "expr": "rosettasubs_downloader_conversion_percent",
-          "legendFormat": "{{window}}",
-          "instant": true,
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "id": 15,
-      "title": "Search-Only Users (No Download)",
-      "type": "stat",
-      "gridPos": {
-        "h": 5,
-        "w": 8,
-        "x": 16,
-        "y": 0
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "expr": "rosettasubs_search_only_users",
-          "legendFormat": "{{window}}",
-          "instant": true,
-          "refId": "A"
-        }
-      ]
+      "id": 100,
+      "type": "row",
+      "title": "Overview — Executive KPIs",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "panels": []
     },
     {
       "id": 1,
-      "title": "Fetch-to-Search Conversion (%)",
+      "title": "Active Users Today",
+      "description": "Unique client hashes active during the current UTC day (higher = more reach).",
       "type": "stat",
-      "gridPos": {
-        "h": 5,
-        "w": 6,
-        "x": 0,
-        "y": 5
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
-        }
+          "unit": "short",
+          "noValue": "0",
+          "color": { "mode": "fixed", "fixedColor": "#5794F2" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "value"
+      },
+      "targets": [
+        { "expr": "rosettasubs_active_today_users", "legendFormat": "UTC day", "refId": "A" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Unique Downloaders (7d)",
+      "description": "Deduplicated users who actually downloaded >=1 subtitle in the last 7 days (excludes search-only polling).",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "color": { "mode": "fixed", "fixedColor": "#73BF69" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "value"
+      },
+      "targets": [
+        { "expr": "rosettasubs_unique_downloaders{window=\"7d\"}", "legendFormat": "7d", "refId": "A" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Downloader Conv. (7d)",
+      "description": "Percent of searching users who downloaded >=1 subtitle (higher is better; <20% red, 20–40% amber, >=40% green).",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "noValue": "0%",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#E02F44", "value": null },
+              { "color": "#FF9830", "value": 20 },
+              { "color": "#73BF69", "value": 40 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "value"
+      },
+      "targets": [
+        { "expr": "rosettasubs_downloader_conversion_percent{window=\"7d\"}", "legendFormat": "7d", "refId": "A" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Search-Only Users (7d)",
+      "description": "Users who queried /subtitles/ in the last 7 days without downloading any subtitle (lower relative to downloaders is better).",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "color": { "mode": "fixed", "fixedColor": "#FF9830" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "value"
+      },
+      "targets": [
+        { "expr": "rosettasubs_search_only_users{window=\"7d\"}", "legendFormat": "7d", "refId": "A" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Fetch / Search Ratio",
+      "description": "User playback fetches (sub + translate + dual) divided by total subtitle searches (cumulative).",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "noValue": "0%",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#E02F44", "value": null },
+              { "color": "#FF9830", "value": 15 },
+              { "color": "#73BF69", "value": 30 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "value"
       },
       "targets": [
         {
           "expr": "100 * (sum(rosettasubs_playback_events_total{kind=~\"sub_fetch|translate_user|dual_user\"}) / clamp_min(sum(rosettasubs_playback_events_total{kind=\"search\"}), 1))",
-          "legendFormat": "Fetch / Search",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none"
-      }
-    },
-    {
-      "id": 2,
-      "title": "Rolling Retention (D1 / D7 / D30)",
-      "type": "stat",
-      "gridPos": {
-        "h": 5,
-        "w": 6,
-        "x": 6,
-        "y": 5
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent"
-        }
-      },
-      "targets": [
-        {
-          "expr": "rosettasubs_retention_rate_percent",
-          "legendFormat": "{{window}}",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none"
-      }
-    },
-    {
-      "id": 3,
-      "title": "Active Users Today",
-      "type": "stat",
-      "gridPos": {
-        "h": 5,
-        "w": 6,
-        "x": 12,
-        "y": 5
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "targets": [
-        {
-          "expr": "rosettasubs_active_today_users",
-          "legendFormat": "UTC day",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none"
-      }
-    },
-    {
-      "id": 4,
-      "title": "AI Token Totals (by task)",
-      "type": "stat",
-      "gridPos": {
-        "h": 5,
-        "w": 6,
-        "x": 18,
-        "y": 5
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "targets": [
-        {
-          "expr": "sum by (task, direction) (rosettasubs_ai_tokens_total)",
-          "legendFormat": "{{task}} ({{direction}})",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none"
-      }
-    },
-    {
-      "id": 5,
-      "title": "Playback vs Search & Prewarm Events (rate/min)",
-      "type": "timeseries",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 10
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "targets": [
-        {
-          "expr": "rate(rosettasubs_playback_events_total[5m]) * 60",
-          "legendFormat": "{{kind}}",
+          "legendFormat": "Ratio",
+          "instant": true,
           "refId": "A"
         }
       ]
     },
     {
       "id": 6,
-      "title": "AI Calls by Task & Origin (user vs prewarm)",
-      "type": "timeseries",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 10
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "targets": [
-        {
-          "expr": "rate(rosettasubs_ai_calls_total[5m]) * 60",
-          "legendFormat": "{{task}} ({{origin}})",
-          "refId": "A"
-        },
-        {
-          "expr": "rate(rosettasubs_ai_errors_total[5m]) * 60",
-          "legendFormat": "{{task}} errors",
-          "refId": "B"
-        }
-      ]
-    },
-    {
-      "id": 7,
-      "title": "Feature Adoption (7d Active Users)",
-      "type": "bargauge",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 18
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "targets": [
-        {
-          "expr": "rosettasubs_feature_users{window=\"7d\"}",
-          "legendFormat": "{{feature}}",
-          "refId": "A",
-          "instant": true
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "horizontal",
-        "displayMode": "gradient"
-      }
-    },
-    {
-      "id": 8,
-      "title": "Translation Engines & Cache Hits",
-      "type": "timeseries",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 18
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "targets": [
-        {
-          "expr": "rate(rosettasubs_translation_engine_total[5m]) * 60",
-          "legendFormat": "{{engine}}",
-          "refId": "A"
-        },
-        {
-          "expr": "rate(rosettasubs_translation_origin_total[5m]) * 60",
-          "legendFormat": "origin={{origin}}",
-          "refId": "B"
-        }
-      ]
-    },
-    {
-      "id": 9,
-      "title": "Language Empty Rate (%) \u2014 Translation Demand",
-      "type": "bargauge",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 26
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
+      "title": "Rolling Retention",
+      "description": "On-or-after retention across eligible users for D1, D7, and D30 windows.",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
+          "decimals": 1,
+          "noValue": "0%",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#E02F44", "value": null },
+              { "color": "#FF9830", "value": 20 },
+              { "color": "#73BF69", "value": 35 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        { "expr": "rosettasubs_retention_rate_percent", "legendFormat": "{{window}}", "instant": true, "refId": "A" }
+      ]
+    },
+
+    {
+      "id": 101,
+      "type": "row",
+      "title": "Geography & Peak Analysis",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "panels": []
+    },
+    {
+      "id": 7,
+      "title": "Active Users by Country (1h Snapshot)",
+      "description": "Top 15 countries plus OTHER rollup in the trailing 1h window. Use alongside the stacked chart to explain daily peaks (e.g. 22:30 CET).",
+      "type": "bargauge",
+      "gridPos": { "h": 8, "w": 9, "x": 0, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
           "min": 0,
-          "max": 100
-        }
+          "noValue": "0",
+          "color": { "mode": "fixed", "fixedColor": "#5794F2" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "OTHER" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#8E8E93" } }]
+          }
+        ]
+      },
+      "options": {
+        "displayMode": "basic",
+        "minVizHeight": 10,
+        "minVizWidth": 0,
+        "namePlacement": "left",
+        "orientation": "horizontal",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showUnfilled": true,
+        "valueMode": "text"
       },
       "targets": [
         {
-          "expr": "100 * (rosettasubs_language_provider_empty_total / clamp_min(rosettasubs_language_queries_total, 1))",
-          "legendFormat": "{{lang}}",
-          "refId": "A",
-          "instant": true
+          "expr": "sort_desc(rosettasubs_users_by_country{window=\"1h\"})",
+          "legendFormat": "{{country}}",
+          "instant": true,
+          "refId": "A"
         }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Active Users by Country Over Time (1h Rolling, Stacked)",
+      "description": "Stacked hourly active users by country (top 15 + OTHER) to isolate timezone overlap driving daily peaks.",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 15, "x": 9, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "fillOpacity": 35,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": { "mode": "normal", "group": "A" }
+          }
         },
-        "orientation": "horizontal",
-        "displayMode": "gradient"
-      }
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "OTHER" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#6E6E73" } }]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right", "showLegend": true, "calcs": ["lastNotNull", "max"], "sortBy": "Max", "sortDesc": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "expr": "rosettasubs_users_by_country{window=\"1h\"}",
+          "legendFormat": "{{country}}",
+          "refId": "A"
+        }
+      ]
+    },
+
+    {
+      "id": 102,
+      "type": "row",
+      "title": "Traffic & Latency",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "title": "Playback vs Search & Prewarm (/min)",
+      "description": "Event rate per minute over $rate_window. Healthy traffic shows sub_fetch/translate_user/dual_user tracking search.",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 15 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "search" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#5794F2" } }] },
+          { "matcher": { "id": "byName", "options": "sub_fetch" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#73BF69" } }] },
+          { "matcher": { "id": "byName", "options": "translate_user" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#37B5C0" } }] },
+          { "matcher": { "id": "byName", "options": "dual_user" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#B877D9" } }] },
+          {
+            "matcher": { "id": "byRegexp", "options": "^prewarm_" },
+            "properties": [
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "#FF9830" } },
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [6, 4] } }
+            ]
+          },
+          {
+            "matcher": { "id": "byRegexp", "options": "_cache_hit$" },
+            "properties": [
+              { "id": "custom.lineStyle", "value": { "fill": "dot", "dash": [2, 3] } },
+              { "id": "custom.lineWidth", "value": 1 }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "mean", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "expr": "rate(rosettasubs_playback_events_total[$rate_window]) * 60",
+          "legendFormat": "{{kind}}",
+          "refId": "A"
+        }
+      ]
     },
     {
       "id": 10,
-      "title": "Played Languages (Served Subtitles)",
-      "type": "bargauge",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 26
+      "title": "Route P95 Latency (ms)",
+      "description": "Rolling P95 response time across HTTP routes (lower is better; dashed line = 1000 ms budget reference).",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 23 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "thresholdsStyle": { "mode": "dashed" }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "transparent", "value": null },
+              { "color": "#FF9830", "value": 1000 },
+              { "color": "#E02F44", "value": 2500 }
+            ]
+          }
+        },
+        "overrides": []
       },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
       },
       "targets": [
         {
-          "expr": "rosettasubs_played_languages_total",
-          "legendFormat": "{{lang}}",
-          "refId": "A",
-          "instant": true
+          "expr": "rosettasubs_route_latency_p95_ms",
+          "legendFormat": "{{route}}",
+          "refId": "A"
         }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "orientation": "horizontal",
-        "displayMode": "gradient"
-      }
+      ]
     },
     {
       "id": 11,
-      "title": "Per-User Request Quantiles (Daily / Peak / Lifetime)",
+      "title": "Upstream Provider P95 Latency (ms)",
+      "description": "Rolling P95 upstream call duration per subtitle provider (separated from routes to avoid mixing scales).",
       "type": "timeseries",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 34
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 23 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "thresholdsStyle": { "mode": "dashed" }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "transparent", "value": null },
+              { "color": "#FF9830", "value": 1500 },
+              { "color": "#E02F44", "value": 3000 }
+            ]
+          }
+        },
+        "overrides": []
       },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "expr": "rosettasubs_provider_latency_p95_ms",
+          "legendFormat": "{{provider}}",
+          "refId": "A"
+        }
+      ]
+    },
+
+    {
+      "id": 103,
+      "type": "row",
+      "title": "Reliability & Pipelines",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 31 },
+      "panels": []
+    },
+    {
+      "id": 12,
+      "title": "Provider Errors by Reason (/min)",
+      "description": "Upstream error rate grouped by provider and reason (timeout, rate_limit, auth, http_4xx, http_5xx, network). Lower = healthier.",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 32 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "0",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 65,
+            "stacking": { "mode": "normal", "group": "A" },
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          { "matcher": { "id": "byRegexp", "options": "timeout" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#FF9830" } }] },
+          { "matcher": { "id": "byRegexp", "options": "rate_limit" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#F2CC0C" } }] },
+          { "matcher": { "id": "byRegexp", "options": "http_5xx|auth|network" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#E02F44" } }] }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "expr": "rate(rosettasubs_provider_errors_by_reason_total[$rate_window]) * 60",
+          "legendFormat": "{{provider}} · {{reason}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Structured Access Log Pipeline (/min)",
+      "description": "JSONL persistence throughput. Any sustained dropped or write_errors indicates disk cap hit, backpressure, or I/O failure.",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 32 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "0",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "written" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#73BF69" } }] },
+          { "matcher": { "id": "byName", "options": "dropped" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#FF9830" } }] },
+          { "matcher": { "id": "byName", "options": "write_errors" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#E02F44" } }] }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        { "expr": "rate(rosettasubs_access_log_written_total[$rate_window]) * 60", "legendFormat": "written", "refId": "A" },
+        { "expr": "rate(rosettasubs_access_log_dropped_total[$rate_window]) * 60", "legendFormat": "dropped", "refId": "B" },
+        { "expr": "rate(rosettasubs_access_log_write_errors_total[$rate_window]) * 60", "legendFormat": "write_errors", "refId": "C" }
+      ]
+    },
+
+    {
+      "id": 104,
+      "type": "row",
+      "title": "AI, Translations & Usage Depth",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 39 },
+      "panels": []
+    },
+    {
+      "id": 14,
+      "title": "AI Calls & Errors by Task (/min)",
+      "description": "User-triggered (solid) vs prewarm (dashed) AI calls and errors (red) per task.",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 40 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": "\\(prewarm\\)$" },
+            "properties": [{ "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [5, 4] } }]
+          },
+          {
+            "matcher": { "id": "byRegexp", "options": "errors$" },
+            "properties": [
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "#E02F44" } },
+              { "id": "custom.fillOpacity", "value": 25 }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        { "expr": "rate(rosettasubs_ai_calls_total[$rate_window]) * 60", "legendFormat": "{{task}} ({{origin}})", "refId": "A" },
+        { "expr": "rate(rosettasubs_ai_errors_total[$rate_window]) * 60", "legendFormat": "{{task}} errors", "refId": "B" }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Translation Engines & Cache Hits (/min)",
+      "description": "Translation executions and cache hits per minute. Higher cacheHit/dualCacheHit share reduces latency and AI cost.",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 40 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "cacheHit" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#73BF69" } }] },
+          { "matcher": { "id": "byName", "options": "dualCacheHit" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#37B5C0" } }] },
+          { "matcher": { "id": "byName", "options": "quotaFallback" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#E02F44" } }] },
+          {
+            "matcher": { "id": "byRegexp", "options": "^origin=" },
+            "properties": [{ "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [5, 4] } }]
+          }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        { "expr": "rate(rosettasubs_translation_engine_total[$rate_window]) * 60", "legendFormat": "{{engine}}", "refId": "A" },
+        { "expr": "rate(rosettasubs_translation_origin_total[$rate_window]) * 60", "legendFormat": "origin={{origin}}", "refId": "B" }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "Cumulative AI Token Totals",
+      "description": "Total input and output tokens recorded per AI task.",
+      "type": "bargauge",
+      "gridPos": { "h": 6, "w": 10, "x": 0, "y": 48 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "0",
+          "color": { "mode": "fixed", "fixedColor": "#B877D9" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal",
+        "namePlacement": "left",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showUnfilled": true,
+        "valueMode": "text"
+      },
+      "targets": [
+        {
+          "expr": "sort_desc(sum by (task, direction) (rosettasubs_ai_tokens_total))",
+          "legendFormat": "{{task}} ({{direction}})",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "title": "Per-User Request Quantiles (Daily / Peak / Lifetime)",
+      "description": "Distribution of request counts per user. Watch q=0.99 and max for heavy scrapers or runaway clients.",
+      "type": "timeseries",
+      "gridPos": { "h": 6, "w": 14, "x": 10, "y": 48 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 1.5,
+            "fillOpacity": 5,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          { "matcher": { "id": "byRegexp", "options": "q=max$" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#E02F44" } }] },
+          { "matcher": { "id": "byRegexp", "options": "q=0\\.99$" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#FF9830" } }] },
+          { "matcher": { "id": "byRegexp", "options": "q=0\\.5$" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#73BF69" } }] }
+        ]
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "right", "showLegend": true, "calcs": ["lastNotNull"] },
+        "tooltip": { "mode": "multi", "sort": "desc" }
       },
       "targets": [
         {
@@ -481,37 +708,218 @@
         }
       ]
     },
+
     {
-      "id": 12,
-      "title": "Route & Provider P95 Latency (ms)",
-      "type": "timeseries",
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 34
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
+      "id": 105,
+      "type": "row",
+      "title": "Languages & Feature Adoption",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 54 },
+      "panels": []
+    },
+    {
+      "id": 18,
+      "title": "Language Empty Rate (%)",
+      "description": "Share of searches returning zero upstream provider results (signals AI translation demand). <20% green, 20–50% amber, >=50% red.",
+      "type": "bargauge",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 55 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "fieldConfig": {
         "defaults": {
-          "unit": "ms"
-        }
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#73BF69", "value": null },
+              { "color": "#FF9830", "value": 20 },
+              { "color": "#E02F44", "value": 50 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "namePlacement": "left",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showUnfilled": true,
+        "valueMode": "color"
       },
       "targets": [
         {
-          "expr": "rosettasubs_route_latency_p95_ms",
-          "legendFormat": "route={{route}}",
+          "expr": "sort_desc(100 * (rosettasubs_language_provider_empty_total / clamp_min(rosettasubs_language_queries_total, 1)))",
+          "legendFormat": "{{lang}}",
+          "instant": true,
           "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "Played Languages (Served)",
+      "description": "Cumulative subtitle requests actually served per language or dual-language pair.",
+      "type": "bargauge",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 55 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "0",
+          "color": { "mode": "fixed", "fixedColor": "#5794F2" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal",
+        "namePlacement": "left",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showUnfilled": true,
+        "valueMode": "text"
+      },
+      "targets": [
+        {
+          "expr": "sort_desc(rosettasubs_played_languages_total)",
+          "legendFormat": "{{lang}}",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "title": "Feature Adoption (7d Active Users)",
+      "description": "Unique 7d users with each feature enabled or exercised.",
+      "type": "bargauge",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 55 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "0",
+          "color": { "mode": "fixed", "fixedColor": "#37B5C0" }
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal",
+        "namePlacement": "left",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "showUnfilled": true,
+        "valueMode": "text"
+      },
+      "targets": [
+        {
+          "expr": "sort_desc(rosettasubs_feature_users{window=\"7d\"})",
+          "legendFormat": "{{feature}}",
+          "instant": true,
+          "refId": "A"
+        }
+      ]
+    },
+
+    {
+      "id": 106,
+      "type": "row",
+      "title": "Experiments — Subtitle Search A/B",
+      "collapsed": true,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 63 },
+      "panels": [
+        {
+          "id": 21,
+          "title": "Search A/B Latency P50 / P95 (ms)",
+          "description": "Control vs budget response-deadline arm latency (active when SUBTITLE_SEARCH_AB_TEST_UNTIL is set).",
+          "type": "timeseries",
+          "gridPos": { "h": 7, "w": 12, "x": 0, "y": 64 },
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ms",
+              "min": 0,
+              "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 8, "showPoints": "never" }
+            },
+            "overrides": [
+              { "matcher": { "id": "byRegexp", "options": "p50$" }, "properties": [{ "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [5, 4] } }] }
+            ]
+          },
+          "options": {
+            "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] },
+            "tooltip": { "mode": "multi", "sort": "desc" }
+          },
+          "targets": [
+            { "expr": "rosettasubs_search_experiment_latency_p95_ms", "legendFormat": "{{arm}} p95", "refId": "A" },
+            { "expr": "rosettasubs_search_experiment_latency_p50_ms", "legendFormat": "{{arm}} p50", "refId": "B" }
+          ]
         },
         {
-          "expr": "rosettasubs_provider_latency_p95_ms",
-          "legendFormat": "provider={{provider}}",
-          "refId": "B"
+          "id": 22,
+          "title": "Search A/B Requests & Empty Responses (/min)",
+          "description": "Compare request rate vs zero-subtitle responses between control and budget arms.",
+          "type": "timeseries",
+          "gridPos": { "h": 7, "w": 12, "x": 12, "y": 64 },
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never" }
+            },
+            "overrides": [
+              { "matcher": { "id": "byRegexp", "options": "empty" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#E02F44" } }] }
+            ]
+          },
+          "options": {
+            "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] },
+            "tooltip": { "mode": "multi", "sort": "desc" }
+          },
+          "targets": [
+            { "expr": "rate(rosettasubs_search_experiment_requests_total[$rate_window]) * 60", "legendFormat": "{{arm}} reqs", "refId": "A" },
+            { "expr": "rate(rosettasubs_search_experiment_empty_responses_total[$rate_window]) * 60", "legendFormat": "{{arm}} empty", "refId": "B" }
+          ]
         }
       ]
     }
-  ]
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["rosettasubs", "stremio", "prometheus", "observability"],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "rate_window",
+        "label": "Rate Window",
+        "type": "custom",
+        "query": "1m,5m,15m,1h",
+        "current": { "selected": true, "text": "5m", "value": "5m" },
+        "options": [
+          { "selected": false, "text": "1m", "value": "1m" },
+          { "selected": true, "text": "5m", "value": "5m" },
+          { "selected": false, "text": "15m", "value": "15m" },
+          { "selected": false, "text": "1h", "value": "1h" }
+        ],
+        "hide": 0
+      }
+    ]
+  },
+  "time": { "from": "now-7d", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "RosettaSubs — Observability & Product",
+  "uid": "rosettasubs-plus-metrics",
+  "version": 3
 }
