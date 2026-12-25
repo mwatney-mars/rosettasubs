@@ -1199,6 +1199,8 @@ export class MetricsCollector {
     let renderUsers24h = 0;
     let renderUsersTotal = 0;
     const countryCounts = new Map<string, number>();
+    const countryCounts1h = new Map<string, number>();
+    const countryCounts24h = new Map<string, number>();
     const todayDay = Math.floor(now / DAY_MS);
     const createFeatureCounts = () => ({
       dual: 0,
@@ -1277,9 +1279,13 @@ export class MetricsCollector {
       const is24h = age <= DAY_MS;
       const is7d = age <= 7 * DAY_MS;
       if (age <= 5 * 60_000) active5m++;
-      if (age <= 60 * 60_000) active1h++;
+      if (age <= 60 * 60_000) {
+        active1h++;
+        countryCounts1h.set(u.country, (countryCounts1h.get(u.country) || 0) + 1);
+      }
       if (is24h) {
         active24h++;
+        countryCounts24h.set(u.country, (countryCounts24h.get(u.country) || 0) + 1);
         if (u.viaRender) renderUsers24h++;
       }
       if (is7d) active7d++;
@@ -1371,6 +1377,8 @@ export class MetricsCollector {
       renderUsers24h,
       renderUsersTotal,
       countryCounts,
+      countryCounts1h,
+      countryCounts24h,
       downloaders: {
         active24h: summarizeDownloaders(features24h),
         active7d: summarizeDownloaders(features7d),
@@ -1606,6 +1614,25 @@ export class MetricsCollector {
       .slice(0, 20)) {
       lines.push(`rosettasubs_played_languages_total{lang="${esc(lang)}"} ${count}`);
     }
+    const pushTopCountries = (windowLabel: '1h' | '24h', counts: Map<string, number>) => {
+      const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+      const top = sorted.slice(0, 15);
+      const otherCount = sorted.slice(15).reduce((sum, [, c]) => sum + c, 0);
+      for (const [country, count] of top) {
+        lines.push(
+          `rosettasubs_users_by_country{window="${windowLabel}",country="${esc(country)}"} ${count}`
+        );
+      }
+      if (otherCount > 0) {
+        lines.push(`rosettasubs_users_by_country{window="${windowLabel}",country="OTHER"} ${otherCount}`);
+      }
+    };
+    lines.push(
+      '# HELP rosettasubs_users_by_country Unique active users by country code (top 15 plus OTHER rollup).',
+      '# TYPE rosettasubs_users_by_country gauge'
+    );
+    pushTopCountries('1h', product.countryCounts1h);
+    pushTopCountries('24h', product.countryCounts24h);
     return `${lines.join('\n')}\n`;
   }
 
@@ -1619,6 +1646,8 @@ export class MetricsCollector {
       renderUsers24h,
       renderUsersTotal,
       countryCounts,
+      countryCounts1h,
+      countryCounts24h,
       downloaders,
       features,
       retention,

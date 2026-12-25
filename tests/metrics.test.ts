@@ -463,4 +463,39 @@ describe('MetricsCollector persistence and eviction', () => {
     expect(prom).toContain('rosettasubs_provider_errors_by_reason_total{provider="wyzie",reason="http_5xx"} 1');
     expect(prom).toContain('rosettasubs_provider_errors_by_reason_total{provider="osv3",reason="timeout"} 1');
   });
+
+  it('exports bounded rosettasubs_users_by_country (top 15 + OTHER) for 1h and 24h windows', () => {
+    const { file } = makeTempMetricsPath();
+    const collector = new MetricsCollector({ persistPath: file, persistInTest: false });
+    const countries = [
+      'US', 'BR', 'PT', 'DE', 'FR', 'ES', 'GB', 'IT',
+      'NL', 'PL', 'TR', 'CA', 'MX', 'AR', 'SE', 'NO', 'FI'
+    ];
+    for (let i = 0; i < countries.length; i++) {
+      const req = {
+        path: '/manifest.json',
+        originalUrl: '/manifest.json',
+        method: 'GET',
+        headers: {
+          'cf-connecting-ip': `203.0.113.${i + 1}`,
+          'cf-ipcountry': countries[i]
+        },
+        socket: { remoteAddress: '127.0.0.1' },
+        ip: `203.0.113.${i + 1}`,
+        query: {}
+      } as unknown as Request;
+      collector.recordRequest({
+        req,
+        status: 200,
+        durationMs: 5,
+        bytesSent: 50,
+        bytesReceived: 0
+      });
+    }
+    const prom = collector.prometheusLatencyMetrics();
+    expect(prom).toContain('rosettasubs_users_by_country{window="1h",country="US"} 1');
+    expect(prom).toContain('rosettasubs_users_by_country{window="24h",country="BR"} 1');
+    expect(prom).toContain('rosettasubs_users_by_country{window="1h",country="OTHER"} 2');
+    expect(prom).toContain('rosettasubs_users_by_country{window="24h",country="OTHER"} 2');
+  });
 });

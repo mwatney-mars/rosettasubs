@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import {
@@ -21,6 +20,15 @@ import { annotateSrtIdioms, transcribeMediaToSrt, translateSrtContent } from './
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
 import { searchCache, subtitleContentCache } from './cache';
 import {
+  AccessLogContext,
+  AccessLogger,
+  accessLogger as defaultAccessLogger,
+  buildAccessLogConfig,
+  computeConfigHash,
+  extractCfColo,
+  extractUpstreamHost
+} from './accessLog';
+import {
   JobOrigin,
   compactRequestPathForLog,
   getSearchLatencyExperimentArm,
@@ -42,9 +50,16 @@ function resolveBaseUrl(req: Request): string {
   return `${proto}://${host}`;
 }
 
-export function createApp(options?: { enablePrewarm?: boolean }) {
+export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: AccessLogger }) {
   const app = express();
   const prewarmEnabled = options?.enablePrewarm ?? process.env.NODE_ENV !== 'test';
+  const accessLog = options?.accessLogger ?? defaultAccessLogger;
+  const getAccessLogContext = (res: Response): AccessLogContext => {
+    if (!res.locals.accessLog) {
+      res.locals.accessLog = {} as AccessLogContext;
+    }
+    return res.locals.accessLog as AccessLogContext;
+  };
   const recentLogs: string[] = [];
   const logEvent = (msg: string) => {
     const entry = `${new Date().toISOString()} ${msg}`;
@@ -116,12 +131,20 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
         req.socket?.remoteAddress ||
         '';
       const clientCountry = ((req.headers['cf-ipcountry'] as string) || '').trim();
+      const clientContinent = ((req.headers['cf-ipcontinent'] as string) || '').trim();
+      const clientRegion = ((req.headers['cf-region-code'] as string) || '').trim();
+      const clientTimezone = ((req.headers['cf-timezone'] as string) || '').trim();
+      const clientCfColo = extractCfColo(((req.headers['cf-ray'] as string) || '').trim());
       const upstreamHeaders: Record<string, string> = {
         Accept: (req.headers.accept as string) || '*/*',
         'User-Agent': (req.headers['user-agent'] as string) || 'RosettaSubs-RenderProxy/1.1'
       };
       if (clientIp) upstreamHeaders['x-real-client-ip'] = clientIp;
       if (clientCountry) upstreamHeaders['x-real-client-country'] = clientCountry;
+      if (clientContinent) upstreamHeaders['x-real-client-continent'] = clientContinent;
+      if (clientRegion) upstreamHeaders['x-real-client-region'] = clientRegion;
+      if (clientTimezone) upstreamHeaders['x-real-client-timezone'] = clientTimezone;
+      if (clientCfColo) upstreamHeaders['x-real-client-cf-colo'] = clientCfColo;
       if (req.headers['content-type']) {
         upstreamHeaders['Content-Type'] = String(req.headers['content-type']);
       }
@@ -180,6 +203,14 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
         bytesReceived: reqBytes,
         searchExperiment: res.locals.searchExperiment
       });
+      accessLog.record({
+        req,
+        res,
+        durationMs,
+        bytesSent: contentLen,
+        bytesReceived: reqBytes,
+        context: res.locals.accessLog as AccessLogContext | undefined
+      });
       const ua = req.headers['user-agent'] || '-';
       const compactUrl = compactRequestPathForLog(req.originalUrl);
       const shortPath =
@@ -210,7 +241,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
   app.get('/metrics', (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.send(metrics.prometheusLatencyMetrics());
+    res.send(`${metrics.prometheusLatencyMetrics()}${accessLog.prometheusMetrics()}`);
   });
 
   app.get('/stats', (req: Request, res: Response) => {
@@ -229,7 +260,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       return;
     }
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.json(metrics.snapshot());
+    res.json({ ...metrics.snapshot(), accessLog: accessLog.stats() });
   });
 
   app.get(['/logo.svg', '/:config/logo.svg'], (_req: Request, res: Response) => {
@@ -302,6 +333,12 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
 
   app.get(['/configure', '/:config/configure', '/*/configure'], (req: Request, res: Response) => {
     const config = resolveRequestConfig(req);
+    const isConfigured = req.path !== '/configure';
+    getAccessLogContext(res).config = buildAccessLogConfig(
+      config,
+      isConfigured,
+      computeConfigHash(config, isConfigured)
+    );
     const baseUrl = resolveBaseUrl(req);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(renderConfigurePage(config, baseUrl));
@@ -310,6 +347,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
   app.get('/go/star', (req: Request, res: Response) => {
     const srcRaw = typeof req.query.src === 'string' ? req.query.src : 'pre';
     const src = metrics.recordStarClick(req, srcRaw);
+    getAccessLogContext(res).starSource = src;
     const target =
       src === 'github'
         ? 'https://github.com/mwatney-mars/rosettasubs'
@@ -324,6 +362,11 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     (req: Request, res: Response) => {
       const config = resolveRequestConfig(req);
       const isConfigured = req.path !== '/manifest.json';
+      getAccessLogContext(res).config = buildAccessLogConfig(
+        config,
+        isConfigured,
+        computeConfigHash(config, isConfigured)
+      );
       res.setHeader(
         'Cache-Control',
         'public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400'
@@ -504,9 +547,18 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       const query = parseStremioSubtitleRequest(type, rawId, rawExtra, config.languages);
       metrics.recordSubtitleQuery(type, query.imdbId, config.languages);
       const isConfiguredSubtitlesReq = !req.path.startsWith('/subtitles/');
-      const configHash = isConfiguredSubtitlesReq
-        ? crypto.createHash('sha256').update(JSON.stringify(config)).digest('hex').slice(0, 10)
-        : 'default';
+      const configHash = computeConfigHash(config, isConfiguredSubtitlesReq);
+      const logCtx = getAccessLogContext(res);
+      logCtx.config = buildAccessLogConfig(config, isConfiguredSubtitlesReq, configHash);
+      logCtx.media = {
+        type,
+        imdbId: query.imdbId,
+        season: query.season ?? null,
+        episode: query.episode ?? null,
+        hasVideoHash: Boolean(query.videoHash),
+        videoSize: query.videoSize ?? null,
+        hasFilename: Boolean(query.filename)
+      };
       metrics.recordConfigFlags(req, {
         configHash,
         dualSubtitles: config.dualSubtitles,
@@ -602,6 +654,20 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
         }
       }
 
+      const dualCount = subtitles.filter((s) => s.url.includes('/dual/')).length;
+      const aiCount = subtitles.filter((s) => s.url.includes('/translate/')).length;
+      const langsReturned = Array.from(new Set(subtitles.map((s) => s.lang))).slice(0, 20);
+      logCtx.subtitles = {
+        count: subtitles.length,
+        providerCount: Math.max(0, subtitles.length - dualCount - aiCount),
+        aiCount,
+        dualCount,
+        empty: subtitles.length === 0,
+        descriptiveLang,
+        searchExperimentArm: searchExperimentArm ?? null,
+        langsReturned
+      };
+
       logEvent(
         `[SUBTITLES] type=${type} id=${rawId} extra=${rawExtra || '-'} langs=${config.languages.join(',')} count=${subtitles.length} sample=${subtitles
           .slice(0, 5)
@@ -629,6 +695,9 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       if (searchExperimentArm) {
         metrics.recordSearchExperimentOutcome(searchExperimentArm, 0);
       }
+      getAccessLogContext(res).error = {
+        message: err instanceof Error ? err.message : String(err)
+      };
       logEvent(`[SUBTITLES-ERR] ${err instanceof Error ? err.message : String(err)}`);
       res.json({ subtitles: [] });
     }
@@ -685,12 +754,36 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
 
   app.get('/sub/:token', async (req: Request, res: Response) => {
     const payload = decodeProxyToken(req.params.token);
+    const logCtx = getAccessLogContext(res);
     if (!payload || !payload.u) {
+      logCtx.subFetch = {
+        lang: null,
+        format: null,
+        hasFallback: false,
+        fallbackCount: 0,
+        imdbId: null,
+        season: null,
+        episode: null,
+        upstreamHost: null,
+        validToken: false
+      };
+      logCtx.error = { code: 'invalid_token', message: 'Invalid subtitle token' };
       logEvent(`[SUB-400] invalid token (len=${req.params.token.length})`);
       res.status(400).send('Invalid subtitle token');
       return;
     }
 
+    logCtx.subFetch = {
+      lang: payload.l ?? null,
+      format: payload.f ?? null,
+      hasFallback: Boolean(payload.fb || (payload.fbs && payload.fbs.length > 0)),
+      fallbackCount: (payload.fb ? 1 : 0) + (payload.fbs?.length ?? 0),
+      imdbId: payload.id ?? null,
+      season: payload.se ?? null,
+      episode: payload.ep ?? null,
+      upstreamHost: extractUpstreamHost(payload.u),
+      validToken: true
+    };
     metrics.recordPlaybackEvent(req, 'subFetch', { lang: payload.l });
     try {
       const srt = await fetchAndNormalizeSubtitle(payload);
@@ -702,6 +795,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle fetch failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
       const status = resolveSubtitleErrorStatus(err);
+      logCtx.error = { code: `http_${status}`, message: msg };
       logEvent(
         `[SUB-ERR] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} err="${msg}"`
       );
@@ -711,12 +805,34 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
 
   app.get('/translate/:token', async (req: Request, res: Response) => {
     const payload = decodeTranslateToken(req.params.token);
+    const logCtx = getAccessLogContext(res);
     if (!payload || !payload.src || !payload.toLang) {
+      logCtx.translation = {
+        fromLang: null,
+        toLang: null,
+        aiProvider: null,
+        aiModel: null,
+        hasByokAi: false,
+        cacheHit: false,
+        upstreamHost: null,
+        validToken: false
+      };
+      logCtx.error = { code: 'invalid_token', message: 'Invalid translation token' };
       res.status(400).send('Invalid translation token');
       return;
     }
 
     const { cached, getOrStartJob } = prepareTranslationJob(payload, 'user');
+    logCtx.translation = {
+      fromLang: payload.fromLang ?? null,
+      toLang: payload.toLang,
+      aiProvider: payload.aiProvider ?? null,
+      aiModel: payload.aiModel ?? null,
+      hasByokAi: Boolean(payload.aiApiKey),
+      cacheHit: Boolean(cached),
+      upstreamHost: extractUpstreamHost(payload.src.u),
+      validToken: true
+    };
     metrics.recordPlaybackEvent(req, 'translate', {
       cacheHit: Boolean(cached),
       lang: payload.toLang,
@@ -739,6 +855,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle translation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
       const status = resolveSubtitleErrorStatus(err);
+      logCtx.error = { code: `http_${status}`, message: msg };
       logEvent(
         `[TRANSLATE-ERR] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
       );
@@ -748,17 +865,43 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
 
   app.get('/dual/:token', async (req: Request, res: Response) => {
     const payload = decodeDualToken(req.params.token);
+    const logCtx = getAccessLogContext(res);
     if (
       !payload ||
       (!payload.primary && !payload.secondary) ||
       !payload.primaryLang ||
       !payload.secondaryLang
     ) {
+      logCtx.dual = {
+        primaryLang: null,
+        secondaryLang: null,
+        hasPrimary: false,
+        hasSecondary: false,
+        annotate: false,
+        aiProvider: null,
+        hasByokAi: false,
+        cacheHit: false,
+        upstreamHost: null,
+        validToken: false
+      };
+      logCtx.error = { code: 'invalid_token', message: 'Invalid dual subtitle token' };
       res.status(400).send('Invalid dual subtitle token');
       return;
     }
 
     const { cached, getOrStartJob } = prepareDualJob(payload, 'user');
+    logCtx.dual = {
+      primaryLang: payload.primaryLang,
+      secondaryLang: payload.secondaryLang,
+      hasPrimary: Boolean(payload.primary),
+      hasSecondary: Boolean(payload.secondary),
+      annotate: Boolean(payload.annotate),
+      aiProvider: payload.aiProvider ?? null,
+      hasByokAi: Boolean(payload.aiApiKey),
+      cacheHit: Boolean(cached),
+      upstreamHost: extractUpstreamHost(payload.primary?.u || payload.secondary?.u),
+      validToken: true
+    };
     metrics.recordPlaybackEvent(req, 'dual', {
       cacheHit: Boolean(cached),
       lang: `${payload.primaryLang}+${payload.secondaryLang}`,
@@ -781,6 +924,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       const rawMsg = err instanceof Error ? err.message : 'Dual subtitle generation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
       const status = resolveSubtitleErrorStatus(err);
+      logCtx.error = { code: `http_${status}`, message: msg };
       logEvent(
         `[DUAL-ERR] ${payload.primaryLang}+${payload.secondaryLang} u=${sanitizeUpstreamUrlForLog(payload.primary?.u || payload.secondary?.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
       );
@@ -790,31 +934,45 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
 
   app.post('/api/multimodal/transcribe', async (req: Request, res: Response) => {
     const { mediaBase64, mimeType, targetLang, apiKey, model, baseUrl } = req.body || {};
+    const logCtx = getAccessLogContext(res);
+    logCtx.transcribe = {
+      targetLang: String(targetLang || 'eng'),
+      mimeType: typeof mimeType === 'string' ? mimeType.slice(0, 64) : 'unknown',
+      model: typeof model === 'string' && model.trim() ? model.trim().slice(0, 64) : null,
+      hasByokAi: typeof apiKey === 'string' && Boolean(apiKey.trim()),
+      mediaBytes: null
+    };
     if (!mediaBase64 || !mimeType) {
+      logCtx.error = { code: 'missing_media', message: 'mediaBase64 and mimeType are required' };
       res.status(400).json({ error: 'mediaBase64 and mimeType are required' });
       return;
     }
     // This route is public, so only accept caller-owned keys; never spend the
     // deployment's shared Gemini quota on an unauthenticated request.
     if (typeof apiKey !== 'string' || !apiKey.trim()) {
+      logCtx.error = { code: 'missing_api_key', message: 'apiKey is required for transcription' };
       res.status(401).json({ error: 'apiKey is required for transcription' });
       return;
     }
     const encodedMedia = String(mediaBase64);
     const maxEncodedBytes = 4 * Math.ceil((16 * 1024 * 1024) / 3);
     if (Buffer.byteLength(encodedMedia, 'utf8') > maxEncodedBytes) {
+      logCtx.error = { code: 'payload_too_large', message: 'Media exceeds the 16 MiB limit' };
       res.status(413).json({ error: 'Media exceeds the 16 MiB limit' });
       return;
     }
     const decodedMedia = Buffer.from(encodedMedia, 'base64');
     if (decodedMedia.toString('base64') !== encodedMedia) {
+      logCtx.error = { code: 'invalid_base64', message: 'mediaBase64 must be valid base64' };
       res.status(400).json({ error: 'mediaBase64 must be valid base64' });
       return;
     }
     if (decodedMedia.length > 16 * 1024 * 1024) {
+      logCtx.error = { code: 'payload_too_large', message: 'Media exceeds the 16 MiB limit' };
       res.status(413).json({ error: 'Media exceeds the 16 MiB limit' });
       return;
     }
+    logCtx.transcribe.mediaBytes = decodedMedia.length;
 
     metrics.recordPlaybackEvent(req, 'transcribe', { lang: String(targetLang || 'eng') });
     try {
@@ -831,6 +989,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       const rawMsg = err instanceof Error ? err.message : 'Multimodal transcription failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
       const status = err instanceof UnsafeUrlError ? 400 : 502;
+      logCtx.error = { code: `http_${status}`, message: msg };
       res.status(status).json({ error: msg });
     }
   });
@@ -862,13 +1021,13 @@ export function createStatsApp() {
 
   statsApp.get('/api/stats', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.json(metrics.snapshot());
+    res.json({ ...metrics.snapshot(), accessLog: defaultAccessLogger.stats() });
   });
 
   statsApp.get('/metrics', (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.send(metrics.prometheusLatencyMetrics());
+    res.send(`${metrics.prometheusLatencyMetrics()}${defaultAccessLogger.prometheusMetrics()}`);
   });
 
   return statsApp;

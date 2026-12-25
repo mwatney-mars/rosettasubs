@@ -5,6 +5,7 @@ import { createApp, createStatsApp } from './app';
 dns.setDefaultResultOrder('ipv4first');
 import { getDefaultConfig } from './config';
 import { searchCache, subtitleContentCache } from './cache';
+import { accessLogger } from './accessLog';
 import { metrics } from './metrics';
 import { fetchRawSubtitles, parseStremioSubtitleRequest } from './providers';
 import { syncAllWyzieKeysUsage } from './providers/wyzie';
@@ -59,6 +60,8 @@ if (!isRenderEdge) {
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.once(sig, () => {
+    accessLogger.flushSync();
+    accessLogger.dispose();
     metrics.flushToDisk();
     searchCache.flushToDisk(true);
     searchCache.dispose();
