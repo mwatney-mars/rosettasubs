@@ -88,11 +88,12 @@ function markDeadSubtitleUrl(rawUrl: string): void {
 }
 
 export function isPermanentSubtitleUnavailableError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
+  const text = err instanceof Error ? err.message : String(err);
   return (
-    /Upstream subtitle fetch failed with HTTP (?:404|410|422|469)\b/.test(msg) ||
-    msg.includes('No valid subtitle file found inside ZIP archive') ||
-    msg.includes('Decoded subtitle content is empty')
+    /Upstream subtitle fetch failed with HTTP (?:404|410|422|469)\b/.test(text) ||
+    text.includes('cached dead URL') ||
+    text.includes('No valid subtitle file found inside ZIP archive') ||
+    text.includes('Decoded subtitle content is empty')
   );
 }
 
@@ -134,55 +135,56 @@ function lookupUrlContextInSearchCache(
   const sameLangCandidates: Array<{ u: string; f?: string }> = [];
   const engCandidates: Array<{ u: string; f?: string }> = [];
 
-  const entries = searchCache.entries();
-  // First pass: find imdbId/season/episode/lang for targetUrl if not already known
-  for (const [key, val] of entries) {
-    if (!Array.isArray(val)) continue;
-    if (
-      !key.startsWith('osv3-raw:') &&
-      !key.startsWith('osv3-hash:') &&
-      !key.startsWith('wyzie-raw:') &&
-      !key.startsWith('raw:') &&
-      !key.startsWith('subdl-')
-    ) {
-      continue;
-    }
-
-    for (const item of val as Array<Record<string, unknown>>) {
-      const itemUrl = String(item.downloadUrl || item.url || '');
-      if (itemUrl === targetUrl) {
-        const rawItemLang = item.lang ?? item.language;
-        if (!detectedLang && typeof rawItemLang === 'string') {
-          detectedLang = parseSubtitleLanguage(rawItemLang) || toIso639_2(rawItemLang);
-        }
-        if (!releaseName) {
-          const rel = item.releaseName || item.movieReleaseName || item.subtitleFileName;
-          if (typeof rel === 'string' && rel.trim()) {
-            releaseName = rel.trim();
-          }
-        }
-        if (key.startsWith('raw:') || key.startsWith('wyzie-raw:')) {
-          const parts = key.split(':');
-          if (!imdbId && parts[2]) imdbId = parts[2];
-          if (season === undefined && parts[3]) season = Number(parts[3]);
-          if (episode === undefined && parts[4]) episode = Number(parts[4]);
-        } else if (key.startsWith('osv3-raw:') || key.startsWith('osv3-hash:')) {
-          const parts = key.split(':');
-          if (!imdbId && parts[2]) imdbId = parts[2];
-          if (parts.length >= 6 && parts[3] && parts[4]) {
-            if (season === undefined) season = Number(parts[3]);
-            if (episode === undefined) episode = Number(parts[4]);
-          }
-        } else if (key.startsWith('subdl-q:') || key.startsWith('subdl-shared:')) {
-          const parts = key.split(':');
-          if (!imdbId && parts[2]) imdbId = parts[2];
-          if (season === undefined && parts[3]) season = Number(parts[3]);
-          if (episode === undefined && parts[4]) episode = Number(parts[4]);
-        }
-        break;
+  if (!imdbId || !detectedLang) {
+    // First pass: find imdbId/season/episode/lang for targetUrl if not already provided
+    searchCache.forEachEntry((key, val) => {
+      if (!Array.isArray(val)) return;
+      if (
+        !key.startsWith('osv3-raw:') &&
+        !key.startsWith('osv3-hash:') &&
+        !key.startsWith('wyzie-raw:') &&
+        !key.startsWith('raw:') &&
+        !key.startsWith('subdl-')
+      ) {
+        return;
       }
-    }
-    if (imdbId && releaseName) break;
+
+      for (const item of val as Array<Record<string, unknown>>) {
+        const itemUrl = String(item.downloadUrl || item.url || '');
+        if (itemUrl === targetUrl) {
+          const rawItemLang = item.lang ?? item.language;
+          if (!detectedLang && typeof rawItemLang === 'string') {
+            detectedLang = parseSubtitleLanguage(rawItemLang) || toIso639_2(rawItemLang);
+          }
+          if (!releaseName) {
+            const rel = item.releaseName || item.movieReleaseName || item.subtitleFileName;
+            if (typeof rel === 'string' && rel.trim()) {
+              releaseName = rel.trim();
+            }
+          }
+          if (key.startsWith('raw:') || key.startsWith('wyzie-raw:')) {
+            const parts = key.split(':');
+            if (!imdbId && parts[2]) imdbId = parts[2];
+            if (season === undefined && parts[3]) season = Number(parts[3]);
+            if (episode === undefined && parts[4]) episode = Number(parts[4]);
+          } else if (key.startsWith('osv3-raw:') || key.startsWith('osv3-hash:')) {
+            const parts = key.split(':');
+            if (!imdbId && parts[2]) imdbId = parts[2];
+            if (parts.length >= 6 && parts[3] && parts[4]) {
+              if (season === undefined) season = Number(parts[3]);
+              if (episode === undefined) episode = Number(parts[4]);
+            }
+          } else if (key.startsWith('subdl-q:') || key.startsWith('subdl-shared:')) {
+            const parts = key.split(':');
+            if (!imdbId && parts[2]) imdbId = parts[2];
+            if (season === undefined && parts[3]) season = Number(parts[3]);
+            if (episode === undefined && parts[4]) episode = Number(parts[4]);
+          }
+          break;
+        }
+      }
+      if (imdbId && detectedLang && releaseName) return false;
+    });
   }
 
   if (!imdbId) {
@@ -196,16 +198,13 @@ function lookupUrlContextInSearchCache(
 
   const seenSame = new Set<string>([targetUrl]);
   const seenEng = new Set<string>([targetUrl]);
+  const episodeSeg = season !== undefined && episode !== undefined ? `:${season}:${episode}` : '';
 
-  for (const [key, val] of entries) {
-    if (!Array.isArray(val)) continue;
-    if (!key.includes(imdbId)) continue;
-    if (
-      season !== undefined &&
-      episode !== undefined &&
-      !key.includes(`:${season}:${episode}:`)
-    ) {
-      continue;
+  searchCache.forEachEntry((key, val) => {
+    if (!Array.isArray(val)) return;
+    if (!key.includes(imdbId!)) return;
+    if (episodeSeg && !key.includes(`${episodeSeg}:`) && !key.endsWith(episodeSeg)) {
+      return;
     }
 
     for (const item of val as Array<Partial<RawSubtitleResult> & { url?: string; movieReleaseName?: string; subtitleFileName?: string }>) {
@@ -239,7 +238,7 @@ function lookupUrlContextInSearchCache(
         engCandidates.push({ u, f: fmt });
       }
     }
-  }
+  });
 
   // Sort free OSv3 candidates first, then Wyzie, then dl.subdl.com
   const rankUrl = (u: string): number =>
@@ -277,7 +276,7 @@ async function downloadAndDecodeSingleUrl(
   const cleanUrl = parsedUrl.toString();
 
   if (isDeadSubtitleUrl(cleanUrl)) {
-    throw new Error('Upstream subtitle fetch failed with HTTP 469 (cached dead URL)');
+    throw new Error('Upstream subtitle unavailable (cached dead URL)');
   }
   if (isWyzieUrlDepleted(cleanUrl)) {
     throw new Error('Upstream subtitle fetch failed with HTTP 402 (Wyzie balance depleted)');
@@ -433,7 +432,7 @@ export async function fetchAndNormalizeSubtitle(
   if (cached) return cached;
 
   if (deadUrlCache.get(cacheKey)) {
-    throw new Error('Upstream subtitle fetch failed with HTTP 469 (cached dead URL)');
+    throw new Error('Upstream subtitle unavailable (cached dead URL)');
   }
 
   const existing = inFlightFetches.get(cacheKey);

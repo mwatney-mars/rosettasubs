@@ -189,6 +189,7 @@ export interface SearchExperimentOutcome {
 
 const MAX_LATENCY_SAMPLES = 1000;
 export const MAX_TRACKED_USERS = 250_000;
+const MAX_STAR_CLICK_USERS = 10_000;
 const MAX_TRACKED_MEDIA = 2_000;
 
 function addLatencySample(samples: number[], durationMs: number): void {
@@ -623,7 +624,7 @@ export class MetricsCollector {
         };
       }
       if (Array.isArray(data.starClickUsers)) {
-        this.starClickUsers = new Set(data.starClickUsers);
+        this.starClickUsers = new Set(data.starClickUsers.slice(-MAX_STAR_CLICK_USERS));
       }
       if (Array.isArray(data.users)) {
         const validUsers = data.users.filter(
@@ -741,7 +742,7 @@ export class MetricsCollector {
         playback: this.playback,
         aiUsage: this.aiUsage,
         starClicksBySource: this.starClicksBySource,
-        starClickUsers: Array.from(this.starClickUsers),
+        starClickUsers: Array.from(this.starClickUsers).slice(-MAX_STAR_CLICK_USERS),
         users: Array.from(this.users.entries()).slice(-this.maxUsers),
         topLanguages: Array.from(this.topLanguages.entries()),
         playedLanguages: Array.from(this.playedLanguages.entries()),
@@ -1124,6 +1125,10 @@ export class MetricsCollector {
         : 'pre';
     this.starClicksBySource[src] = (this.starClicksBySource[src] || 0) + 1;
     const { clientHash } = extractClientHashAndCountry(req);
+    if (!this.starClickUsers.has(clientHash) && this.starClickUsers.size >= MAX_STAR_CLICK_USERS) {
+      const oldest = this.starClickUsers.values().next().value;
+      if (oldest !== undefined) this.starClickUsers.delete(oldest);
+    }
     this.starClickUsers.add(clientHash);
     this.dirty = true;
     return src;

@@ -91,6 +91,15 @@ export class TTLCache<T> {
     return result;
   }
 
+  forEachEntry(cb: (key: string, value: T) => boolean | void): void {
+    const now = Date.now();
+    for (const [k, entry] of this.store.entries()) {
+      if (entry.expiresAt > now && cb(k, entry.value) === false) {
+        return;
+      }
+    }
+  }
+
   stats(): CacheStats {
     return {
       size: this.store.size,
