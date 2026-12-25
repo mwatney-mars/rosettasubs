@@ -1430,8 +1430,8 @@ export class MetricsCollector {
       lines.push(`rosettasubs_provider_latency_samples{provider="${provider}"} ${value.sampleCount}`);
     }
     lines.push(
-      '# HELP rosettasubs_provider_errors_total Upstream provider errors grouped by reason.',
-      '# TYPE rosettasubs_provider_errors_total counter'
+      '# HELP rosettasubs_provider_errors_by_reason_total Upstream provider errors grouped by reason.',
+      '# TYPE rosettasubs_provider_errors_by_reason_total counter'
     );
     for (const provider of UPSTREAM_PROVIDERS) {
       const reasons = this.providerStats[provider].errorReasons;
@@ -1439,7 +1439,7 @@ export class MetricsCollector {
       for (const [reason, count] of Object.entries(reasons)) {
         if (typeof count === 'number' && count > 0) {
           lines.push(
-            `rosettasubs_provider_errors_total{provider="${provider}",reason="${esc(reason)}"} ${count}`
+            `rosettasubs_provider_errors_by_reason_total{provider="${provider}",reason="${esc(reason)}"} ${count}`
           );
         }
       }

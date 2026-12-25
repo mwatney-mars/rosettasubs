@@ -459,8 +459,8 @@ describe('MetricsCollector persistence and eviction', () => {
     expect(snap.providers.osv3.errorReasons).toEqual({ timeout: 1 });
 
     const prom = reloaded.prometheusLatencyMetrics();
-    expect(prom).toContain('rosettasubs_provider_errors_total{provider="wyzie",reason="timeout"} 1');
-    expect(prom).toContain('rosettasubs_provider_errors_total{provider="wyzie",reason="http_5xx"} 1');
-    expect(prom).toContain('rosettasubs_provider_errors_total{provider="osv3",reason="timeout"} 1');
+    expect(prom).toContain('rosettasubs_provider_errors_by_reason_total{provider="wyzie",reason="timeout"} 1');
+    expect(prom).toContain('rosettasubs_provider_errors_by_reason_total{provider="wyzie",reason="http_5xx"} 1');
+    expect(prom).toContain('rosettasubs_provider_errors_by_reason_total{provider="osv3",reason="timeout"} 1');
   });
 });
