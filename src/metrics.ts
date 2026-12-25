@@ -29,6 +29,75 @@ export interface UserRecord {
   bytesSent: number;
   country: string;
   viaRender?: boolean;
+  configHash?: string;
+  dual?: boolean;
+  annotate?: boolean;
+  aiMode?: 'fallback' | 'always' | 'off';
+  hasByokAi?: boolean;
+  hasOsKey?: boolean;
+  hasSubdlKey?: boolean;
+  proxySubtitles?: boolean;
+  numLangs?: number;
+  activeDays?: number[];
+  lastDay?: number;
+  lastDayRequests?: number;
+  peakDayRequests?: number;
+  searchCount?: number;
+  subFetchCount?: number;
+  translateFetchCount?: number;
+  dualFetchCount?: number;
+}
+
+export type PlaybackEventKind = 'search' | 'subFetch' | 'translate' | 'dual' | 'transcribe';
+export type JobOrigin = 'user' | 'prewarm';
+export type AiUsageTask = 'translate' | 'annotate' | 'transcribe';
+
+export interface ConfigFlagsSnapshot {
+  configHash: string;
+  dualSubtitles: boolean;
+  dualSubtitlesAnnotate: boolean;
+  aiMode: 'fallback' | 'always' | 'off';
+  hasByokAi: boolean;
+  hasOsKey: boolean;
+  hasSubdlKey: boolean;
+  proxySubtitles: boolean;
+  numLanguages: number;
+}
+
+export interface LanguageCoverageStat {
+  queries: number;
+  providerEmpty: number;
+  aiOffered: number;
+}
+
+export interface AiUsageBucket {
+  calls: number;
+  errors: number;
+  totalMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  prewarmCalls: number;
+  userCalls: number;
+}
+
+export interface PlaybackCounters {
+  searches: number;
+  subFetches: number;
+  translateUserHits: number;
+  translateCacheHits: number;
+  dualUserHits: number;
+  dualCacheHits: number;
+  prewarmTranslateStarted: number;
+  prewarmDualStarted: number;
+  transcribeRequests: number;
+}
+
+export interface QuantileSummary {
+  p50: number;
+  p90: number;
+  p95: number;
+  p99: number;
+  max: number;
 }
 
 export interface MinuteBucket {
@@ -56,6 +125,7 @@ export interface RecentRequestEvent {
 
 export type TranslationEngineName =
   | 'cacheHit'
+  | 'dualCacheHit'
   | 'freeBuiltIn'
   | 'geminiByok'
   | 'openaiByok'
@@ -144,11 +214,16 @@ interface PersistedMetrics {
   byRoute: Record<RouteCategory, RouteMetrics>;
   byStatus: Record<'2xx' | '3xx' | '4xx' | '5xx', number>;
   translationStats?: Record<TranslationEngineName, TranslationEngineMetrics>;
+  translationByOrigin?: Record<JobOrigin, TranslationEngineMetrics>;
   providerStats?: Record<UpstreamProviderMetricName, UpstreamProviderMetrics>;
+  playback?: PlaybackCounters;
+  aiUsage?: Record<AiUsageTask, AiUsageBucket>;
   starClicksBySource?: Record<StarClickSource, number>;
   starClickUsers?: string[];
   users: Array<[string, UserRecord]>;
   topLanguages: Array<[string, number]>;
+  playedLanguages?: Array<[string, number]>;
+  languageCoverage?: Array<[string, LanguageCoverageStat]>;
   topMedia: Array<[string, { imdbId: string; type: string; count: number; lastSeen: number }]>;
   recentEvents?: RecentRequestEvent[];
   recentErrors?: RecentRequestEvent[];
@@ -180,11 +255,70 @@ const ROUTE_CATEGORIES: RouteCategory[] = [
 
 const TRANSLATION_ENGINES: TranslationEngineName[] = [
   'cacheHit',
+  'dualCacheHit',
   'freeBuiltIn',
   'geminiByok',
   'openaiByok',
   'quotaFallback'
 ];
+
+const AI_USAGE_TASKS: AiUsageTask[] = ['translate', 'annotate', 'transcribe'];
+const DAY_MS = 86_400_000;
+const MAX_USER_ACTIVE_DAYS = 45;
+const MAX_WEEKLY_COHORTS = 12;
+
+function createEmptyPlaybackCounters(): PlaybackCounters {
+  return {
+    searches: 0,
+    subFetches: 0,
+    translateUserHits: 0,
+    translateCacheHits: 0,
+    dualUserHits: 0,
+    dualCacheHits: 0,
+    prewarmTranslateStarted: 0,
+    prewarmDualStarted: 0,
+    transcribeRequests: 0
+  };
+}
+
+function createEmptyAiUsageMap(): Record<AiUsageTask, AiUsageBucket> {
+  const res = {} as Record<AiUsageTask, AiUsageBucket>;
+  for (const t of AI_USAGE_TASKS) {
+    res[t] = {
+      calls: 0,
+      errors: 0,
+      totalMs: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      prewarmCalls: 0,
+      userCalls: 0
+    };
+  }
+  return res;
+}
+
+function summarizeQuantiles(values: number[]): QuantileSummary {
+  if (values.length === 0) return { p50: 0, p90: 0, p95: 0, p99: 0, max: 0 };
+  const sorted = [...values].sort((a, b) => a - b);
+  const pick = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+  return {
+    p50: pick(0.5),
+    p90: pick(0.9),
+    p95: pick(0.95),
+    p99: pick(0.99),
+    max: sorted[sorted.length - 1]
+  };
+}
+
+function isoWeekKey(ts: number): string {
+  const d = new Date(ts);
+  const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const dayNum = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((utc.getTime() - yearStart.getTime()) / DAY_MS + 1) / 7);
+  return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
 
 const UPSTREAM_PROVIDERS: UpstreamProviderMetricName[] = [
   'wyzie',
@@ -322,8 +456,14 @@ export class MetricsCollector {
   };
   private translationStats: Record<TranslationEngineName, TranslationEngineMetrics> =
     createEmptyTranslationMap();
+  private translationByOrigin: Record<JobOrigin, TranslationEngineMetrics> = {
+    user: { count: 0, errors: 0, totalMs: 0 },
+    prewarm: { count: 0, errors: 0, totalMs: 0 }
+  };
   private providerStats: Record<UpstreamProviderMetricName, UpstreamProviderMetrics> =
     createEmptyProviderMap();
+  private playback: PlaybackCounters = createEmptyPlaybackCounters();
+  private aiUsage: Record<AiUsageTask, AiUsageBucket> = createEmptyAiUsageMap();
   private starClicksBySource: Record<StarClickSource, number> = {
     pre: 0,
     post: 0,
@@ -333,6 +473,8 @@ export class MetricsCollector {
   private starClickUsers = new Set<string>();
   private users = new Map<string, UserRecord>();
   private topLanguages = new Map<string, number>();
+  private playedLanguages = new Map<string, number>();
+  private languageCoverage = new Map<string, LanguageCoverageStat>();
   private topMedia = new Map<
     string,
     { imdbId: string; type: string; count: number; lastSeen: number }
@@ -409,10 +551,30 @@ export class MetricsCollector {
           }
         }
       }
+      if (data.translationByOrigin) {
+        for (const o of ['user', 'prewarm'] as const) {
+          if (data.translationByOrigin[o]) {
+            this.translationByOrigin[o] = {
+              ...this.translationByOrigin[o],
+              ...data.translationByOrigin[o]
+            };
+          }
+        }
+      }
       if (data.providerStats) {
         for (const p of UPSTREAM_PROVIDERS) {
           if (data.providerStats[p]) {
             this.providerStats[p] = { ...this.providerStats[p], ...data.providerStats[p] };
+          }
+        }
+      }
+      if (data.playback) {
+        this.playback = { ...this.playback, ...data.playback };
+      }
+      if (data.aiUsage) {
+        for (const t of AI_USAGE_TASKS) {
+          if (data.aiUsage[t]) {
+            this.aiUsage[t] = { ...this.aiUsage[t], ...data.aiUsage[t] };
           }
         }
       }
@@ -442,6 +604,20 @@ export class MetricsCollector {
           : this.users.size;
       if (Array.isArray(data.topLanguages)) {
         this.topLanguages = new Map(data.topLanguages);
+      }
+      if (Array.isArray(data.playedLanguages)) {
+        this.playedLanguages = new Map(data.playedLanguages);
+      }
+      if (Array.isArray(data.languageCoverage)) {
+        this.languageCoverage = new Map(
+          data.languageCoverage.filter(
+            (entry): entry is [string, LanguageCoverageStat] =>
+              Array.isArray(entry) &&
+              typeof entry[0] === 'string' &&
+              Boolean(entry[1]) &&
+              typeof entry[1] === 'object'
+          )
+        );
       }
       if (Array.isArray(data.topMedia)) {
         const validMedia = data.topMedia.filter(
@@ -522,11 +698,16 @@ export class MetricsCollector {
         byRoute: this.byRoute,
         byStatus: this.byStatus,
         translationStats: this.translationStats,
+        translationByOrigin: this.translationByOrigin,
         providerStats: this.providerStats,
+        playback: this.playback,
+        aiUsage: this.aiUsage,
         starClicksBySource: this.starClicksBySource,
         starClickUsers: Array.from(this.starClickUsers),
         users: Array.from(this.users.entries()).slice(-this.maxUsers),
         topLanguages: Array.from(this.topLanguages.entries()),
+        playedLanguages: Array.from(this.playedLanguages.entries()),
+        languageCoverage: Array.from(this.languageCoverage.entries()),
         topMedia: sortedMedia,
         recentEvents: this.recentEvents.slice(0, 120),
         recentErrors: this.recentErrors.slice(0, 200),
@@ -551,6 +732,52 @@ export class MetricsCollector {
       } catch {
         // Ignore cleanup failure
       }
+    }
+  }
+
+  private ensureUserRecord(clientHash: string, country: string, now: number): UserRecord {
+    const existing = this.users.get(clientHash);
+    if (existing) {
+      existing.lastSeen = now;
+      if (country !== 'LAN') existing.country = country;
+      this.users.delete(clientHash);
+      this.users.set(clientHash, existing);
+      return existing;
+    }
+    if (this.users.size >= this.maxUsers) {
+      const oldestKey = this.users.keys().next().value;
+      if (oldestKey) this.users.delete(oldestKey);
+    }
+    const created: UserRecord = {
+      firstSeen: now,
+      lastSeen: now,
+      requests: 0,
+      bytesSent: 0,
+      country
+    };
+    this.users.set(clientHash, created);
+    this.lifetimeUniqueUsers++;
+    return created;
+  }
+
+  private trackUserActiveDay(user: UserRecord, now: number, incrementDailyReqs: boolean): void {
+    const day = Math.floor(now / DAY_MS);
+    if (!user.activeDays) {
+      user.activeDays = [day];
+    } else if (user.activeDays[user.activeDays.length - 1] !== day) {
+      user.activeDays.push(day);
+      if (user.activeDays.length > MAX_USER_ACTIVE_DAYS) {
+        user.activeDays.splice(0, user.activeDays.length - MAX_USER_ACTIVE_DAYS);
+      }
+    }
+    if (incrementDailyReqs) {
+      if (user.lastDay === day) {
+        user.lastDayRequests = (user.lastDayRequests || 0) + 1;
+      } else {
+        user.lastDay = day;
+        user.lastDayRequests = 1;
+      }
+      user.peakDayRequests = Math.max(user.peakDayRequests || 0, user.lastDayRequests);
     }
   }
 
@@ -609,30 +836,11 @@ export class MetricsCollector {
     else if (status >= 300) this.byStatus['3xx']++;
     else this.byStatus['2xx']++;
 
-    const existingUser = this.users.get(clientHash);
-    if (existingUser) {
-      existingUser.lastSeen = now;
-      existingUser.requests++;
-      existingUser.bytesSent += bytesSent;
-      if (country !== 'LAN') existingUser.country = country;
-      if (viaRender) existingUser.viaRender = true;
-      this.users.delete(clientHash);
-      this.users.set(clientHash, existingUser);
-    } else {
-      if (this.users.size >= this.maxUsers) {
-        const oldestKey = this.users.keys().next().value;
-        if (oldestKey) this.users.delete(oldestKey);
-      }
-      this.users.set(clientHash, {
-        firstSeen: now,
-        lastSeen: now,
-        requests: 1,
-        bytesSent,
-        country,
-        viaRender
-      });
-      this.lifetimeUniqueUsers++;
-    }
+    const user = this.ensureUserRecord(clientHash, country, now);
+    user.requests++;
+    user.bytesSent += bytesSent;
+    if (viaRender) user.viaRender = true;
+    this.trackUserActiveDay(user, now, true);
 
     const curMin = Math.floor(now / 60000);
     let bucket = this.minuteBuckets.get(curMin);
@@ -703,13 +911,123 @@ export class MetricsCollector {
   public recordTranslation(
     engine: TranslationEngineName,
     durationMs: number,
-    isError = false
+    isError = false,
+    origin: JobOrigin = 'user'
   ): void {
     const entry = this.translationStats[engine];
     if (!entry) return;
+    const ms = Math.max(0, durationMs);
     entry.count++;
-    entry.totalMs += Math.max(0, durationMs);
+    entry.totalMs += ms;
     if (isError) entry.errors++;
+    const originEntry = this.translationByOrigin[origin];
+    if (originEntry && engine !== 'cacheHit' && engine !== 'dualCacheHit') {
+      originEntry.count++;
+      originEntry.totalMs += ms;
+      if (isError) originEntry.errors++;
+    }
+    this.dirty = true;
+  }
+
+  public recordConfigFlags(req: Request, flags: ConfigFlagsSnapshot): void {
+    const now = Date.now();
+    const { clientHash, country } = extractClientHashAndCountry(req);
+    const user = this.ensureUserRecord(clientHash, country, now);
+    user.configHash = flags.configHash;
+    user.dual = flags.dualSubtitles;
+    user.annotate = flags.dualSubtitlesAnnotate;
+    user.aiMode = flags.aiMode;
+    user.hasByokAi = flags.hasByokAi;
+    user.hasOsKey = flags.hasOsKey;
+    user.hasSubdlKey = flags.hasSubdlKey;
+    user.proxySubtitles = flags.proxySubtitles;
+    user.numLangs = flags.numLanguages;
+    this.trackUserActiveDay(user, now, false);
+    this.dirty = true;
+  }
+
+  public recordPlaybackEvent(
+    req: Request | null,
+    kind: PlaybackEventKind,
+    opts?: { cacheHit?: boolean; lang?: string; origin?: JobOrigin }
+  ): void {
+    const origin: JobOrigin = opts?.origin ?? 'user';
+    if (origin === 'prewarm') {
+      if (kind === 'translate') this.playback.prewarmTranslateStarted++;
+      else if (kind === 'dual') this.playback.prewarmDualStarted++;
+      this.dirty = true;
+      return;
+    }
+
+    const now = Date.now();
+    const user = req
+      ? (() => {
+          const { clientHash, country } = extractClientHashAndCountry(req);
+          const u = this.ensureUserRecord(clientHash, country, now);
+          this.trackUserActiveDay(u, now, false);
+          return u;
+        })()
+      : undefined;
+
+    if (kind === 'search') {
+      this.playback.searches++;
+      if (user) user.searchCount = (user.searchCount || 0) + 1;
+    } else if (kind === 'subFetch') {
+      this.playback.subFetches++;
+      if (user) user.subFetchCount = (user.subFetchCount || 0) + 1;
+    } else if (kind === 'translate') {
+      this.playback.translateUserHits++;
+      if (opts?.cacheHit) this.playback.translateCacheHits++;
+      if (user) user.translateFetchCount = (user.translateFetchCount || 0) + 1;
+    } else if (kind === 'dual') {
+      this.playback.dualUserHits++;
+      if (opts?.cacheHit) this.playback.dualCacheHits++;
+      if (user) user.dualFetchCount = (user.dualFetchCount || 0) + 1;
+    } else if (kind === 'transcribe') {
+      this.playback.transcribeRequests++;
+    }
+
+    if (opts?.lang && kind !== 'search') {
+      const cleanLang = opts.lang.trim().toLowerCase();
+      if (cleanLang) {
+        this.playedLanguages.set(cleanLang, (this.playedLanguages.get(cleanLang) || 0) + 1);
+      }
+    }
+    this.dirty = true;
+  }
+
+  public recordLanguageCoverage(lang: string, providerCount: number, aiOffered: boolean): void {
+    const clean = lang.trim().toLowerCase();
+    if (!clean) return;
+    const entry = this.languageCoverage.get(clean) || {
+      queries: 0,
+      providerEmpty: 0,
+      aiOffered: 0
+    };
+    entry.queries++;
+    if (providerCount === 0) entry.providerEmpty++;
+    if (aiOffered) entry.aiOffered++;
+    this.languageCoverage.set(clean, entry);
+    this.dirty = true;
+  }
+
+  public recordAiUsage(params: {
+    task: AiUsageTask;
+    durationMs: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    isError?: boolean;
+    origin?: JobOrigin;
+  }): void {
+    const bucket = this.aiUsage[params.task];
+    if (!bucket) return;
+    bucket.calls++;
+    bucket.totalMs += Math.max(0, params.durationMs);
+    bucket.inputTokens += Math.max(0, params.inputTokens || 0);
+    bucket.outputTokens += Math.max(0, params.outputTokens || 0);
+    if (params.isError) bucket.errors++;
+    if (params.origin === 'prewarm') bucket.prewarmCalls++;
+    else bucket.userCalls++;
     this.dirty = true;
   }
 
@@ -810,8 +1128,186 @@ export class MetricsCollector {
     };
   }
 
+  private computeUserProductStats(now: number) {
+    let active5m = 0;
+    let active1h = 0;
+    let active24h = 0;
+    let active7d = 0;
+    let renderUsers24h = 0;
+    let renderUsersTotal = 0;
+    const countryCounts = new Map<string, number>();
+    const todayDay = Math.floor(now / DAY_MS);
+    const createFeatureCounts = () => ({
+      dual: 0,
+      annotate: 0,
+      aiFallback: 0,
+      aiAlways: 0,
+      aiOff: 0,
+      hasByokAi: 0,
+      hasOsKey: 0,
+      hasSubdlKey: 0,
+      proxyOff: 0,
+      usersWithSubFetch: 0,
+      usersWithTranslate: 0,
+      usersWithDual: 0
+    });
+    const features7d = createFeatureCounts();
+    const featuresTotal = createFeatureCounts();
+    const uniqueConfigs7d = new Set<string>();
+    const uniqueConfigsTotal = new Set<string>();
+    const dailyRequestsToday: number[] = [];
+    const peakDailyRequestsAll: number[] = [];
+    const lifetimeRequestsAll: number[] = [];
+    let d1Eligible = 0;
+    let d1Retained = 0;
+    let d7Eligible = 0;
+    let d7Retained = 0;
+    let d30Eligible = 0;
+    let d30Retained = 0;
+    const cohortMap = new Map<
+      string,
+      {
+        week: string;
+        users: number;
+        d1Eligible: number;
+        d1Retained: number;
+        d7Eligible: number;
+        d7Retained: number;
+        d30Eligible: number;
+        d30Retained: number;
+      }
+    >();
+
+    const tallyFeatures = (target: ReturnType<typeof createFeatureCounts>, u: UserRecord) => {
+      if (u.dual) target.dual++;
+      if (u.annotate) target.annotate++;
+      if (u.aiMode === 'always') target.aiAlways++;
+      else if (u.aiMode === 'off') target.aiOff++;
+      else if (u.aiMode === 'fallback') target.aiFallback++;
+      if (u.hasByokAi) target.hasByokAi++;
+      if (u.hasOsKey) target.hasOsKey++;
+      if (u.hasSubdlKey) target.hasSubdlKey++;
+      if (u.proxySubtitles === false) target.proxyOff++;
+      if ((u.subFetchCount || 0) > 0) target.usersWithSubFetch++;
+      if ((u.translateFetchCount || 0) > 0) target.usersWithTranslate++;
+      if ((u.dualFetchCount || 0) > 0) target.usersWithDual++;
+    };
+
+    for (const u of this.users.values()) {
+      const age = now - u.lastSeen;
+      const is7d = age <= 7 * DAY_MS;
+      if (age <= 5 * 60_000) active5m++;
+      if (age <= 60 * 60_000) active1h++;
+      if (age <= DAY_MS) {
+        active24h++;
+        if (u.viaRender) renderUsers24h++;
+      }
+      if (is7d) active7d++;
+      if (u.viaRender) renderUsersTotal++;
+      countryCounts.set(u.country, (countryCounts.get(u.country) || 0) + 1);
+
+      tallyFeatures(featuresTotal, u);
+      if (u.configHash) uniqueConfigsTotal.add(u.configHash);
+      if (is7d) {
+        tallyFeatures(features7d, u);
+        if (u.configHash) uniqueConfigs7d.add(u.configHash);
+      }
+
+      if (u.lastDay === todayDay && (u.lastDayRequests || 0) > 0) {
+        dailyRequestsToday.push(u.lastDayRequests || 0);
+      }
+      if ((u.peakDayRequests || 0) > 0) {
+        peakDailyRequestsAll.push(u.peakDayRequests || 0);
+      }
+      lifetimeRequestsAll.push(u.requests);
+
+      const firstDay = Math.floor(u.firstSeen / DAY_MS);
+      const maxActiveDay =
+        u.activeDays && u.activeDays.length > 0
+          ? u.activeDays[u.activeDays.length - 1]
+          : Math.floor(u.lastSeen / DAY_MS);
+      const ageDays = todayDay - firstDay;
+      const spanDays = maxActiveDay - firstDay;
+      const week = isoWeekKey(u.firstSeen);
+      let cohort = cohortMap.get(week);
+      if (!cohort) {
+        cohort = {
+          week,
+          users: 0,
+          d1Eligible: 0,
+          d1Retained: 0,
+          d7Eligible: 0,
+          d7Retained: 0,
+          d30Eligible: 0,
+          d30Retained: 0
+        };
+        cohortMap.set(week, cohort);
+      }
+      cohort.users++;
+      if (ageDays >= 1) {
+        d1Eligible++;
+        cohort.d1Eligible++;
+        if (spanDays >= 1) {
+          d1Retained++;
+          cohort.d1Retained++;
+        }
+      }
+      if (ageDays >= 7) {
+        d7Eligible++;
+        cohort.d7Eligible++;
+        if (spanDays >= 7) {
+          d7Retained++;
+          cohort.d7Retained++;
+        }
+      }
+      if (ageDays >= 30) {
+        d30Eligible++;
+        cohort.d30Eligible++;
+        if (spanDays >= 30) {
+          d30Retained++;
+          cohort.d30Retained++;
+        }
+      }
+    }
+
+    const ratePct = (num: number, den: number) =>
+      den > 0 ? Math.round((num / den) * 1000) / 10 : 0;
+
+    return {
+      active5m,
+      active1h,
+      active24h,
+      active7d,
+      renderUsers24h,
+      renderUsersTotal,
+      countryCounts,
+      features: {
+        active7d: { ...features7d, uniqueConfigs: uniqueConfigs7d.size },
+        total: { ...featuresTotal, uniqueConfigs: uniqueConfigsTotal.size }
+      },
+      retention: {
+        retentionMode: 'rolling_on_or_after' as const,
+        d1: { eligible: d1Eligible, retained: d1Retained, ratePercent: ratePct(d1Retained, d1Eligible) },
+        d7: { eligible: d7Eligible, retained: d7Retained, ratePercent: ratePct(d7Retained, d7Eligible) },
+        d30: { eligible: d30Eligible, retained: d30Retained, ratePercent: ratePct(d30Retained, d30Eligible) },
+        weeklyCohorts: Array.from(cohortMap.values())
+          .sort((a, b) => a.week.localeCompare(b.week))
+          .slice(-MAX_WEEKLY_COHORTS)
+      },
+      usageQuantiles: {
+        activeTodayUsers: dailyRequestsToday.length,
+        dailyRequests: summarizeQuantiles(dailyRequestsToday),
+        peakDailyRequests: summarizeQuantiles(peakDailyRequestsAll),
+        lifetimeRequests: summarizeQuantiles(lifetimeRequestsAll)
+      },
+      ratePct
+    };
+  }
+
   public prometheusLatencyMetrics(): string {
+    const esc = (v: string) => v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
     const latency = this.getLatencyDistributions();
+    const product = this.computeUserProductStats(Date.now());
     const lines = [
       '# HELP rosettasubs_route_latency_p50_ms Route response P50 over the latest in-process samples.',
       '# TYPE rosettasubs_route_latency_p50_ms gauge',
@@ -862,31 +1358,141 @@ export class MetricsCollector {
       lines.push(`rosettasubs_search_experiment_empty_responses_total{arm="${arm}"} ${outcome.emptyResponses}`);
       lines.push(`rosettasubs_search_experiment_subtitles_returned_total{arm="${arm}"} ${outcome.subtitlesReturned}`);
     }
+    lines.push(
+      '# HELP rosettasubs_playback_events_total Subtitle search, playback fetch, and prewarm events.',
+      '# TYPE rosettasubs_playback_events_total counter',
+      `rosettasubs_playback_events_total{kind="search"} ${this.playback.searches}`,
+      `rosettasubs_playback_events_total{kind="sub_fetch"} ${this.playback.subFetches}`,
+      `rosettasubs_playback_events_total{kind="translate_user"} ${this.playback.translateUserHits}`,
+      `rosettasubs_playback_events_total{kind="translate_cache_hit"} ${this.playback.translateCacheHits}`,
+      `rosettasubs_playback_events_total{kind="dual_user"} ${this.playback.dualUserHits}`,
+      `rosettasubs_playback_events_total{kind="dual_cache_hit"} ${this.playback.dualCacheHits}`,
+      `rosettasubs_playback_events_total{kind="prewarm_translate"} ${this.playback.prewarmTranslateStarted}`,
+      `rosettasubs_playback_events_total{kind="prewarm_dual"} ${this.playback.prewarmDualStarted}`,
+      `rosettasubs_playback_events_total{kind="transcribe"} ${this.playback.transcribeRequests}`,
+      '# HELP rosettasubs_ai_calls_total AI task calls by task and origin.',
+      '# TYPE rosettasubs_ai_calls_total counter',
+      '# HELP rosettasubs_ai_errors_total AI task errors by task.',
+      '# TYPE rosettasubs_ai_errors_total counter',
+      '# HELP rosettasubs_ai_tokens_total AI tokens consumed by task and direction.',
+      '# TYPE rosettasubs_ai_tokens_total counter'
+    );
+    for (const task of AI_USAGE_TASKS) {
+      const bucket = this.aiUsage[task];
+      lines.push(`rosettasubs_ai_calls_total{task="${task}",origin="user"} ${bucket.userCalls}`);
+      lines.push(`rosettasubs_ai_calls_total{task="${task}",origin="prewarm"} ${bucket.prewarmCalls}`);
+      lines.push(`rosettasubs_ai_errors_total{task="${task}"} ${bucket.errors}`);
+      lines.push(`rosettasubs_ai_tokens_total{task="${task}",direction="input"} ${bucket.inputTokens}`);
+      lines.push(`rosettasubs_ai_tokens_total{task="${task}",direction="output"} ${bucket.outputTokens}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_translation_engine_total Translations and cache hits by engine.',
+      '# TYPE rosettasubs_translation_engine_total counter',
+      '# HELP rosettasubs_translation_origin_total Non-cache translation jobs by origin.',
+      '# TYPE rosettasubs_translation_origin_total counter'
+    );
+    for (const engine of TRANSLATION_ENGINES) {
+      lines.push(`rosettasubs_translation_engine_total{engine="${engine}"} ${this.translationStats[engine].count}`);
+    }
+    for (const origin of ['user', 'prewarm'] as const) {
+      lines.push(`rosettasubs_translation_origin_total{origin="${origin}"} ${this.translationByOrigin[origin].count}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_feature_users Active 7d and total unique users with each feature enabled.',
+      '# TYPE rosettasubs_feature_users gauge'
+    );
+    const featureKeys: Array<[string, keyof typeof product.features.active7d]> = [
+      ['dual', 'dual'],
+      ['annotate', 'annotate'],
+      ['ai_fallback', 'aiFallback'],
+      ['ai_always', 'aiAlways'],
+      ['ai_off', 'aiOff'],
+      ['byok_ai', 'hasByokAi'],
+      ['byok_os', 'hasOsKey'],
+      ['byok_subdl', 'hasSubdlKey'],
+      ['proxy_off', 'proxyOff'],
+      ['unique_configs', 'uniqueConfigs'],
+      ['users_with_sub_fetch', 'usersWithSubFetch'],
+      ['users_with_translate', 'usersWithTranslate'],
+      ['users_with_dual', 'usersWithDual']
+    ];
+    for (const [label, key] of featureKeys) {
+      lines.push(`rosettasubs_feature_users{window="7d",feature="${label}"} ${product.features.active7d[key]}`);
+      lines.push(`rosettasubs_feature_users{window="total",feature="${label}"} ${product.features.total[key]}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_retention_rate_percent Rolling on-or-after user retention percentage.',
+      '# TYPE rosettasubs_retention_rate_percent gauge',
+      '# HELP rosettasubs_retention_users Eligible and retained users by rolling window.',
+      '# TYPE rosettasubs_retention_users gauge'
+    );
+    for (const win of ['d1', 'd7', 'd30'] as const) {
+      const bucket = product.retention[win];
+      lines.push(`rosettasubs_retention_rate_percent{window="${win}"} ${bucket.ratePercent}`);
+      lines.push(`rosettasubs_retention_users{window="${win}",status="eligible"} ${bucket.eligible}`);
+      lines.push(`rosettasubs_retention_users{window="${win}",status="retained"} ${bucket.retained}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_active_today_users Unique users active in the current UTC day.',
+      '# TYPE rosettasubs_active_today_users gauge',
+      `rosettasubs_active_today_users ${product.usageQuantiles.activeTodayUsers}`,
+      '# HELP rosettasubs_user_requests_quantile Per-user request quantiles across daily, peak daily, and lifetime scopes.',
+      '# TYPE rosettasubs_user_requests_quantile gauge'
+    );
+    for (const [scope, q] of [
+      ['daily', product.usageQuantiles.dailyRequests],
+      ['peak_daily', product.usageQuantiles.peakDailyRequests],
+      ['lifetime', product.usageQuantiles.lifetimeRequests]
+    ] as const) {
+      lines.push(`rosettasubs_user_requests_quantile{scope="${scope}",quantile="0.5"} ${q.p50}`);
+      lines.push(`rosettasubs_user_requests_quantile{scope="${scope}",quantile="0.9"} ${q.p90}`);
+      lines.push(`rosettasubs_user_requests_quantile{scope="${scope}",quantile="0.95"} ${q.p95}`);
+      lines.push(`rosettasubs_user_requests_quantile{scope="${scope}",quantile="0.99"} ${q.p99}`);
+      lines.push(`rosettasubs_user_requests_quantile{scope="${scope}",quantile="max"} ${q.max}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_language_queries_total Subtitle queries per configured language.',
+      '# TYPE rosettasubs_language_queries_total counter',
+      '# HELP rosettasubs_language_provider_empty_total Queries with zero provider results per language.',
+      '# TYPE rosettasubs_language_provider_empty_total counter',
+      '# HELP rosettasubs_language_ai_offered_total Queries where an AI fallback track was offered per language.',
+      '# TYPE rosettasubs_language_ai_offered_total counter'
+    );
+    for (const [lang, stat] of Array.from(this.languageCoverage.entries())
+      .sort((a, b) => b[1].queries - a[1].queries)
+      .slice(0, 20)) {
+      const safeLang = esc(lang);
+      lines.push(`rosettasubs_language_queries_total{lang="${safeLang}"} ${stat.queries}`);
+      lines.push(`rosettasubs_language_provider_empty_total{lang="${safeLang}"} ${stat.providerEmpty}`);
+      lines.push(`rosettasubs_language_ai_offered_total{lang="${safeLang}"} ${stat.aiOffered}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_played_languages_total Served subtitle requests per language or dual pair.',
+      '# TYPE rosettasubs_played_languages_total counter'
+    );
+    for (const [lang, count] of Array.from(this.playedLanguages.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 20)) {
+      lines.push(`rosettasubs_played_languages_total{lang="${esc(lang)}"} ${count}`);
+    }
     return `${lines.join('\n')}\n`;
   }
 
   public snapshot() {
     const now = Date.now();
-    let active5m = 0;
-    let active1h = 0;
-    let active24h = 0;
-    let active7d = 0;
-    let renderUsers24h = 0;
-    let renderUsersTotal = 0;
-    const countryCounts = new Map<string, number>();
-
-    for (const u of this.users.values()) {
-      const age = now - u.lastSeen;
-      if (age <= 5 * 60_000) active5m++;
-      if (age <= 60 * 60_000) active1h++;
-      if (age <= 24 * 3600_000) {
-        active24h++;
-        if (u.viaRender) renderUsers24h++;
-      }
-      if (age <= 7 * 24 * 3600_000) active7d++;
-      if (u.viaRender) renderUsersTotal++;
-      countryCounts.set(u.country, (countryCounts.get(u.country) || 0) + 1);
-    }
+    const {
+      active5m,
+      active1h,
+      active24h,
+      active7d,
+      renderUsers24h,
+      renderUsersTotal,
+      countryCounts,
+      features,
+      retention,
+      usageQuantiles,
+      ratePct
+    } = this.computeUserProductStats(now);
 
     const curMin = Math.floor(now / 60000);
     const timeline60m: Array<{
@@ -989,6 +1595,12 @@ export class MetricsCollector {
         byRoute: byRouteWithWindow
       },
       translations: this.translationStats,
+      translationByOrigin: this.translationByOrigin,
+      aiUsage: this.aiUsage,
+      playback: this.playback,
+      features,
+      retention,
+      usageQuantiles,
       providers: this.providerStats,
       latencyDistributions: this.getLatencyDistributions(),
       wyzieQuota: getWyzieQuotaSnapshot(),
@@ -1022,6 +1634,20 @@ export class MetricsCollector {
         .sort((a, b) => b[1] - a[1])
         .slice(0, 15)
         .map(([lang, count]) => ({ lang, count })),
+      playedLanguages: Array.from(this.playedLanguages.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 15)
+        .map(([lang, count]) => ({ lang, count })),
+      languageCoverage: Array.from(this.languageCoverage.entries())
+        .sort((a, b) => b[1].queries - a[1].queries)
+        .slice(0, 20)
+        .map(([lang, stat]) => ({
+          lang,
+          queries: stat.queries,
+          providerEmpty: stat.providerEmpty,
+          aiOffered: stat.aiOffered,
+          emptyRatePercent: ratePct(stat.providerEmpty, stat.queries)
+        })),
       topMedia: Array.from(this.topMedia.values())
         .sort((a, b) => b.count - a.count)
         .slice(0, 15),

@@ -186,4 +186,202 @@ describe('MetricsCollector persistence and eviction', () => {
     ).toBe('/<cfg>/subtitles/series/tt0903747:1:3/filename=BB.mkv.json');
     expect(compactRequestPathForLog(`/${urlSafeCfg}/widgets.json`)).toBe('/<cfg>/widgets.json');
   });
+
+  it('tracks config flags, playback vs prewarm splits, language coverage, and AI token totals across persistence', () => {
+    const { file } = makeTempMetricsPath();
+    const collector = new MetricsCollector({
+      persistPath: file,
+      persistInTest: true
+    });
+
+    const userReq = makeReq('203.0.113.10', '/cfg/subtitles/movie/tt0111161.json');
+    collector.recordConfigFlags(userReq, {
+      configHash: 'abc123def0',
+      dualSubtitles: true,
+      dualSubtitlesAnnotate: true,
+      aiMode: 'fallback',
+      hasByokAi: true,
+      hasOsKey: false,
+      hasSubdlKey: true,
+      proxySubtitles: true,
+      numLanguages: 2
+    });
+    collector.recordPlaybackEvent(userReq, 'search');
+    collector.recordPlaybackEvent(userReq, 'subFetch', { lang: 'spa' });
+    collector.recordPlaybackEvent(userReq, 'translate', { cacheHit: true, lang: 'jpn', origin: 'user' });
+    collector.recordPlaybackEvent(userReq, 'dual', { cacheHit: true, lang: 'jpn+eng', origin: 'user' });
+    collector.recordPlaybackEvent(null, 'translate', { origin: 'prewarm' });
+    collector.recordPlaybackEvent(null, 'dual', { origin: 'prewarm' });
+    collector.recordTranslation('cacheHit', 1, false, 'user');
+    collector.recordTranslation('dualCacheHit', 1, false, 'user');
+    collector.recordTranslation('geminiByok', 420, false, 'prewarm');
+    collector.recordTranslation('geminiByok', 310, false, 'user');
+    collector.recordLanguageCoverage('jpn', 0, true);
+    collector.recordLanguageCoverage('jpn', 4, false);
+    collector.recordAiUsage({
+      task: 'translate',
+      durationMs: 310,
+      inputTokens: 1200,
+      outputTokens: 800,
+      origin: 'user'
+    });
+    collector.recordAiUsage({
+      task: 'annotate',
+      durationMs: 500,
+      inputTokens: 2000,
+      outputTokens: 450,
+      origin: 'user'
+    });
+    collector.recordAiUsage({
+      task: 'transcribe',
+      durationMs: 1500,
+      inputTokens: 3000,
+      outputTokens: 600,
+      origin: 'user'
+    });
+    collector.recordAiUsage({
+      task: 'translate',
+      durationMs: 420,
+      inputTokens: 900,
+      outputTokens: 550,
+      origin: 'prewarm'
+    });
+
+    collector.flushToDisk();
+    const reloaded = new MetricsCollector({
+      persistPath: file,
+      persistInTest: true
+    });
+    const snap = reloaded.snapshot();
+
+    expect(snap.features.active7d).toMatchObject({
+      dual: 1,
+      annotate: 1,
+      aiFallback: 1,
+      hasByokAi: 1,
+      hasOsKey: 0,
+      hasSubdlKey: 1,
+      uniqueConfigs: 1,
+      usersWithSubFetch: 1,
+      usersWithTranslate: 1,
+      usersWithDual: 1
+    });
+    expect(snap.playback).toEqual({
+      searches: 1,
+      subFetches: 1,
+      translateUserHits: 1,
+      translateCacheHits: 1,
+      dualUserHits: 1,
+      dualCacheHits: 1,
+      prewarmTranslateStarted: 1,
+      prewarmDualStarted: 1,
+      transcribeRequests: 0
+    });
+    expect(snap.translations.cacheHit.count).toBe(1);
+    expect(snap.translations.dualCacheHit.count).toBe(1);
+    expect(snap.translationByOrigin.user.count).toBe(1);
+    expect(snap.translationByOrigin.prewarm.count).toBe(1);
+    expect(snap.playedLanguages).toEqual([
+      { lang: 'spa', count: 1 },
+      { lang: 'jpn', count: 1 },
+      { lang: 'jpn+eng', count: 1 }
+    ]);
+    expect(snap.languageCoverage).toEqual([
+      { lang: 'jpn', queries: 2, providerEmpty: 1, aiOffered: 1, emptyRatePercent: 50 }
+    ]);
+    expect(snap.aiUsage.translate).toMatchObject({
+      calls: 2,
+      inputTokens: 2100,
+      outputTokens: 1350,
+      userCalls: 1,
+      prewarmCalls: 1
+    });
+    expect(snap.aiUsage.annotate.calls).toBe(1);
+    expect(snap.aiUsage.transcribe.calls).toBe(1);
+
+    const prom = reloaded.prometheusLatencyMetrics();
+    expect(prom).toContain('rosettasubs_playback_events_total{kind="prewarm_translate"} 1');
+    expect(prom).toContain('rosettasubs_ai_tokens_total{task="translate",direction="input"} 2100');
+    expect(prom).toContain('rosettasubs_language_provider_empty_total{lang="jpn"} 1');
+    expect(prom).toContain('rosettasubs_language_ai_offered_total{lang="jpn"} 1');
+    expect(prom).toContain('rosettasubs_played_languages_total{lang="jpn+eng"} 1');
+    expect(prom).toContain('rosettasubs_translation_engine_total{engine="dualCacheHit"} 1');
+    expect(prom).toContain('rosettasubs_translation_origin_total{origin="prewarm"} 1');
+    expect(prom).toContain('rosettasubs_feature_users{window="7d",feature="dual"} 1');
+    expect(prom).toContain('rosettasubs_retention_rate_percent{window="d1"}');
+    expect(prom).toContain('rosettasubs_user_requests_quantile{scope="daily",quantile="0.95"}');
+  });
+
+  it('computes rolling D1/D7/D30 cohort retention and daily request quantiles', () => {
+    const { file } = makeTempMetricsPath();
+    const now = Date.now();
+    const dayMs = 86_400_000;
+    const todayDay = Math.floor(now / dayMs);
+    const makeUser = (
+      hash: string,
+      firstDaysAgo: number,
+      lastDaysAgo: number,
+      todayReqs: number,
+      peakReqs: number,
+      totalReqs: number
+    ) => [
+      hash,
+      {
+        firstSeen: (todayDay - firstDaysAgo) * dayMs + 1000,
+        lastSeen: (todayDay - lastDaysAgo) * dayMs + 1000,
+        requests: totalReqs,
+        bytesSent: 100,
+        country: 'US',
+        activeDays: [todayDay - firstDaysAgo, todayDay - lastDaysAgo].filter(
+          (v, idx, arr) => arr.indexOf(v) === idx
+        ),
+        lastDay: lastDaysAgo === 0 ? todayDay : todayDay - lastDaysAgo,
+        lastDayRequests: lastDaysAgo === 0 ? todayReqs : 1,
+        peakDayRequests: peakReqs
+      }
+    ];
+
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        startedAt: now - 40 * dayMs,
+        totalRequests: 100,
+        totalBytesSent: 1000,
+        totalBytesReceived: 0,
+        byRoute: {},
+        byStatus: { '2xx': 100, '3xx': 0, '4xx': 0, '5xx': 0 },
+        users: [
+          makeUser('u1', 35, 0, 10, 12, 50), // D1, D7, D30 retained
+          makeUser('u2', 10, 2, 0, 5, 20), // D1, D7 retained; not D30 eligible
+          makeUser('u3', 3, 3, 0, 2, 2), // D1 eligible & churned; not D7 eligible
+          makeUser('u4', 0, 0, 4, 4, 4) // not eligible yet
+        ],
+        topLanguages: [],
+        topMedia: []
+      }),
+      'utf8'
+    );
+
+    const reloaded = new MetricsCollector({
+      persistPath: file,
+      persistInTest: true
+    });
+    const snap = reloaded.snapshot();
+
+    expect(snap.retention.retentionMode).toBe('rolling_on_or_after');
+    expect(snap.retention.d1).toEqual({ eligible: 3, retained: 2, ratePercent: 66.7 });
+    expect(snap.retention.d7).toEqual({ eligible: 2, retained: 2, ratePercent: 100 });
+    expect(snap.retention.d30).toEqual({ eligible: 1, retained: 1, ratePercent: 100 });
+    expect(snap.retention.weeklyCohorts.length).toBeGreaterThanOrEqual(2);
+    expect(snap.usageQuantiles.activeTodayUsers).toBe(2);
+    expect(snap.usageQuantiles.dailyRequests).toEqual({
+      p50: 10,
+      p90: 10,
+      p95: 10,
+      p99: 10,
+      max: 10
+    });
+    expect(snap.usageQuantiles.peakDailyRequests.max).toBe(12);
+    expect(snap.usageQuantiles.lifetimeRequests.max).toBe(50);
+  });
 });

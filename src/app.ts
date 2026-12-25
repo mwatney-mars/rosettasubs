@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import {
@@ -20,6 +21,7 @@ import { annotateSrtIdioms, transcribeMediaToSrt, translateSrtContent } from './
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
 import { searchCache, subtitleContentCache } from './cache';
 import {
+  JobOrigin,
   compactRequestPathForLog,
   getSearchLatencyExperimentArm,
   isPrivateLanRequest,
@@ -334,7 +336,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
   let activePrewarms = 0;
   const MAX_CONCURRENT_PREWARMS = 3;
 
-  const prepareTranslationJob = (payload: TranslateTokenPayload) => {
+  const prepareTranslationJob = (payload: TranslateTokenPayload, origin: JobOrigin = 'user') => {
     const canonSrc = canonicalSubtitleCacheUrl(payload.src.u);
     const cacheKey = `tr:${payload.aiProvider}:${payload.aiModel ?? ''}:${payload.fromLang}:${payload.toLang}:${canonSrc}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
     const sharedKey = `tr:shared:${payload.fromLang}:${payload.toLang}:${canonSrc}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
@@ -361,7 +363,8 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
             aiProvider: payload.aiProvider,
             apiKey: payload.aiApiKey,
             model: payload.aiModel,
-            baseUrl: payload.aiBaseUrl
+            baseUrl: payload.aiBaseUrl,
+            origin
           });
 
           if (translatedSrt.trim()) {
@@ -383,7 +386,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
     return { cached, jobKey, getOrStartJob };
   };
 
-  const prepareDualJob = (payload: DualTokenPayload) => {
+  const prepareDualJob = (payload: DualTokenPayload, origin: JobOrigin = 'user') => {
     const cacheKey = [
       'dual',
       canonicalSubtitleCacheUrl(payload.primary?.u ?? ''),
@@ -433,7 +436,8 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
               aiProvider,
               apiKey: payload.aiApiKey,
               model: payload.aiModel,
-              baseUrl: payload.aiBaseUrl
+              baseUrl: payload.aiBaseUrl,
+              origin
             });
           } else if (payload.secondary) {
             secondarySrt = await fetchAndNormalizeSubtitle({
@@ -447,7 +451,8 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
               aiProvider,
               apiKey: payload.aiApiKey,
               model: payload.aiModel,
-              baseUrl: payload.aiBaseUrl
+              baseUrl: payload.aiBaseUrl,
+              origin
             });
           }
 
@@ -460,7 +465,8 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
                 aiProvider,
                 apiKey: payload.aiApiKey,
                 model: payload.aiModel,
-                baseUrl: payload.aiBaseUrl
+                baseUrl: payload.aiBaseUrl,
+                origin
               });
             } catch (annErr) {
               const annMsg = annErr instanceof Error ? annErr.message : String(annErr);
@@ -497,6 +503,22 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
 
       const query = parseStremioSubtitleRequest(type, rawId, rawExtra, config.languages);
       metrics.recordSubtitleQuery(type, query.imdbId, config.languages);
+      const isConfiguredSubtitlesReq = !req.path.startsWith('/subtitles/');
+      const configHash = isConfiguredSubtitlesReq
+        ? crypto.createHash('sha256').update(JSON.stringify(config)).digest('hex').slice(0, 10)
+        : 'default';
+      metrics.recordConfigFlags(req, {
+        configHash,
+        dualSubtitles: config.dualSubtitles,
+        dualSubtitlesAnnotate: Boolean(config.dualSubtitlesAnnotate),
+        aiMode: config.aiMode,
+        hasByokAi: Boolean(config.aiApiKey),
+        hasOsKey: Boolean(config.openSubtitlesApiKey),
+        hasSubdlKey: Boolean(config.subdlApiKey),
+        proxySubtitles: config.proxySubtitles,
+        numLanguages: config.languages.length
+      });
+      metrics.recordPlaybackEvent(req, 'search');
       const baseUrl = resolveBaseUrl(req);
       const descriptiveLang = req.query.descriptiveLang === '1';
       const viaRender = req.query.via === 'render';
@@ -513,7 +535,10 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
         descriptiveLang,
         viaRender,
         searchExperimentArm,
-        searchResponseBudgetMs
+        searchResponseBudgetMs,
+        onLanguageCoverage: (lang, providerCount, aiOffered) => {
+          metrics.recordLanguageCoverage(lang, providerCount, aiOffered);
+        }
       });
       if (
         prewarmEnabled &&
@@ -546,7 +571,10 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
           (prewarmDualPayload.primary || prewarmDualPayload.secondary) &&
           !prewarmDualPayload.annotate
         ) {
-          const { cached, jobKey, getOrStartJob } = prepareDualJob(prewarmDualPayload);
+          const { cached, jobKey, getOrStartJob } = prepareDualJob(prewarmDualPayload, 'prewarm');
+          if (!cached && !inFlightJobs.has(jobKey) && activePrewarms < MAX_CONCURRENT_PREWARMS) {
+            metrics.recordPlaybackEvent(null, 'dual', { origin: 'prewarm' });
+          }
           tryStartPrewarm(
             jobKey,
             cached,
@@ -561,7 +589,10 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
         );
         const prewarmPayload = tokenMatch ? decodeTranslateToken(tokenMatch[1]) : null;
         if (prewarmPayload && prewarmPayload.src && prewarmPayload.toLang) {
-          const { cached, jobKey, getOrStartJob } = prepareTranslationJob(prewarmPayload);
+          const { cached, jobKey, getOrStartJob } = prepareTranslationJob(prewarmPayload, 'prewarm');
+          if (!cached && !inFlightJobs.has(jobKey) && activePrewarms < MAX_CONCURRENT_PREWARMS) {
+            metrics.recordPlaybackEvent(null, 'translate', { origin: 'prewarm' });
+          }
           tryStartPrewarm(
             jobKey,
             cached,
@@ -660,6 +691,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       return;
     }
 
+    metrics.recordPlaybackEvent(req, 'subFetch', { lang: payload.l });
     try {
       const srt = await fetchAndNormalizeSubtitle(payload);
       logEvent(
@@ -684,9 +716,14 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       return;
     }
 
-    const { cached, getOrStartJob } = prepareTranslationJob(payload);
+    const { cached, getOrStartJob } = prepareTranslationJob(payload, 'user');
+    metrics.recordPlaybackEvent(req, 'translate', {
+      cacheHit: Boolean(cached),
+      lang: payload.toLang,
+      origin: 'user'
+    });
     if (cached) {
-      metrics.recordTranslation('cacheHit', 1, false);
+      metrics.recordTranslation('cacheHit', 1, false, 'user');
       sendSubtitleResponse(req, res, cached, 'public, max-age=86400');
       return;
     }
@@ -721,9 +758,14 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       return;
     }
 
-    const { cached, getOrStartJob } = prepareDualJob(payload);
+    const { cached, getOrStartJob } = prepareDualJob(payload, 'user');
+    metrics.recordPlaybackEvent(req, 'dual', {
+      cacheHit: Boolean(cached),
+      lang: `${payload.primaryLang}+${payload.secondaryLang}`,
+      origin: 'user'
+    });
     if (cached) {
-      metrics.recordTranslation('cacheHit', 1, false);
+      metrics.recordTranslation('dualCacheHit', 1, false, 'user');
       sendSubtitleResponse(req, res, cached, 'public, max-age=86400');
       return;
     }
@@ -774,6 +816,7 @@ export function createApp(options?: { enablePrewarm?: boolean }) {
       return;
     }
 
+    metrics.recordPlaybackEvent(req, 'transcribe', { lang: String(targetLang || 'eng') });
     try {
       const srt = await transcribeMediaToSrt({
         mediaBase64: encodedMedia,

@@ -4,7 +4,7 @@ import { AIProviderName, SrtCue } from '../types';
 import { getLanguageName, toIso639_1 } from '../languages';
 import { normalizeToSrt, parseSrt, serializeSrt } from '../subtitleConverter';
 import { subtitleContentCache } from '../cache';
-import { metrics, sanitizeErrorMessageForLog } from '../metrics';
+import { JobOrigin, metrics, sanitizeErrorMessageForLog } from '../metrics';
 import { UnsafeUrlError, assertSafeExternalUrl } from '../urlSafety';
 
 const TRUSTED_AI_BASE_URLS = new Set([
@@ -41,6 +41,13 @@ export interface TranslateOptions {
   model?: string;
   baseUrl?: string;
   batchSize?: number;
+  origin?: JobOrigin;
+}
+
+interface LlmJsonResult {
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
 }
 
 export interface MultimodalTranscribeOptions {
@@ -186,7 +193,7 @@ async function callGeminiJson(
   apiKey: string,
   model = 'gemini-2.5-flash',
   baseUrl?: string
-): Promise<string> {
+): Promise<LlmJsonResult> {
   const primaryModel = normalizeGeminiModelName(model);
   const allCandidates = Array.from(
     new Set([
@@ -238,8 +245,13 @@ async function callGeminiJson(
       if (res.ok) {
         const data = (await res.json()) as {
           candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
         };
-        return data.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+        return {
+          text: data.candidates?.[0]?.content?.parts?.[0]?.text || '[]',
+          inputTokens: data.usageMetadata?.promptTokenCount || 0,
+          outputTokens: data.usageMetadata?.candidatesTokenCount || 0
+        };
       }
       lastStatus = res.status;
       lastErrText = await res.text().catch(() => '');
@@ -270,7 +282,7 @@ async function callOpenAiJson(
   apiKey: string,
   model = 'gpt-4o-mini',
   baseUrl = 'https://api.openai.com/v1'
-): Promise<string> {
+): Promise<LlmJsonResult> {
   const safeBaseUrl = await assertSafeAiBaseUrl(baseUrl);
   const url = `${safeBaseUrl}/chat/completions`;
   const controller = new AbortController();
@@ -309,8 +321,13 @@ async function callOpenAiJson(
 
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
   };
-  return data.choices?.[0]?.message?.content || '[]';
+  return {
+    text: data.choices?.[0]?.message?.content || '[]',
+    inputTokens: data.usage?.prompt_tokens || 0,
+    outputTokens: data.usage?.completion_tokens || 0
+  };
 }
 
 function parseJsonBatchResponse(rawText: string): CueBatchItem[] {
@@ -592,7 +609,7 @@ async function translateBatchViaLlm(
   toLangName: string,
   apiKey: string,
   options: TranslateOptions
-): Promise<Map<number, string>> {
+): Promise<{ map: Map<number, string>; inputTokens: number; outputTokens: number }> {
   const payload: CueBatchItem[] = batch.map((c) => ({ i: c.index, t: c.text }));
   const prompt = [
     `Translate the following subtitle dialogue lines from ${fromLangName} to ${toLangName}.`,
@@ -609,7 +626,7 @@ async function translateBatchViaLlm(
     options.baseUrl
   );
 
-  const rawJson =
+  const llmRes =
     effectiveProvider === 'openai'
       ? await callOpenAiJson(
           prompt,
@@ -624,7 +641,7 @@ async function translateBatchViaLlm(
           options.baseUrl
         );
 
-  const items = parseJsonBatchResponse(rawJson);
+  const items = parseJsonBatchResponse(llmRes.text);
   const map = new Map<number, string>();
   for (const item of items) {
     if (typeof item.i === 'number' && typeof item.t === 'string') {
@@ -634,7 +651,7 @@ async function translateBatchViaLlm(
   if (map.size === 0) {
     throw new Error('AI translation returned empty JSON batch');
   }
-  return map;
+  return { map, inputTokens: llmRes.inputTokens, outputTokens: llmRes.outputTokens };
 }
 
 async function translateCuesViaLlm(
@@ -643,7 +660,7 @@ async function translateCuesViaLlm(
   toLangName: string,
   apiKey: string,
   options: TranslateOptions
-): Promise<Map<number, string>> {
+): Promise<{ map: Map<number, string>; inputTokens: number; outputTokens: number }> {
   const batchSize = options.batchSize ?? 120;
   const batches: SrtCue[][] = [];
   for (let i = 0; i < cues.length; i += batchSize) {
@@ -651,6 +668,8 @@ async function translateCuesViaLlm(
   }
 
   const translatedMap = new Map<number, string>();
+  let inputTokens = 0;
+  let outputTokens = 0;
   const concurrency = 6;
   let firstError: Error | undefined;
   let succeededBatches = 0;
@@ -663,7 +682,9 @@ async function translateCuesViaLlm(
     for (const res of settled) {
       if (res.status === 'fulfilled') {
         succeededBatches++;
-        for (const [idx, text] of res.value.entries()) {
+        inputTokens += res.value.inputTokens;
+        outputTokens += res.value.outputTokens;
+        for (const [idx, text] of res.value.map.entries()) {
           translatedMap.set(idx, text);
         }
       } else if (!firstError) {
@@ -675,7 +696,7 @@ async function translateCuesViaLlm(
     }
   }
 
-  return translatedMap;
+  return { map: translatedMap, inputTokens, outputTokens };
 }
 
 function finalizeTranslatedSrt(
@@ -759,11 +780,11 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
 
     const allTranslated = translatedMap.size === uniqueCues.length;
     if (allTranslated || (!apiKey && translatedMap.size > 0)) {
-      metrics.recordTranslation('freeBuiltIn', Date.now() - gtxT0, false);
+      metrics.recordTranslation('freeBuiltIn', Date.now() - gtxT0, false, options.origin);
       return finalizeTranslatedSrt(cues, cueGroupByRepIndex, translatedMap);
     }
     if (!apiKey) {
-      metrics.recordTranslation('freeBuiltIn', Date.now() - gtxT0, true);
+      metrics.recordTranslation('freeBuiltIn', Date.now() - gtxT0, true, options.origin);
       throw gtxError || new Error('Fallback translation returned empty output');
     }
   }
@@ -778,11 +799,20 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
   const llmT0 = Date.now();
 
   try {
-    const llmMap = await translateCuesViaLlm(missingCues, fromName, toName, apiKey, options);
-    for (const [idx, text] of llmMap.entries()) {
+    const llmRes = await translateCuesViaLlm(missingCues, fromName, toName, apiKey, options);
+    for (const [idx, text] of llmRes.map.entries()) {
       translatedMap.set(idx, text);
     }
-    metrics.recordTranslation(byokEngine, Date.now() - llmT0, false);
+    const elapsedMs = Date.now() - llmT0;
+    metrics.recordTranslation(byokEngine, elapsedMs, false, options.origin);
+    metrics.recordAiUsage({
+      task: 'translate',
+      durationMs: elapsedMs,
+      inputTokens: llmRes.inputTokens,
+      outputTokens: llmRes.outputTokens,
+      isError: false,
+      origin: options.origin
+    });
     return finalizeTranslatedSrt(cues, cueGroupByRepIndex, translatedMap);
   } catch (llmErr) {
     if (llmErr instanceof UnsafeUrlError) {
@@ -800,7 +830,7 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
         for (const [idx, text] of recovery.map.entries()) {
           translatedMap.set(idx, text);
         }
-        metrics.recordTranslation('quotaFallback', Date.now() - fbT0, false);
+        metrics.recordTranslation('quotaFallback', Date.now() - fbT0, false, options.origin);
         return finalizeTranslatedSrt(cues, cueGroupByRepIndex, translatedMap);
       }
     }
@@ -809,7 +839,14 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
       return finalizeTranslatedSrt(cues, cueGroupByRepIndex, translatedMap);
     }
 
-    metrics.recordTranslation(byokEngine, Date.now() - llmT0, true);
+    const elapsedMs = Date.now() - llmT0;
+    metrics.recordTranslation(byokEngine, elapsedMs, true, options.origin);
+    metrics.recordAiUsage({
+      task: 'translate',
+      durationMs: elapsedMs,
+      isError: true,
+      origin: options.origin
+    });
     throw llmErr;
   }
 }
@@ -819,7 +856,7 @@ async function annotateBatch(
   fromLangName: string,
   toLangName: string,
   options: TranslateOptions
-): Promise<Map<number, string>> {
+): Promise<{ map: Map<number, string>; inputTokens: number; outputTokens: number; called: boolean }> {
   const payload: CueBatchItem[] = batch.map((c) => ({ i: c.index, t: c.text }));
   const prompt = [
     `Analyze the following ${fromLangName} subtitle lines for a language learner whose native language is ${toLangName}.`,
@@ -837,7 +874,7 @@ async function annotateBatch(
       : process.env.GEMINI_API_KEY);
 
   if (!apiKey) {
-    return new Map();
+    return { map: new Map(), inputTokens: 0, outputTokens: 0, called: false };
   }
 
   const effectiveProvider = resolveEffectiveProvider(
@@ -846,7 +883,7 @@ async function annotateBatch(
     options.baseUrl
   );
 
-  const rawJson =
+  const llmRes =
     effectiveProvider === 'openai'
       ? await callOpenAiJson(
           prompt,
@@ -861,14 +898,19 @@ async function annotateBatch(
           options.baseUrl
         );
 
-  const items = parseJsonBatchResponse(rawJson);
+  const items = parseJsonBatchResponse(llmRes.text);
   const map = new Map<number, string>();
   for (const item of items) {
     if (typeof item.i === 'number' && typeof item.t === 'string') {
       map.set(item.i, item.t);
     }
   }
-  return map;
+  return {
+    map,
+    inputTokens: llmRes.inputTokens,
+    outputTokens: llmRes.outputTokens,
+    called: true
+  };
 }
 
 export async function annotateSrtIdioms(options: TranslateOptions): Promise<string> {
@@ -886,17 +928,46 @@ export async function annotateSrtIdioms(options: TranslateOptions): Promise<stri
 
   const annotatedMap = new Map<number, string>();
   const concurrency = 8;
+  const t0 = Date.now();
+  let calledAny = false;
+  let inputTokens = 0;
+  let outputTokens = 0;
 
-  for (let i = 0; i < batches.length; i += concurrency) {
-    const slice = batches.slice(i, i + concurrency);
-    const results = await Promise.all(
-      slice.map((batch) => annotateBatch(batch, fromName, toName, options))
-    );
-    for (const batchMap of results) {
-      for (const [idx, text] of batchMap.entries()) {
-        annotatedMap.set(idx, text);
+  try {
+    for (let i = 0; i < batches.length; i += concurrency) {
+      const slice = batches.slice(i, i + concurrency);
+      const results = await Promise.all(
+        slice.map((batch) => annotateBatch(batch, fromName, toName, options))
+      );
+      for (const batchRes of results) {
+        if (batchRes.called) calledAny = true;
+        inputTokens += batchRes.inputTokens;
+        outputTokens += batchRes.outputTokens;
+        for (const [idx, text] of batchRes.map.entries()) {
+          annotatedMap.set(idx, text);
+        }
       }
     }
+    if (calledAny) {
+      metrics.recordAiUsage({
+        task: 'annotate',
+        durationMs: Date.now() - t0,
+        inputTokens,
+        outputTokens,
+        isError: false,
+        origin: options.origin
+      });
+    }
+  } catch (err) {
+    metrics.recordAiUsage({
+      task: 'annotate',
+      durationMs: Date.now() - t0,
+      inputTokens,
+      outputTokens,
+      isError: true,
+      origin: options.origin
+    });
+    throw err;
   }
 
   const annotatedCues: SrtCue[] = cues.map((cue) => ({
@@ -933,6 +1004,7 @@ export async function transcribeMediaToSrt(
   ].join('\n');
 
   const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const t0 = Date.now();
   let res: Response;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MULTIMODAL_REQUEST_TIMEOUT_MS);
@@ -964,12 +1036,24 @@ export async function transcribeMediaToSrt(
     });
   } catch (netErr) {
     clearTimeout(timer);
+    metrics.recordAiUsage({
+      task: 'transcribe',
+      durationMs: Date.now() - t0,
+      isError: true,
+      origin: 'user'
+    });
     const rawMsg = netErr instanceof Error ? netErr.message : String(netErr);
     throw new Error(`Gemini multimodal transcription error: ${sanitizeErrorMessageForLog(rawMsg)}`);
   }
 
   try {
     if (!res.ok) {
+      metrics.recordAiUsage({
+        task: 'transcribe',
+        durationMs: Date.now() - t0,
+        isError: true,
+        origin: 'user'
+      });
       const errText = await res.text().catch(() => '');
       throw new Error(
         `Gemini multimodal transcription error (${res.status}): ${sanitizeErrorMessageForLog(errText).slice(0, 800)}`
@@ -978,6 +1062,7 @@ export async function transcribeMediaToSrt(
 
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
     };
 
     const rawText = (data.candidates?.[0]?.content?.parts?.[0]?.text || '')
@@ -989,6 +1074,14 @@ export async function transcribeMediaToSrt(
     if (normalized.trim()) {
       subtitleContentCache.set(cacheKey, normalized);
     }
+    metrics.recordAiUsage({
+      task: 'transcribe',
+      durationMs: Date.now() - t0,
+      inputTokens: data.usageMetadata?.promptTokenCount || 0,
+      outputTokens: data.usageMetadata?.candidatesTokenCount || 0,
+      isError: false,
+      origin: 'user'
+    });
     return normalized;
   } finally {
     clearTimeout(timer);

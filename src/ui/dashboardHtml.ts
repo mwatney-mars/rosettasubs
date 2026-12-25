@@ -556,6 +556,31 @@ export function renderDashboardPage(): string {
           <h2>Translation engines</h2>
           <div id="translationPills" class="rank-list"></div>
         </div>
+        <div class="card">
+          <h2>
+            <span>Playback vs search</span>
+            <span id="playbackSummary" class="meta-status">0%</span>
+          </h2>
+          <div id="playbackPills" class="rank-list"></div>
+        </div>
+        <div class="card">
+          <h2>
+            <span>Feature adoption (7d / all)</span>
+            <span id="featureSummary" class="meta-status">0 cfg</span>
+          </h2>
+          <div id="featurePills" class="rank-list"></div>
+        </div>
+        <div class="card">
+          <h2>AI usage &amp; tokens</h2>
+          <div id="aiUsagePills" class="rank-list"></div>
+        </div>
+        <div class="card">
+          <h2>
+            <span>Retention &amp; quantiles</span>
+            <span class="meta-status">rolling</span>
+          </h2>
+          <div id="retentionPills" class="rank-list"></div>
+        </div>
         <div class="card" id="wyzieQuotaCard" style="display:none">
           <h2>
             <span>Wyzie Pro Quota</span>
@@ -572,8 +597,16 @@ export function renderDashboardPage(): string {
           <div id="searchExperimentPills" class="rank-list"></div>
         </div>
         <div class="card">
-          <h2>Top languages</h2>
+          <h2>Top languages (searched)</h2>
           <div id="langPills" class="rank-list"></div>
+        </div>
+        <div class="card">
+          <h2>Played languages (served)</h2>
+          <div id="playedLangPills" class="rank-list"></div>
+        </div>
+        <div class="card">
+          <h2>Language coverage (empty %)</h2>
+          <div id="langCoveragePills" class="rank-list"></div>
         </div>
         <div class="card">
           <h2>Top countries</h2>
@@ -670,12 +703,28 @@ export function renderDashboardPage(): string {
     };
 
     const TRANSLATION_LABELS = {
-      cacheHit: 'Disk / RAM cache hit',
+      cacheHit: 'Disk / RAM cache hit (translate)',
+      dualCacheHit: 'Disk / RAM cache hit (dual)',
       freeBuiltIn: 'Built-in primary (Google)',
       geminiByok: 'Gemini BYOK (429 rescue)',
       openaiByok: 'OpenAI BYOK (429 rescue)',
       quotaFallback: 'Cooldown recovery (Google)'
     };
+
+    const AI_TASK_LABELS = {
+      translate: 'Translate (LLM)',
+      annotate: 'Idiom annotate',
+      transcribe: 'Audio transcribe'
+    };
+
+    function escapeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
     const PROVIDER_LABELS = {
       osv3: 'OpenSubtitles v3 (Stremio)',
@@ -893,6 +942,18 @@ export function renderDashboardPage(): string {
 
         const trPills = document.getElementById('translationPills');
         if (d.translations) {
+          const originRows = d.translationByOrigin
+            ? ['user', 'prewarm'].map((o) => {
+                const st = d.translationByOrigin[o] || { count: 0, errors: 0, totalMs: 0 };
+                const avg = st.count > 0 ? Math.round(st.totalMs / st.count) + ' ms' : '-';
+                const errBadge = st.errors > 0 ? ' • <span class="status-err">' + st.errors + ' err</span>' : '';
+                return (
+                  '<div class="rank-row"><span>Origin: ' + o + '</span><strong>' +
+                  st.count.toLocaleString() +
+                  ' <span class="meta-status">(' + avg + errBadge + ')</span></strong></div>'
+                );
+              }).join('')
+            : '';
           trPills.innerHTML = Object.entries(TRANSLATION_LABELS)
             .map(([k, label]) => {
               const st = d.translations[k] || { count: 0, errors: 0, totalMs: 0 };
@@ -909,7 +970,82 @@ export function renderDashboardPage(): string {
                 ')</span></strong></div>'
               );
             })
-            .join('');
+            .join('') + originRows;
+        }
+
+        const pbPills = document.getElementById('playbackPills');
+        const pbSummary = document.getElementById('playbackSummary');
+        if (pbPills && d.playback) {
+          const pb = d.playback;
+          const totalFetches = (pb.subFetches || 0) + (pb.translateUserHits || 0) + (pb.dualUserHits || 0);
+          const ratio = pb.searches > 0 ? ((totalFetches / pb.searches) * 100).toFixed(1) + '%' : '0%';
+          if (pbSummary) pbSummary.textContent = ratio + ' fetch/search';
+          pbPills.innerHTML = [
+            ['Searches (/subtitles)', (pb.searches || 0).toLocaleString()],
+            ['Sub fetches (/sub)', (pb.subFetches || 0).toLocaleString()],
+            ['Translate hits (cache)', (pb.translateUserHits || 0).toLocaleString() + ' <span class="meta-status">(' + (pb.translateCacheHits || 0).toLocaleString() + ' hit)</span>'],
+            ['Dual hits (cache)', (pb.dualUserHits || 0).toLocaleString() + ' <span class="meta-status">(' + (pb.dualCacheHits || 0).toLocaleString() + ' hit)</span>'],
+            ['Prewarm translate / dual', (pb.prewarmTranslateStarted || 0).toLocaleString() + ' / ' + (pb.prewarmDualStarted || 0).toLocaleString()],
+            ['Transcribe requests', (pb.transcribeRequests || 0).toLocaleString()]
+          ].map(([label, val]) => '<div class="rank-row"><span>' + label + '</span><strong>' + val + '</strong></div>').join('');
+        }
+
+        const featPills = document.getElementById('featurePills');
+        const featSummary = document.getElementById('featureSummary');
+        if (featPills && d.features) {
+          const f7 = d.features.active7d || {};
+          const ft = d.features.total || {};
+          if (featSummary) featSummary.textContent = (f7.uniqueConfigs || 0).toLocaleString() + ' / ' + (ft.uniqueConfigs || 0).toLocaleString() + ' cfg';
+          const pair = (k) => (f7[k] || 0).toLocaleString() + ' <span class="meta-status">/ ' + (ft[k] || 0).toLocaleString() + '</span>';
+          featPills.innerHTML = [
+            ['Dual subs enabled', pair('dual')],
+            ['Idiom annotations', pair('annotate')],
+            ['AI fallback / always / off', (f7.aiFallback || 0) + ' / ' + (f7.aiAlways || 0) + ' / ' + (f7.aiOff || 0)],
+            ['BYOK AI / OS / SubDL', (f7.hasByokAi || 0) + ' / ' + (f7.hasOsKey || 0) + ' / ' + (f7.hasSubdlKey || 0)],
+            ['Proxy disabled', pair('proxyOff')],
+            ['Users w/ sub / tr / dual', (f7.usersWithSubFetch || 0) + ' / ' + (f7.usersWithTranslate || 0) + ' / ' + (f7.usersWithDual || 0)]
+          ].map(([label, val]) => '<div class="rank-row"><span>' + label + '</span><strong>' + val + '</strong></div>').join('');
+        }
+
+        const aiPills = document.getElementById('aiUsagePills');
+        if (aiPills && d.aiUsage) {
+          aiPills.innerHTML = Object.entries(AI_TASK_LABELS).map(([k, label]) => {
+            const b = d.aiUsage[k] || { calls: 0, errors: 0, totalMs: 0, inputTokens: 0, outputTokens: 0, prewarmCalls: 0, userCalls: 0 };
+            const avg = b.calls > 0 ? Math.round(b.totalMs / b.calls) + ' ms' : '-';
+            const errBadge = b.errors > 0 ? ' • <span class="status-err">' + b.errors + ' err</span>' : '';
+            const tokStr = (b.inputTokens || 0).toLocaleString() + '→' + (b.outputTokens || 0).toLocaleString() + ' tok';
+            return (
+              '<div class="rank-row"><span>' + label +
+              ' <span class="meta-status">(' + (b.userCalls || 0) + 'u/' + (b.prewarmCalls || 0) + 'p)</span></span>' +
+              '<strong>' + b.calls.toLocaleString() + ' <span class="meta-status">(' + avg + ', ' + tokStr + errBadge + ')</span></strong></div>'
+            );
+          }).join('');
+        }
+
+        const retPills = document.getElementById('retentionPills');
+        if (retPills && d.retention) {
+          const r = d.retention;
+          const q = d.usageQuantiles || {};
+          const dr = q.dailyRequests || { p50: 0, p90: 0, p95: 0, p99: 0, max: 0 };
+          const pk = q.peakDailyRequests || { p50: 0, p90: 0, p95: 0, p99: 0, max: 0 };
+          const lt = q.lifetimeRequests || { p50: 0, p90: 0, p95: 0, p99: 0, max: 0 };
+          const fmtRet = (b) => b ? b.ratePercent + '% <span class="meta-status">(' + b.retained + '/' + b.eligible + ')</span>' : '-';
+          const rows = [
+            ['D1 retention', fmtRet(r.d1)],
+            ['D7 retention', fmtRet(r.d7)],
+            ['D30 retention', fmtRet(r.d30)],
+            ['Today reqs p50/p95/max', dr.p50 + ' / ' + dr.p95 + ' / ' + dr.max + ' <span class="meta-status">(' + (q.activeTodayUsers || 0) + 'u)</span>'],
+            ['Peak daily p50/p95/max', pk.p50 + ' / ' + pk.p95 + ' / ' + pk.max],
+            ['Lifetime p50/p95/max', lt.p50 + ' / ' + lt.p95 + ' / ' + lt.max]
+          ];
+          (r.weeklyCohorts || []).slice(-4).reverse().forEach((c) => {
+            rows.push([
+              escapeHtml(c.week) + ' (' + c.users + 'u)',
+              'D1 ' + (c.d1Eligible ? Math.round((c.d1Retained / c.d1Eligible) * 100) + '%' : '-') +
+              ' <span class="meta-status">D7 ' + (c.d7Eligible ? Math.round((c.d7Retained / c.d7Eligible) * 100) + '%' : '-') + '</span>'
+            ]);
+          });
+          retPills.innerHTML = rows.map(([label, val]) => '<div class="rank-row"><span>' + label + '</span><strong>' + val + '</strong></div>').join('');
         }
 
         const wyzieCard = document.getElementById('wyzieQuotaCard');
@@ -1008,8 +1144,29 @@ export function renderDashboardPage(): string {
 
         const langPills = document.getElementById('langPills');
         langPills.innerHTML = d.topLanguages.length
-          ? d.topLanguages.map((x) => '<div class="rank-row"><span>' + x.lang.toUpperCase() + '</span><strong>' + x.count.toLocaleString() + '</strong></div>').join('')
+          ? d.topLanguages.map((x) => '<div class="rank-row"><span>' + escapeHtml(x.lang.toUpperCase()) + '</span><strong>' + x.count.toLocaleString() + '</strong></div>').join('')
           : '<span class="meta-status">No subtitle requests yet</span>';
+
+        const playedLangPills = document.getElementById('playedLangPills');
+        if (playedLangPills) {
+          const played = d.playedLanguages || [];
+          playedLangPills.innerHTML = played.length
+            ? played.map((x) => '<div class="rank-row"><span>' + escapeHtml(x.lang.toUpperCase()) + '</span><strong>' + x.count.toLocaleString() + '</strong></div>').join('')
+            : '<span class="meta-status">No served subtitles yet</span>';
+        }
+
+        const langCoveragePills = document.getElementById('langCoveragePills');
+        if (langCoveragePills) {
+          const cov = (d.languageCoverage || []).slice(0, 12);
+          langCoveragePills.innerHTML = cov.length
+            ? cov.map((x) => {
+                const cls = x.emptyRatePercent >= 50 ? 'status-err' : x.emptyRatePercent >= 20 ? 'status-warn' : 'status-ok';
+                return '<div class="rank-row"><span>' + escapeHtml(x.lang.toUpperCase()) +
+                  '</span><strong><span class="' + cls + '">' + x.emptyRatePercent + '%</span> <span class="meta-status">(' +
+                  x.providerEmpty + '/' + x.queries + ', ' + x.aiOffered + ' AI)</span></strong></div>';
+              }).join('')
+            : '<span class="meta-status">No language queries yet</span>';
+        }
 
         const countryPills = document.getElementById('countryPills');
         countryPills.innerHTML = d.users.topCountries.length

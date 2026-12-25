@@ -446,6 +446,7 @@ export async function getStremioSubtitles(
     viaRender?: boolean;
     searchExperimentArm?: SearchLatencyExperimentArm;
     searchResponseBudgetMs?: number;
+    onLanguageCoverage?: (lang: string, providerCount: number, aiOffered: boolean) => void;
   }
 ): Promise<StremioSubtitle[]> {
   const descriptiveLang = Boolean(options?.descriptiveLang);
@@ -676,6 +677,7 @@ export async function getStremioSubtitles(
     }
   }
 
+  const aiOfferedLangs = new Set<string>();
   // AI Fallback / Multimodal Translation tracks (works out-of-the-box via keyless translation, or upgraded with user's AI API key)
   if (config.aiMode !== 'off') {
     const langsNeedingAi = config.languages.filter((targetLang) => {
@@ -764,8 +766,19 @@ export async function getStremioSubtitles(
             lang: descriptiveLang ? label : targetLang,
             label
           });
+          aiOfferedLangs.add(targetLang);
         }
       }
+    }
+  }
+
+  if (options?.onLanguageCoverage) {
+    for (const lang of config.languages) {
+      options.onLanguageCoverage(
+        lang,
+        (byLang.get(lang) || []).length,
+        aiOfferedLangs.has(lang)
+      );
     }
   }
 
