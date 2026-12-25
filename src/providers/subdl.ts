@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { RawSubtitleResult, SubtitleQuery } from '../types';
 import { toIso639_1, toIso639_2, toSubdlCode } from '../languages';
 import { SEARCH_COLD_TTL_MS, searchCache } from '../cache';
-import { metrics } from '../metrics';
+import { classifyProviderErrorReason, metrics } from '../metrics';
 import { scoreReleaseMatch } from './releaseScorer';
 
 interface SubdlSubtitleItem {
@@ -29,7 +29,22 @@ const SUBDL_DL_BASE = process.env.SUBDL_DL_URL || 'https://dl.subdl.com';
 
 let subdlFallbackCooldownUntil = 0;
 let subdlDownloadRateLimitedUntil = 0;
+const MAX_KEY_CACHE_ENTRIES = 1000;
 const invalidSubdlKeys = new Map<string, number>();
+
+function setBoundedKeyExpiry(map: Map<string, number>, keyHash: string, expiresAt: number): void {
+  const now = Date.now();
+  if (map.size >= MAX_KEY_CACHE_ENTRIES) {
+    for (const [k, until] of map) {
+      if (now >= until) map.delete(k);
+    }
+    if (map.size >= MAX_KEY_CACHE_ENTRIES) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  }
+  map.set(keyHash, expiresAt);
+}
 
 function hashSubdlKey(apiKey: string): string {
   return crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 16);
@@ -138,20 +153,22 @@ export async function searchSubdl(
       signal: controller.signal
     });
 
-    if (res.status === 429) {
+    if (res.status === 429 && !controller.signal.aborted) {
       await new Promise((r) => setTimeout(r, 850));
-      res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'StremioMultimodalSubtitles/1.0'
-        },
-        signal: controller.signal
-      });
+      if (!controller.signal.aborted) {
+        res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'StremioMultimodalSubtitles/1.0'
+          },
+          signal: controller.signal
+        });
+      }
     }
 
     if (!res.ok) {
       if (!isServerFallbackKey && (res.status === 400 || res.status === 401 || res.status === 403)) {
-        invalidSubdlKeys.set(keyHash, Date.now() + 6 * 60 * 60 * 1000);
+        setBoundedKeyExpiry(invalidSubdlKeys, keyHash, Date.now() + 6 * 60 * 60 * 1000);
         return [];
       }
       if (isServerFallbackKey) {
@@ -161,7 +178,14 @@ export async function searchSubdl(
           subdlFallbackCooldownUntil = Date.now() + 5 * 60 * 1000;
         }
       }
-      metrics.recordProviderCall('subdl', Date.now() - t0, 0, true);
+      metrics.recordProviderCall(
+        'subdl',
+        Date.now() - t0,
+        0,
+        true,
+        classifyProviderErrorReason(res.status),
+        res.status
+      );
       return [];
     }
 
@@ -251,8 +275,14 @@ export async function searchSubdl(
     }
 
     return results;
-  } catch {
-    metrics.recordProviderCall('subdl', Date.now() - t0, 0, true);
+  } catch (err) {
+    metrics.recordProviderCall(
+      'subdl',
+      Date.now() - t0,
+      0,
+      true,
+      controller.signal.aborted ? 'timeout' : classifyProviderErrorReason(err)
+    );
     return [];
   } finally {
     clearTimeout(timer);
@@ -304,20 +334,22 @@ export async function searchSubdlByFilmName(
       signal: controller.signal
     });
 
-    if (res.status === 429) {
+    if (res.status === 429 && !controller.signal.aborted) {
       await new Promise((r) => setTimeout(r, 850));
-      res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'StremioMultimodalSubtitles/1.0'
-        },
-        signal: controller.signal
-      });
+      if (!controller.signal.aborted) {
+        res = await fetch(`${SUBDL_API_BASE}?${params.toString()}`, {
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'StremioMultimodalSubtitles/1.0'
+          },
+          signal: controller.signal
+        });
+      }
     }
 
     if (!res.ok) {
       if (!isServerFallbackKey && (res.status === 400 || res.status === 401 || res.status === 403)) {
-        invalidSubdlKeys.set(keyHash, Date.now() + 6 * 60 * 60 * 1000);
+        setBoundedKeyExpiry(invalidSubdlKeys, keyHash, Date.now() + 6 * 60 * 60 * 1000);
         return [];
       }
       if (isServerFallbackKey) {
@@ -327,7 +359,14 @@ export async function searchSubdlByFilmName(
           subdlFallbackCooldownUntil = Date.now() + 5 * 60 * 1000;
         }
       }
-      metrics.recordProviderCall('subdl', Date.now() - t0, 0, true);
+      metrics.recordProviderCall(
+        'subdl',
+        Date.now() - t0,
+        0,
+        true,
+        classifyProviderErrorReason(res.status),
+        res.status
+      );
       return [];
     }
 
@@ -389,8 +428,14 @@ export async function searchSubdlByFilmName(
 
     searchCache.set(exactKey, results);
     return results;
-  } catch {
-    metrics.recordProviderCall('subdl', Date.now() - t0, 0, true);
+  } catch (err) {
+    metrics.recordProviderCall(
+      'subdl',
+      Date.now() - t0,
+      0,
+      true,
+      controller.signal.aborted ? 'timeout' : classifyProviderErrorReason(err)
+    );
     return [];
   } finally {
     clearTimeout(timer);

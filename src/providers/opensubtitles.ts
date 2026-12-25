@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { RawSubtitleResult, SubtitleQuery } from '../types';
 import { toIso639_1, toIso639_2 } from '../languages';
 import { searchCache } from '../cache';
-import { metrics } from '../metrics';
+import { classifyProviderErrorReason, metrics } from '../metrics';
 import { scoreReleaseMatch } from './releaseScorer';
 
 interface OpenSubtitlesFile {
@@ -32,8 +32,23 @@ interface OpenSubtitlesSearchResponse {
 const OS_API_BASE = process.env.OPENSUBTITLES_API_URL || 'https://api.opensubtitles.com/api/v1';
 const USER_AGENT = 'StremioMultimodalSubtitles v1.0.0';
 
+const MAX_KEY_CACHE_ENTRIES = 1000;
 const invalidOsKeys = new Map<string, number>();
 const rateLimitedOsKeys = new Map<string, number>();
+
+function setBoundedKeyExpiry(map: Map<string, number>, keyHash: string, expiresAt: number): void {
+  const now = Date.now();
+  if (map.size >= MAX_KEY_CACHE_ENTRIES) {
+    for (const [k, until] of map) {
+      if (now >= until) map.delete(k);
+    }
+    if (map.size >= MAX_KEY_CACHE_ENTRIES) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  }
+  map.set(keyHash, expiresAt);
+}
 const inFlightOsSearches = new Map<string, Promise<RawSubtitleResult[]>>();
 
 function hashKey(apiKey: string): string {
@@ -134,28 +149,37 @@ export async function searchOpenSubtitles(
         signal: controller.signal
       });
 
-      if (res.status === 429) {
+      if (res.status === 429 && !controller.signal.aborted) {
         await new Promise((r) => setTimeout(r, 600));
-        res = await fetch(`${OS_API_BASE}/subtitles?${queryString}`, {
-          headers: {
-            'Api-Key': cleanKey,
-            'User-Agent': USER_AGENT,
-            Accept: 'application/json'
-          },
-          signal: controller.signal
-        });
+        if (!controller.signal.aborted) {
+          res = await fetch(`${OS_API_BASE}/subtitles?${queryString}`, {
+            headers: {
+              'Api-Key': cleanKey,
+              'User-Agent': USER_AGENT,
+              Accept: 'application/json'
+            },
+            signal: controller.signal
+          });
+        }
       }
 
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
           // Invalid or unauthorized user BYOK key: cache for 6h and do not count user config typos as upstream provider outages
-          invalidOsKeys.set(keyHash, Date.now() + 6 * 60 * 60 * 1000);
+          setBoundedKeyExpiry(invalidOsKeys, keyHash, Date.now() + 6 * 60 * 60 * 1000);
           return [];
         }
         if (res.status === 429) {
-          rateLimitedOsKeys.set(keyHash, Date.now() + 30 * 1000);
+          setBoundedKeyExpiry(rateLimitedOsKeys, keyHash, Date.now() + 30 * 1000);
         }
-        metrics.recordProviderCall('opensubtitles', Date.now() - t0, 0, true);
+        metrics.recordProviderCall(
+          'opensubtitles',
+          Date.now() - t0,
+          0,
+          true,
+          classifyProviderErrorReason(res.status),
+          res.status
+        );
         return [];
       }
 
@@ -208,8 +232,14 @@ export async function searchOpenSubtitles(
 
       searchCache.set(cacheKey, results, results.length > 0 ? undefined : 15 * 60 * 1000);
       return results;
-    } catch {
-      metrics.recordProviderCall('opensubtitles', Date.now() - t0, 0, true);
+    } catch (err) {
+      metrics.recordProviderCall(
+        'opensubtitles',
+        Date.now() - t0,
+        0,
+        true,
+        controller.signal.aborted ? 'timeout' : classifyProviderErrorReason(err)
+      );
       return [];
     } finally {
       clearTimeout(timer);
@@ -259,9 +289,9 @@ export async function resolveOpenSubtitlesDownloadUrl(
 
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) {
-        invalidOsKeys.set(keyHash, Date.now() + 6 * 60 * 60 * 1000);
+        setBoundedKeyExpiry(invalidOsKeys, keyHash, Date.now() + 6 * 60 * 60 * 1000);
       } else if (res.status === 429) {
-        rateLimitedOsKeys.set(keyHash, Date.now() + 30 * 1000);
+        setBoundedKeyExpiry(rateLimitedOsKeys, keyHash, Date.now() + 30 * 1000);
       }
       return null;
     }

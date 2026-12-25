@@ -139,11 +139,36 @@ export interface TranslationEngineMetrics {
 
 export type UpstreamProviderMetricName = 'wyzie' | 'osv3' | 'opensubtitles' | 'subdl';
 
+export type ProviderErrorReason =
+  | 'timeout'
+  | 'rate_limit'
+  | 'auth'
+  | 'http_4xx'
+  | 'http_5xx'
+  | 'network';
+
 export interface UpstreamProviderMetrics {
   requests: number;
   errors: number;
   resultsReturned: number;
   totalMs: number;
+  errorReasons?: Partial<Record<ProviderErrorReason, number>>;
+}
+
+export function classifyProviderErrorReason(errOrStatus: unknown): ProviderErrorReason {
+  if (typeof errOrStatus === 'number') {
+    if (errOrStatus === 429) return 'rate_limit';
+    if (errOrStatus === 401 || errOrStatus === 402 || errOrStatus === 403) return 'auth';
+    if (errOrStatus >= 500) return 'http_5xx';
+    if (errOrStatus >= 400) return 'http_4xx';
+    return 'network';
+  }
+  if (errOrStatus instanceof Error && errOrStatus.name === 'AbortError') {
+    return 'timeout';
+  }
+  const msg = errOrStatus instanceof Error ? errOrStatus.message : String(errOrStatus || '');
+  if (/abort|timed?\s*out/i.test(msg)) return 'timeout';
+  return 'network';
 }
 
 export type StarClickSource = 'pre' | 'post' | 'topbar' | 'github';
@@ -462,6 +487,7 @@ export class MetricsCollector {
   };
   private providerStats: Record<UpstreamProviderMetricName, UpstreamProviderMetrics> =
     createEmptyProviderMap();
+  private providerErrorLogAt = new Map<string, number>();
   private playback: PlaybackCounters = createEmptyPlaybackCounters();
   private aiUsage: Record<AiUsageTask, AiUsageBucket> = createEmptyAiUsageMap();
   private starClicksBySource: Record<StarClickSource, number> = {
@@ -569,7 +595,14 @@ export class MetricsCollector {
       if (data.providerStats) {
         for (const p of UPSTREAM_PROVIDERS) {
           if (data.providerStats[p]) {
-            this.providerStats[p] = { ...this.providerStats[p], ...data.providerStats[p] };
+            const loaded = data.providerStats[p];
+            this.providerStats[p] = {
+              ...this.providerStats[p],
+              ...loaded,
+              ...(loaded.errorReasons && typeof loaded.errorReasons === 'object'
+                ? { errorReasons: { ...loaded.errorReasons } }
+                : {})
+            };
           }
         }
       }
@@ -1040,14 +1073,34 @@ export class MetricsCollector {
     provider: UpstreamProviderMetricName,
     durationMs: number,
     resultsReturned: number,
-    isError = false
+    isError = false,
+    errorReason?: ProviderErrorReason,
+    statusCode?: number
   ): void {
     const entry = this.providerStats[provider];
     if (!entry) return;
     entry.requests++;
     entry.totalMs += Math.max(0, durationMs);
     entry.resultsReturned += Math.max(0, resultsReturned);
-    if (isError) entry.errors++;
+    if (isError) {
+      entry.errors++;
+      if (errorReason) {
+        if (!entry.errorReasons) entry.errorReasons = {};
+        entry.errorReasons[errorReason] = (entry.errorReasons[errorReason] || 0) + 1;
+        if (process.env.NODE_ENV !== 'test') {
+          const logKey = `${provider}:${errorReason}`;
+          const now = Date.now();
+          const last = this.providerErrorLogAt.get(logKey) || 0;
+          if (now - last >= 15_000) {
+            this.providerErrorLogAt.set(logKey, now);
+            const statusPart = statusCode !== undefined ? ` status=${statusCode}` : '';
+            console.warn(
+              `[PROVIDER-ERR] provider=${provider} reason=${errorReason}${statusPart} ms=${Math.max(0, Math.round(durationMs))}`
+            );
+          }
+        }
+      }
+    }
     const samples = this.providerLatencies.get(provider) || [];
     addLatencySample(samples, durationMs);
     this.providerLatencies.set(provider, samples);
@@ -1370,6 +1423,21 @@ export class MetricsCollector {
       lines.push(`rosettasubs_provider_latency_p50_ms{provider="${provider}"} ${value.p50Ms}`);
       lines.push(`rosettasubs_provider_latency_p95_ms{provider="${provider}"} ${value.p95Ms}`);
       lines.push(`rosettasubs_provider_latency_samples{provider="${provider}"} ${value.sampleCount}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_provider_errors_total Upstream provider errors grouped by reason.',
+      '# TYPE rosettasubs_provider_errors_total counter'
+    );
+    for (const provider of UPSTREAM_PROVIDERS) {
+      const reasons = this.providerStats[provider].errorReasons;
+      if (!reasons) continue;
+      for (const [reason, count] of Object.entries(reasons)) {
+        if (typeof count === 'number' && count > 0) {
+          lines.push(
+            `rosettasubs_provider_errors_total{provider="${provider}",reason="${esc(reason)}"} ${count}`
+          );
+        }
+      }
     }
     lines.push(
       '# HELP rosettasubs_search_experiment_latency_p50_ms Subtitle search response P50 by A/B arm.',

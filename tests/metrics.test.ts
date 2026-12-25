@@ -3,7 +3,12 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { Request } from 'express';
-import { MAX_TRACKED_USERS, MetricsCollector, compactRequestPathForLog } from '../src/metrics';
+import {
+  MAX_TRACKED_USERS,
+  MetricsCollector,
+  classifyProviderErrorReason,
+  compactRequestPathForLog
+} from '../src/metrics';
 
 function makeReq(ip: string, reqPath = '/manifest.json'): Request {
   return {
@@ -427,5 +432,35 @@ describe('MetricsCollector persistence and eviction', () => {
       if (prev === undefined) delete process.env.METRICS_MAX_USERS;
       else process.env.METRICS_MAX_USERS = prev;
     }
+  });
+
+  it('classifies, persists, and exports upstream provider error reasons', () => {
+    expect(classifyProviderErrorReason(429)).toBe('rate_limit');
+    expect(classifyProviderErrorReason(401)).toBe('auth');
+    expect(classifyProviderErrorReason(503)).toBe('http_5xx');
+    expect(classifyProviderErrorReason(422)).toBe('http_4xx');
+    const abortErr = new Error('The operation was aborted');
+    abortErr.name = 'AbortError';
+    expect(classifyProviderErrorReason(abortErr)).toBe('timeout');
+    expect(classifyProviderErrorReason(new Error('fetch failed'))).toBe('network');
+
+    const { file } = makeTempMetricsPath();
+    const collector = new MetricsCollector({ persistPath: file, persistInTest: true });
+    collector.recordProviderCall('wyzie', 2500, 0, true, 'timeout');
+    collector.recordProviderCall('wyzie', 120, 0, true, 'http_5xx', 502);
+    collector.recordProviderCall('osv3', 1200, 0, true, 'timeout');
+    collector.recordProviderCall('wyzie', 150, 10, false);
+    collector.flushToDisk();
+
+    const reloaded = new MetricsCollector({ persistPath: file, persistInTest: true });
+    const snap = reloaded.snapshot();
+    expect(snap.providers.wyzie.errors).toBe(2);
+    expect(snap.providers.wyzie.errorReasons).toEqual({ timeout: 1, http_5xx: 1 });
+    expect(snap.providers.osv3.errorReasons).toEqual({ timeout: 1 });
+
+    const prom = reloaded.prometheusLatencyMetrics();
+    expect(prom).toContain('rosettasubs_provider_errors_total{provider="wyzie",reason="timeout"} 1');
+    expect(prom).toContain('rosettasubs_provider_errors_total{provider="wyzie",reason="http_5xx"} 1');
+    expect(prom).toContain('rosettasubs_provider_errors_total{provider="osv3",reason="timeout"} 1');
   });
 });

@@ -1,7 +1,7 @@
 import { RawSubtitleResult, SubtitleQuery } from '../types';
 import { parseSubtitleLanguage, toIso639_1, toIso639_2 } from '../languages';
 import { SEARCH_COLD_TTL_MS, searchCache } from '../cache';
-import { metrics } from '../metrics';
+import { classifyProviderErrorReason, metrics } from '../metrics';
 import { scoreReleaseMatch } from './releaseScorer';
 
 interface WyzieSubItem {
@@ -663,18 +663,35 @@ async function searchStremioOsV3(
               metrics.recordProviderCall('osv3', Date.now() - t0, rawList.length, false);
               return storeSplitOsv3Cache(baseCacheKey, hashCacheKey, rawList, cachedBase);
             }
-            if (res.status >= 500 && attempt === 0 && Date.now() - attemptStart < 500) {
-              await new Promise((r) => setTimeout(r, 150));
-              continue;
+            if (res.status === 404) {
+              metrics.recordProviderCall('osv3', Date.now() - t0, 0, false);
+              return storeSplitOsv3Cache(baseCacheKey, hashCacheKey, [], cachedBase);
             }
-            metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
+            if (res.status >= 500 && attempt === 0 && !controller.signal.aborted && Date.now() - attemptStart < 500) {
+              await new Promise((r) => setTimeout(r, 150));
+              if (!controller.signal.aborted) continue;
+            }
+            metrics.recordProviderCall(
+              'osv3',
+              Date.now() - t0,
+              0,
+              true,
+              classifyProviderErrorReason(res.status),
+              res.status
+            );
             return hasBaseFallback ? cachedBase! : [];
-          } catch {
+          } catch (err) {
             if (attempt === 0 && !controller.signal.aborted && Date.now() - attemptStart < 500) {
               await new Promise((r) => setTimeout(r, 150));
-              continue;
+              if (!controller.signal.aborted) continue;
             }
-            metrics.recordProviderCall('osv3', Date.now() - t0, 0, true);
+            metrics.recordProviderCall(
+              'osv3',
+              Date.now() - t0,
+              0,
+              true,
+              controller.signal.aborted ? 'timeout' : classifyProviderErrorReason(err)
+            );
             return hasBaseFallback ? cachedBase! : [];
           } finally {
             clearTimeout(timer);
@@ -886,14 +903,34 @@ async function fetchWyzieItems(
               recordWyzieResponseHeaders(res.headers, active.key, false, 0);
               markWyzieKeyHttpError(active.key, res.status, res.headers?.get?.('retry-after'));
             }
-            metrics.recordProviderCall('wyzie', Date.now() - t0, 0, true);
+            metrics.recordProviderCall(
+              'wyzie',
+              Date.now() - t0,
+              0,
+              true,
+              classifyProviderErrorReason(res.status),
+              res.status
+            );
             continue;
           }
 
-          metrics.recordProviderCall('wyzie', Date.now() - t0, 0, true);
+          metrics.recordProviderCall(
+            'wyzie',
+            Date.now() - t0,
+            0,
+            true,
+            classifyProviderErrorReason(res.status),
+            res.status
+          );
           return [];
-        } catch {
-          metrics.recordProviderCall('wyzie', Date.now() - t0, 0, true);
+        } catch (err) {
+          metrics.recordProviderCall(
+            'wyzie',
+            Date.now() - t0,
+            0,
+            true,
+            controller.signal.aborted ? 'timeout' : classifyProviderErrorReason(err)
+          );
           return [];
         } finally {
           clearTimeout(timer);

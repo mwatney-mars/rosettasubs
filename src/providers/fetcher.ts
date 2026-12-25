@@ -406,7 +406,8 @@ async function downloadAndDecodeSingleUrl(
         !lastErr.message.includes('maximum download size') &&
         !/HTTP 4(?!29)\d\d/.test(lastErr.message) &&
         !lastErr.message.includes('cached dead URL') &&
-        !lastErr.message.includes('ZIP archive');
+        !lastErr.message.includes('ZIP archive') &&
+        !lastErr.message.includes('Decoded subtitle content is empty');
       if (isRetryable) {
         await new Promise((r) => setTimeout(r, 250));
         continue;
