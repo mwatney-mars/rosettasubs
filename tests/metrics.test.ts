@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { Request } from 'express';
-import { MetricsCollector, compactRequestPathForLog } from '../src/metrics';
+import { MAX_TRACKED_USERS, MetricsCollector, compactRequestPathForLog } from '../src/metrics';
 
 function makeReq(ip: string, reqPath = '/manifest.json'): Request {
   return {
@@ -400,5 +400,32 @@ describe('MetricsCollector persistence and eviction', () => {
     });
     expect(snap.usageQuantiles.peakDailyRequests.max).toBe(12);
     expect(snap.usageQuantiles.lifetimeRequests.max).toBe(50);
+  });
+
+  it('defaults MAX_TRACKED_USERS well above 50k and honors METRICS_MAX_USERS override', () => {
+    expect(MAX_TRACKED_USERS).toBeGreaterThanOrEqual(250_000);
+
+    const { file } = makeTempMetricsPath();
+    const prev = process.env.METRICS_MAX_USERS;
+    process.env.METRICS_MAX_USERS = '3';
+    try {
+      const collector = new MetricsCollector({ persistPath: file, persistInTest: false });
+      for (let i = 1; i <= 5; i++) {
+        collector.recordRequest({
+          req: makeReq(`198.51.100.${i}`),
+          status: 200,
+          durationMs: 5,
+          bytesSent: 50,
+          bytesReceived: 0
+        });
+      }
+      const snap = collector.snapshot();
+      expect(snap.users.totalUnique).toBe(3);
+      expect(snap.users.active7d).toBe(3);
+      expect(snap.users.lifetimeUnique).toBe(5);
+    } finally {
+      if (prev === undefined) delete process.env.METRICS_MAX_USERS;
+      else process.env.METRICS_MAX_USERS = prev;
+    }
   });
 });

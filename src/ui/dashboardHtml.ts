@@ -810,7 +810,9 @@ export function renderDashboardPage(): string {
         document.getElementById('kpiUsers24h').textContent = d.users.active24h.toLocaleString();
         document.getElementById('kpiUsers5m').textContent = d.users.active5m.toLocaleString();
         document.getElementById('kpiUsers1h').textContent = d.users.active1h.toLocaleString();
-        document.getElementById('kpiUsersTotal').textContent = d.users.totalUnique.toLocaleString();
+        document.getElementById('kpiUsersTotal').textContent = (
+          d.users.lifetimeUnique ?? d.users.totalUnique
+        ).toLocaleString();
 
         document.getElementById('kpiReqTotal').textContent = d.traffic.totalRequests.toLocaleString();
         document.getElementById('kpiReqMin').textContent = d.traffic.requestsLastMinute.toLocaleString();

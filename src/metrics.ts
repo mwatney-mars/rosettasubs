@@ -163,7 +163,7 @@ export interface SearchExperimentOutcome {
 }
 
 const MAX_LATENCY_SAMPLES = 1000;
-const MAX_TRACKED_USERS = 50_000;
+export const MAX_TRACKED_USERS = 250_000;
 const MAX_TRACKED_MEDIA = 2_000;
 
 function addLatencySample(samples: number[], durationMs: number): void {
@@ -503,7 +503,12 @@ export class MetricsCollector {
     persistInTest?: boolean;
   }) {
     this.persistPath = options?.persistPath || process.env.METRICS_FILE || '/data/metrics.json';
-    this.maxUsers = options?.maxUsers ?? MAX_TRACKED_USERS;
+    const envMaxUsers = Number(process.env.METRICS_MAX_USERS);
+    this.maxUsers =
+      options?.maxUsers ??
+      (Number.isFinite(envMaxUsers) && envMaxUsers > 0
+        ? Math.floor(envMaxUsers)
+        : MAX_TRACKED_USERS);
     this.maxMedia = options?.maxMedia ?? MAX_TRACKED_MEDIA;
     this.persistInTest = options?.persistInTest ?? false;
     const isRenderEdge = Boolean(process.env.REDIRECT_TO_URL || process.env.RENDER === 'true');
@@ -511,7 +516,7 @@ export class MetricsCollector {
       this.loadFromDisk();
 
       if (process.env.NODE_ENV !== 'test') {
-        const timer = setInterval(() => this.flushToDisk(), 10_000);
+        const timer = setInterval(() => this.flushToDisk(), 30_000);
         timer.unref();
       }
     }
