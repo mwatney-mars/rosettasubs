@@ -533,13 +533,52 @@ describe('MetricsCollector persistence and eviction', () => {
 
     const badRenderCountry = {
       headers: {
-        'cf-connecting-ip': '203.0.113.10',
         'x-real-client-country': '<svg onload=alert(1)>'
       },
       socket: { remoteAddress: '127.0.0.1' },
       query: { via: 'render' }
     } as unknown as Request;
     expect(extractClientHashAndCountry(badRenderCountry).country).toBe('XX');
+
+    // ?via=render must NOT bypass CF header guard without matching RENDER_PROXY_SECRET
+    const spoofedViaRender = {
+      headers: {
+        'cf-connecting-ip': '203.0.113.10',
+        'cf-ipcountry': 'BR',
+        'x-real-client-ip': '198.51.100.99',
+        'x-real-client-country': 'DE'
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+      query: { via: 'render' }
+    } as unknown as Request;
+    expect(extractClientHashAndCountry(spoofedViaRender)).toEqual(extractClientHashAndCountry(directCfReq));
+
+    const prevRenderSecret = process.env.RENDER_PROXY_SECRET;
+    try {
+      process.env.RENDER_PROXY_SECRET = 'render-hmac-test';
+      const trustedRender = {
+        headers: {
+          'cf-connecting-ip': '203.0.113.10',
+          'cf-ipcountry': 'US',
+          'x-real-client-ip': '198.51.100.99',
+          'x-real-client-country': 'DE',
+          'x-render-proxy-secret': 'render-hmac-test'
+        },
+        socket: { remoteAddress: '127.0.0.1' },
+        query: { via: 'render' }
+      } as unknown as Request;
+      expect(extractClientHashAndCountry(trustedRender).country).toBe('DE');
+      expect(extractClientHashAndCountry(spoofedViaRender).country).toBe('BR');
+    } finally {
+      if (prevRenderSecret === undefined) delete process.env.RENDER_PROXY_SECRET;
+      else process.env.RENDER_PROXY_SECRET = prevRenderSecret;
+    }
+
+    // compactRequestPathForLog redacts slash/encoded/trailingless /eyJ configs and passkey=
+    expect(compactRequestPathForLog('/eyJabc/def%2Fghi==')).toBe('/<cfg>');
+    expect(compactRequestPathForLog('/eyJabc/def/manifest.json')).toBe('/<cfg>/manifest.json');
+    expect(compactRequestPathForLog('/sub/shorttok')).toBe('/sub/<token>');
+    expect(compactRequestPathForLog('/subtitles/movie/tt1?passkey=mysecret')).toBe('/subtitles/movie/tt1?passkey=<redacted>');
 
     const prevToken = process.env.STATS_TOKEN;
     try {

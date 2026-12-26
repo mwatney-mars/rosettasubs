@@ -13,10 +13,16 @@ const TRUSTED_AI_BASE_URLS = new Set([
   'https://api.openai.com/v1'
 ]);
 
+export function isTrustedAiBaseUrl(baseUrl?: string): boolean {
+  const normalized = (baseUrl || '').trim().replace(/\/+$/, '');
+  if (!normalized) return true;
+  const envBase = process.env.AI_BASE_URL?.trim().replace(/\/+$/, '');
+  return TRUSTED_AI_BASE_URLS.has(normalized) || Boolean(envBase && normalized === envBase);
+}
+
 async function assertSafeAiBaseUrl(baseUrl: string): Promise<string> {
   const normalized = baseUrl.trim().replace(/\/+$/, '');
-  const envBase = process.env.AI_BASE_URL?.trim().replace(/\/+$/, '');
-  if (TRUSTED_AI_BASE_URLS.has(normalized) || (envBase && normalized === envBase)) {
+  if (isTrustedAiBaseUrl(normalized)) {
     return normalized;
   }
   await assertSafeExternalUrl(normalized);
@@ -750,6 +756,10 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
 
   if (uniqueCues.length === 0) return serializeSrt(cues);
 
+  if (!options.apiKey && options.baseUrl && !isTrustedAiBaseUrl(options.baseUrl)) {
+    throw new UnsafeUrlError('Custom aiBaseUrl requires caller-supplied apiKey');
+  }
+
   const fromName = getLanguageName(options.fromLang);
   const toName = getLanguageName(options.toLang);
   const apiKey = (
@@ -867,6 +877,10 @@ async function annotateBatch(
     JSON.stringify(payload)
   ].join('\n');
 
+  if (!options.apiKey && options.baseUrl && !isTrustedAiBaseUrl(options.baseUrl)) {
+    throw new UnsafeUrlError('Custom aiBaseUrl requires caller-supplied apiKey');
+  }
+
   const apiKey =
     options.apiKey ||
     (options.aiProvider === 'openai'
@@ -916,6 +930,10 @@ async function annotateBatch(
 export async function annotateSrtIdioms(options: TranslateOptions): Promise<string> {
   const cues = parseSrt(options.srtContent);
   if (cues.length === 0) return options.srtContent;
+
+  if (!options.apiKey && options.baseUrl && !isTrustedAiBaseUrl(options.baseUrl)) {
+    throw new UnsafeUrlError('Custom aiBaseUrl requires caller-supplied apiKey');
+  }
 
   const fromName = getLanguageName(options.fromLang);
   const toName = getLanguageName(options.toLang);
@@ -981,6 +999,10 @@ export async function annotateSrtIdioms(options: TranslateOptions): Promise<stri
 export async function transcribeMediaToSrt(
   options: MultimodalTranscribeOptions
 ): Promise<string> {
+  if (!options.apiKey && options.baseUrl && !isTrustedAiBaseUrl(options.baseUrl)) {
+    throw new UnsafeUrlError('Custom aiBaseUrl requires caller-supplied apiKey');
+  }
+
   const apiKey = options.apiKey || process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error('Missing Gemini API key for multimodal audio/video transcription');

@@ -393,18 +393,21 @@ export function classifyRoute(reqPath: string): RouteCategory {
 export function compactRequestPathForLog(originalUrl: string): string {
   return originalUrl
     .replace(
-      /^\/eyJ[A-Za-z0-9+/=_-]{20,}?(?=\/(?:manifest\.json|configure|subtitles|stream|catalog|meta|logo\.|icon\.|favicon\.)\b)/i,
+      /^\/eyJ[^?#]+?(?=\/(?:manifest\.json|configure|subtitles|stream|catalog|meta|logo\.|icon\.|favicon\.)\b)/i,
       '/<cfg>'
     )
-    .replace(/^\/eyJ[A-Za-z0-9+=_-]{20,}(?=\/)/, '/<cfg>')
-    .replace(/(\/(?:sub|translate|dual)\/)[A-Za-z0-9+/=_-]{16,}(?=\.(?:srt|vtt)\b|[/?#]|$)/gi, '$1<token>')
-    .replace(/([?&](?:token|tok|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig)=)[^&#]+/gi, '$1<redacted>');
+    .replace(/^\/eyJ[A-Za-z0-9+=_%-]+(?=\/[^/]+\.[a-z]{2,5}(?:[?#]|$)|$)/i, '/<cfg>')
+    .replace(/^\/eyJ[^?#]+/, '/<cfg>')
+    .replace(/(\/(?:sub|translate|dual)\/)[^/?#]+?(\.(?:srt|vtt))?(?=[/?#]|$)/gi, '$1<token>$2')
+    .replace(/([?&](?:token|tok|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig|passkey|torrent_pass)=)[^&#]+/gi, '$1<redacted>')
+    .replace(/[\r\n\x00-\x1f\x7f]/g, ' ');
 }
 
 export function sanitizeErrorMessageForLog(msg: string): string {
   return msg
     .replace(/https?:\/\/[^\s"'<>]+/gi, (u) => sanitizeUpstreamUrlForLog(u))
-    .replace(/([?&](?:token|tok|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig)=)[^&\s"']+/gi, '$1<redacted>');
+    .replace(/([?&](?:token|tok|key|api_key|apikey|osKey|aiApiKey|auth|jwt|secret|signature|sig|passkey|torrent_pass)=)[^&\s"']+/gi, '$1<redacted>')
+    .replace(/[\r\n\x00-\x1f\x7f]/g, ' ');
 }
 
 export function sanitizeUpstreamUrlForLog(rawUrl?: string): string {
@@ -437,9 +440,18 @@ function sanitizeCountryCode(raw?: string): string {
   return /^[A-Z]{2,3}$/.test(clean) ? clean : 'XX';
 }
 
-export function extractClientHashAndCountry(req: Request): { clientHash: string; country: string } {
+export function shouldTrustForwardedRealHeaders(req: Request): boolean {
+  const configuredSecret = process.env.RENDER_PROXY_SECRET?.trim();
+  if (configuredSecret) {
+    const provided = req.headers['x-render-proxy-secret'];
+    return typeof provided === 'string' && timingSafeEqualString(provided.trim(), configuredSecret);
+  }
   const hasCfHeaders = Boolean(req.headers['cf-connecting-ip'] || req.headers['cf-ray']);
-  const allowForwardedRealHeaders = !hasCfHeaders || req.query?.via === 'render';
+  return !hasCfHeaders;
+}
+
+export function extractClientHashAndCountry(req: Request): { clientHash: string; country: string } {
+  const allowForwardedRealHeaders = shouldTrustForwardedRealHeaders(req);
   const realIp = allowForwardedRealHeaders
     ? (req.headers['x-real-client-ip'] as string)?.trim()
     : undefined;

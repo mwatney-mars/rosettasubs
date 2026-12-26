@@ -7,7 +7,8 @@ import {
   SearchLatencyExperimentArm,
   classifyRoute,
   compactRequestPathForLog,
-  sanitizeErrorMessageForLog
+  sanitizeErrorMessageForLog,
+  shouldTrustForwardedRealHeaders
 } from './metrics';
 import { AddonConfig } from './types';
 
@@ -185,7 +186,7 @@ const ERROR_LOG_THROTTLE_MS = 60_000;
 function cleanHeader(value: string | string[] | undefined, maxLen = 128): string | null {
   const raw = Array.isArray(value) ? value[0] : value;
   if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
+  const trimmed = raw.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').trim();
   if (!trimmed) return null;
   return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
 }
@@ -262,7 +263,8 @@ function isRenderEdgeEnv(): boolean {
 }
 
 function extractRawIp(req: Request): string {
-  const realIp = cleanHeader(req.headers['x-real-client-ip'], 100);
+  const trustForwarded = shouldTrustForwardedRealHeaders(req);
+  const realIp = trustForwarded ? cleanHeader(req.headers['x-real-client-ip'], 100) : null;
   const cfIp = cleanHeader(req.headers['cf-connecting-ip'], 100);
   const xff = cleanHeader(req.headers['x-forwarded-for'], 256)?.split(',')[0]?.trim();
   return realIp || cfIp || xff || req.socket?.remoteAddress || req.ip || 'unknown';
@@ -282,26 +284,27 @@ export function buildAccessLogRecord(params: {
   const ts = params.now ?? Date.now();
   const rawIp = extractRawIp(req);
   const anonId = crypto.createHmac('sha256', salt).update(rawIp).digest('hex').slice(0, 16);
+  const trustForwarded = shouldTrustForwardedRealHeaders(req);
 
   const country = (
-    cleanHeader(req.headers['x-real-client-country'], 16) ||
+    (trustForwarded ? cleanHeader(req.headers['x-real-client-country'], 16) : null) ||
     cleanHeader(req.headers['cf-ipcountry'], 16) ||
     'LAN'
   ).toUpperCase();
   const continent = (
-    cleanHeader(req.headers['x-real-client-continent'], 8) ||
+    (trustForwarded ? cleanHeader(req.headers['x-real-client-continent'], 8) : null) ||
     cleanHeader(req.headers['cf-ipcontinent'], 8)
   )?.toUpperCase() ?? null;
   const region =
-    cleanHeader(req.headers['x-real-client-region'], 32) ||
+    (trustForwarded ? cleanHeader(req.headers['x-real-client-region'], 32) : null) ||
     cleanHeader(req.headers['cf-region-code'], 32) ||
     null;
   const timezone =
-    cleanHeader(req.headers['x-real-client-timezone'], 64) ||
+    (trustForwarded ? cleanHeader(req.headers['x-real-client-timezone'], 64) : null) ||
     cleanHeader(req.headers['cf-timezone'], 64) ||
     null;
   const cfColo =
-    cleanHeader(req.headers['x-real-client-cf-colo'], 8)?.toUpperCase() ||
+    (trustForwarded ? cleanHeader(req.headers['x-real-client-cf-colo'], 8)?.toUpperCase() : null) ||
     extractCfColo(cleanHeader(req.headers['cf-ray'], 64));
 
   const referer = cleanHeader(req.headers.referer, 512);

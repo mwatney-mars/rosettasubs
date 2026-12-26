@@ -60,10 +60,14 @@ function setSecurityHeaders(_req: Request, res: Response, next: () => void): voi
 }
 
 function hasCustomAiBaseUrl(aiBaseUrl?: string): boolean {
-  const clean = aiBaseUrl?.trim() || '';
+  const clean = (aiBaseUrl || '').trim().replace(/\/+$/, '');
   if (!clean) return false;
-  const defaultBase = process.env.AI_BASE_URL?.trim() || '';
+  const defaultBase = (process.env.AI_BASE_URL || '').trim().replace(/\/+$/, '');
   return clean !== defaultBase;
+}
+
+function normalizePath(reqPath: string): string {
+  return (reqPath || '/').replace(/\/+$/, '').toLowerCase() || '/';
 }
 
 export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: AccessLogger }) {
@@ -92,7 +96,7 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
   const defaultJson = express.json({ limit: '100kb' });
   const transcribeJson = express.json({ limit: '25mb' });
   app.use((req: Request, res: Response, next) => {
-    if (req.path === '/api/multimodal/transcribe') {
+    if (req.method === 'POST' && normalizePath(req.path) === '/api/multimodal/transcribe') {
       next();
       return;
     }
@@ -100,7 +104,8 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
   });
 
   app.use(async (req: Request, res: Response, next) => {
-    if (req.path === '/metrics') {
+    const normPath = normalizePath(req.path);
+    if (normPath === '/metrics') {
       if (!isPrivateLanRequest(req)) {
         res.status(404).send('Not found');
         return;
@@ -116,14 +121,14 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
       .replace(/\/+$/, '');
     if (
       !redirectBase ||
-      req.path === '/health' ||
-      req.path === '/metrics' ||
-      req.path === '/robots.txt' ||
-      req.path === '/favicon.ico' ||
-      req.path === '/logo.svg' ||
-      req.path === '/logo.png' ||
-      req.path === '/icon.png' ||
-      req.path === '/apple-touch-icon.png'
+      normPath === '/health' ||
+      normPath === '/metrics' ||
+      normPath === '/robots.txt' ||
+      normPath === '/favicon.ico' ||
+      normPath === '/logo.svg' ||
+      normPath === '/logo.png' ||
+      normPath === '/icon.png' ||
+      normPath === '/apple-touch-icon.png'
     ) {
       next();
       return;
@@ -170,6 +175,8 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
       if (clientRegion) upstreamHeaders['x-real-client-region'] = clientRegion;
       if (clientTimezone) upstreamHeaders['x-real-client-timezone'] = clientTimezone;
       if (clientCfColo) upstreamHeaders['x-real-client-cf-colo'] = clientCfColo;
+      const renderProxySecret = process.env.RENDER_PROXY_SECRET?.trim();
+      if (renderProxySecret) upstreamHeaders['x-render-proxy-secret'] = renderProxySecret;
       if (req.headers['content-type']) {
         upstreamHeaders['Content-Type'] = String(req.headers['content-type']);
       }
@@ -200,17 +207,18 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
   });
 
   app.use((req: Request, res: Response, next) => {
+    const normPath = normalizePath(req.path);
     if (
-      req.path === '/health' ||
-      req.path === '/metrics' ||
-      req.path === '/logo.svg' ||
-      req.path === '/logo.png' ||
-      req.path === '/icon.png' ||
-      req.path === '/apple-touch-icon.png' ||
-      req.path === '/robots.txt' ||
-      req.path === '/favicon.ico' ||
-      req.path.startsWith('/stats') ||
-      req.path.startsWith('/api/stats')
+      normPath === '/health' ||
+      normPath === '/metrics' ||
+      normPath === '/logo.svg' ||
+      normPath === '/logo.png' ||
+      normPath === '/icon.png' ||
+      normPath === '/apple-touch-icon.png' ||
+      normPath === '/robots.txt' ||
+      normPath === '/favicon.ico' ||
+      normPath.startsWith('/stats') ||
+      normPath.startsWith('/api/stats')
     ) {
       next();
       return;
@@ -236,7 +244,7 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
         bytesReceived: reqBytes,
         context: res.locals.accessLog as AccessLogContext | undefined
       });
-      const ua = req.headers['user-agent'] || '-';
+      const ua = String(req.headers['user-agent'] || '-').replace(/[\r\n\x00-\x1f\x7f]/g, ' ');
       const compactUrl = compactRequestPathForLog(req.originalUrl);
       const shortPath =
         compactUrl.length > 140 ? `${compactUrl.slice(0, 140)}...` : compactUrl;
@@ -263,7 +271,11 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
     });
   });
 
-  app.get('/metrics', (_req: Request, res: Response) => {
+  app.get('/metrics', (req: Request, res: Response) => {
+    if (!isPrivateLanRequest(req)) {
+      res.status(404).send('Not found');
+      return;
+    }
     res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     res.send(`${metrics.prometheusLatencyMetrics()}${accessLog.prometheusMetrics()}`);
@@ -441,7 +453,7 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
           });
 
           if (translatedSrt.trim()) {
-            if (!customBaseUrl) {
+            if (!customBaseUrl && !payload.aiApiKey) {
               subtitleContentCache.set(sharedKey, translatedSrt);
             }
             if (payload.aiApiKey || customBaseUrl) {
@@ -550,6 +562,9 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
                 origin
               });
             } catch (annErr) {
+              if (annErr instanceof UnsafeUrlError) {
+                throw annErr;
+              }
               const annMsg = annErr instanceof Error ? annErr.message : String(annErr);
               logEvent(
                 `[DUAL-WARN] annotate failed (${payload.primaryLang}->${payload.secondaryLang}), serving unannotated dual track: "${annMsg.replace(/\s+/g, ' ').slice(0, 200)}"`
