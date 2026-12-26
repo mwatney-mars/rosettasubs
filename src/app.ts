@@ -29,6 +29,7 @@ import {
   extractCfColo,
   extractUpstreamHost
 } from './accessLog';
+import { RateLimitOptions, RateLimiter } from './rateLimit';
 import {
   JobOrigin,
   compactRequestPathForLog,
@@ -70,10 +71,17 @@ function normalizePath(reqPath: string): string {
   return (reqPath || '/').replace(/\/+$/, '').toLowerCase() || '/';
 }
 
-export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: AccessLogger }) {
+export function createApp(options?: {
+  enablePrewarm?: boolean;
+  accessLogger?: AccessLogger;
+  rateLimit?: RateLimitOptions;
+}) {
   const app = express();
   const prewarmEnabled = options?.enablePrewarm ?? process.env.NODE_ENV !== 'test';
   const accessLog = options?.accessLogger ?? defaultAccessLogger;
+  const rateLimiter = new RateLimiter(options?.rateLimit);
+  const manifestRateLimit = rateLimiter.middleware('manifest');
+  const subtitlesRateLimit = rateLimiter.middleware('subtitles');
   const getAccessLogContext = (res: Response): AccessLogContext => {
     if (!res.locals.accessLog) {
       res.locals.accessLog = {} as AccessLogContext;
@@ -396,6 +404,7 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
 
   app.get(
     ['/manifest.json', '/:config/manifest.json', '/*/manifest.json'],
+    manifestRateLimit,
     (req: Request, res: Response) => {
       const config = resolveRequestConfig(req);
       const isConfigured = req.path !== '/manifest.json';
@@ -756,12 +765,12 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
     }
   };
 
-  app.get('/subtitles/:type/:id/:extra.json', handleSubtitles);
-  app.get('/subtitles/:type/:id.json', handleSubtitles);
-  app.get('/:config/subtitles/:type/:id/:extra.json', handleSubtitles);
-  app.get('/:config/subtitles/:type/:id.json', handleSubtitles);
-  app.get('/*/subtitles/:type/:id/:extra.json', handleSubtitles);
-  app.get('/*/subtitles/:type/:id.json', handleSubtitles);
+  app.get('/subtitles/:type/:id/:extra.json', subtitlesRateLimit, handleSubtitles);
+  app.get('/subtitles/:type/:id.json', subtitlesRateLimit, handleSubtitles);
+  app.get('/:config/subtitles/:type/:id/:extra.json', subtitlesRateLimit, handleSubtitles);
+  app.get('/:config/subtitles/:type/:id.json', subtitlesRateLimit, handleSubtitles);
+  app.get('/*/subtitles/:type/:id/:extra.json', subtitlesRateLimit, handleSubtitles);
+  app.get('/*/subtitles/:type/:id.json', subtitlesRateLimit, handleSubtitles);
   app.get(
     ['/subtitles/:type/*', '/:config/subtitles/:type/*', '/*/subtitles/:type/*'],
     (_req: Request, res: Response) => {
