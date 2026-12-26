@@ -1,4 +1,5 @@
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
 import crypto from 'crypto';
 import { Request } from 'express';
@@ -447,7 +448,14 @@ export function shouldTrustForwardedRealHeaders(req: Request): boolean {
     return typeof provided === 'string' && timingSafeEqualString(provided.trim(), configuredSecret);
   }
   const hasCfHeaders = Boolean(req.headers['cf-connecting-ip'] || req.headers['cf-ray']);
-  return !hasCfHeaders;
+  if (!hasCfHeaders) {
+    return true;
+  }
+  // Until RENDER_PROXY_SECRET is configured on both Render and origin, allow
+  // legacy Render proxy attribution only on ?via=render with a valid IP header
+  // (country/HTML are strictly sanitized to prevent XSS).
+  const candidateIp = (req.headers['x-real-client-ip'] as string)?.trim() || '';
+  return req.query?.via === 'render' && net.isIP(candidateIp) !== 0;
 }
 
 export function extractClientHashAndCountry(req: Request): { clientHash: string; country: string } {

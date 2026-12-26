@@ -540,7 +540,7 @@ describe('MetricsCollector persistence and eviction', () => {
     } as unknown as Request;
     expect(extractClientHashAndCountry(badRenderCountry).country).toBe('XX');
 
-    // ?via=render must NOT bypass CF header guard without matching RENDER_PROXY_SECRET
+    // Without RENDER_PROXY_SECRET, ?via=render preserves legacy Render attribution only with a valid IP
     const spoofedViaRender = {
       headers: {
         'cf-connecting-ip': '203.0.113.10',
@@ -551,7 +551,19 @@ describe('MetricsCollector persistence and eviction', () => {
       socket: { remoteAddress: '127.0.0.1' },
       query: { via: 'render' }
     } as unknown as Request;
-    expect(extractClientHashAndCountry(spoofedViaRender)).toEqual(extractClientHashAndCountry(directCfReq));
+    expect(extractClientHashAndCountry(spoofedViaRender).country).toBe('DE');
+
+    const invalidIpViaRender = {
+      headers: {
+        'cf-connecting-ip': '203.0.113.10',
+        'cf-ipcountry': 'BR',
+        'x-real-client-ip': 'not-an-ip',
+        'x-real-client-country': 'DE'
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+      query: { via: 'render' }
+    } as unknown as Request;
+    expect(extractClientHashAndCountry(invalidIpViaRender)).toEqual(extractClientHashAndCountry(directCfReq));
 
     const prevRenderSecret = process.env.RENDER_PROXY_SECRET;
     try {
@@ -568,6 +580,7 @@ describe('MetricsCollector persistence and eviction', () => {
         query: { via: 'render' }
       } as unknown as Request;
       expect(extractClientHashAndCountry(trustedRender).country).toBe('DE');
+      // With RENDER_PROXY_SECRET configured, ?via=render alone is strictly rejected
       expect(extractClientHashAndCountry(spoofedViaRender).country).toBe('BR');
     } finally {
       if (prevRenderSecret === undefined) delete process.env.RENDER_PROXY_SECRET;
