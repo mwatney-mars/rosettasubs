@@ -4,7 +4,12 @@ import { AIProviderName, SrtCue } from '../types';
 import { getLanguageName, toIso639_1 } from '../languages';
 import { normalizeToSrt, parseSrt, serializeSrt } from '../subtitleConverter';
 import { subtitleContentCache } from '../cache';
-import { JobOrigin, metrics, sanitizeErrorMessageForLog } from '../metrics';
+import {
+  JobOrigin,
+  classifyAiErrorReason,
+  metrics,
+  sanitizeErrorMessageForLog
+} from '../metrics';
 import { UnsafeUrlError, assertSafeExternalUrl } from '../urlSafety';
 
 const TRUSTED_AI_BASE_URLS = new Set([
@@ -855,6 +860,7 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
       task: 'translate',
       durationMs: elapsedMs,
       isError: true,
+      errorReason: classifyAiErrorReason(llmErr),
       origin: options.origin
     });
     throw llmErr;
@@ -935,57 +941,80 @@ export async function annotateSrtIdioms(options: TranslateOptions): Promise<stri
     throw new UnsafeUrlError('Custom aiBaseUrl requires caller-supplied apiKey');
   }
 
+  const eligibleCues = cues.filter((c) => /\p{L}/u.test(c.text.replace(/<[^>]+>/g, '')));
+  if (eligibleCues.length === 0) return serializeSrt(cues);
+
   const fromName = getLanguageName(options.fromLang);
   const toName = getLanguageName(options.toLang);
   const batchSize = options.batchSize ?? 250;
 
   const batches: SrtCue[][] = [];
-  for (let i = 0; i < cues.length; i += batchSize) {
-    batches.push(cues.slice(i, i + batchSize));
+  for (let i = 0; i < eligibleCues.length; i += batchSize) {
+    batches.push(eligibleCues.slice(i, i + batchSize));
   }
 
   const annotatedMap = new Map<number, string>();
-  const concurrency = 8;
+  const concurrency = 3;
   const t0 = Date.now();
   let calledAny = false;
+  let succeededBatches = 0;
   let inputTokens = 0;
   let outputTokens = 0;
+  let firstError: unknown;
 
-  try {
-    for (let i = 0; i < batches.length; i += concurrency) {
-      const slice = batches.slice(i, i + concurrency);
-      const results = await Promise.all(
-        slice.map((batch) => annotateBatch(batch, fromName, toName, options))
-      );
-      for (const batchRes of results) {
+  for (let i = 0; i < batches.length; i += concurrency) {
+    const slice = batches.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(
+      slice.map((batch) => annotateBatch(batch, fromName, toName, options))
+    );
+    for (const res of settled) {
+      if (res.status === 'fulfilled') {
+        const batchRes = res.value;
         if (batchRes.called) calledAny = true;
+        succeededBatches++;
         inputTokens += batchRes.inputTokens;
         outputTokens += batchRes.outputTokens;
         for (const [idx, text] of batchRes.map.entries()) {
           annotatedMap.set(idx, text);
         }
+      } else if (firstError === undefined) {
+        firstError = res.reason;
       }
     }
-    if (calledAny) {
+    if (succeededBatches === 0 && firstError !== undefined) {
       metrics.recordAiUsage({
         task: 'annotate',
         durationMs: Date.now() - t0,
         inputTokens,
         outputTokens,
-        isError: false,
+        isError: true,
+        errorReason: classifyAiErrorReason(firstError),
         origin: options.origin
       });
+      throw firstError;
     }
-  } catch (err) {
+  }
+
+  if (calledAny) {
+    metrics.recordAiUsage({
+      task: 'annotate',
+      durationMs: Date.now() - t0,
+      inputTokens,
+      outputTokens,
+      isError: false,
+      origin: options.origin
+    });
+  } else if (firstError !== undefined) {
     metrics.recordAiUsage({
       task: 'annotate',
       durationMs: Date.now() - t0,
       inputTokens,
       outputTokens,
       isError: true,
+      errorReason: classifyAiErrorReason(firstError),
       origin: options.origin
     });
-    throw err;
+    throw firstError;
   }
 
   const annotatedCues: SrtCue[] = cues.map((cue) => ({
@@ -1062,6 +1091,7 @@ export async function transcribeMediaToSrt(
       task: 'transcribe',
       durationMs: Date.now() - t0,
       isError: true,
+      errorReason: classifyAiErrorReason(netErr),
       origin: 'user'
     });
     const rawMsg = netErr instanceof Error ? netErr.message : String(netErr);
@@ -1074,6 +1104,7 @@ export async function transcribeMediaToSrt(
         task: 'transcribe',
         durationMs: Date.now() - t0,
         isError: true,
+        errorReason: classifyAiErrorReason(res.status),
         origin: 'user'
       });
       const errText = await res.text().catch(() => '');

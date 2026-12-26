@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -6,11 +6,13 @@ import type { Request } from 'express';
 import {
   MAX_TRACKED_USERS,
   MetricsCollector,
+  classifyAiErrorReason,
   classifyProviderErrorReason,
   compactRequestPathForLog,
   extractClientHashAndCountry,
   isPrivateLanRequest
 } from '../src/metrics';
+import { annotateSrtIdioms } from '../src/ai/multimodal';
 
 function makeReq(ip: string, reqPath = '/manifest.json'): Request {
   return {
@@ -613,6 +615,95 @@ describe('MetricsCollector persistence and eviction', () => {
     } finally {
       if (prevToken === undefined) delete process.env.STATS_TOKEN;
       else process.env.STATS_TOKEN = prevToken;
+    }
+  });
+
+  it('classifies AI error reasons, tracks downloader-only quantiles, bot suspects, and translate cache-hit user split', () => {
+    expect(classifyAiErrorReason(429)).toBe('rate_limit');
+    expect(classifyAiErrorReason(new Error('Gemini API error (400): API_KEY_INVALID'))).toBe('auth');
+    expect(classifyAiErrorReason(new Error('Request timed out'))).toBe('timeout');
+    expect(classifyAiErrorReason(new Error('AI translation returned empty JSON batch'))).toBe('parse_empty');
+    expect(classifyAiErrorReason(503)).toBe('http_5xx');
+    expect(classifyAiErrorReason(400)).toBe('http_4xx');
+    expect(classifyAiErrorReason(new Error('socket hang up'))).toBe('network');
+
+    const { file } = makeTempMetricsPath();
+    const collector = new MetricsCollector({ persistPath: file, persistInTest: true });
+
+    const humanReq = makeReq('203.0.113.20', '/cfg/subtitles/movie/tt1.json');
+    for (let i = 0; i < 3; i++) {
+      collector.recordRequest({ req: humanReq, status: 200, durationMs: 10, bytesSent: 50, bytesReceived: 0 });
+    }
+    collector.recordPlaybackEvent(humanReq, 'translate', { cacheHit: true, lang: 'spa', origin: 'user' });
+    collector.recordPlaybackEvent(humanReq, 'translate', { cacheHit: false, lang: 'spa', origin: 'user' });
+
+    const botReq = makeReq('198.51.100.99', '/subtitles/movie/tt1.json');
+    for (let i = 0; i < 502; i++) {
+      collector.recordRequest({ req: botReq, status: 200, durationMs: 5, bytesSent: 50, bytesReceived: 0 });
+    }
+    collector.recordPlaybackEvent(botReq, 'search');
+
+    collector.recordAiUsage({
+      task: 'annotate',
+      durationMs: 250,
+      isError: true,
+      errorReason: 'rate_limit',
+      origin: 'user'
+    });
+
+    const snap = collector.snapshot();
+    expect(snap.features.active7d.usersWithTranslateCacheHit).toBe(1);
+    expect(snap.features.active7d.usersWithTranslateMiss).toBe(1);
+    expect(snap.usageQuantiles.botSuspectUsers).toBe(1);
+    expect(snap.usageQuantiles.downloaderActiveTodayUsers).toBe(1);
+    expect(snap.usageQuantiles.dailyRequests.max).toBe(502);
+    expect(snap.usageQuantiles.downloaderDailyRequests.max).toBe(3);
+    expect(snap.aiUsage.annotate.errorReasons).toEqual({ rate_limit: 1 });
+
+    const prom = collector.prometheusLatencyMetrics();
+    expect(prom).toContain('rosettasubs_ai_error_reasons_total{task="annotate",reason="rate_limit"} 1');
+    expect(prom).toContain('rosettasubs_bot_suspect_users 1');
+    expect(prom).toContain('rosettasubs_downloader_active_today_users 1');
+    expect(prom).toContain('rosettasubs_downloader_requests_quantile{scope="daily",quantile="max"} 3');
+    expect(prom).toContain('rosettasubs_feature_users{window="7d",feature="users_with_translate_cache_hit"} 1');
+    expect(prom).toContain('rosettasubs_feature_users{window="7d",feature="users_with_translate_miss"} 1');
+  });
+
+  it('keeps succeeded annotateSrtIdioms batches on partial failure and skips non-letter cues', async () => {
+    let calls = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      calls++;
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify([{ i: 1, t: 'Break a leg [idiom: good luck]' }]) } }],
+            usage: { prompt_tokens: 100, completion_tokens: 20 }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('rate limit', { status: 429 });
+    });
+    try {
+      const srt = [
+        '1\n00:00:01,000 --> 00:00:02,000\nBreak a leg',
+        '2\n00:00:02,000 --> 00:00:03,000\n♪ ♪ ♪',
+        '3\n00:00:03,000 --> 00:00:04,000\nSecond cue'
+      ].join('\n\n');
+      const result = await annotateSrtIdioms({
+        srtContent: srt,
+        fromLang: 'eng',
+        toLang: 'spa',
+        aiProvider: 'openai',
+        apiKey: 'sk-partial-ok-test',
+        batchSize: 1
+      });
+      // Non-letter cue #2 must be skipped (only 2 API calls for cues 1 and 3)
+      expect(calls).toBe(2);
+      expect(result).toContain('Break a leg [idiom: good luck]');
+      expect(result).toContain('Second cue');
+    } finally {
+      fetchSpy.mockRestore();
     }
   });
 });

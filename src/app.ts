@@ -423,7 +423,10 @@ export function createApp(options?: {
 
   const inFlightJobs = new Map<string, Promise<string>>();
   let activePrewarms = 0;
-  const MAX_CONCURRENT_PREWARMS = 3;
+  const envPrewarmMax = Number(process.env.PREWARM_MAX_CONCURRENT);
+  const MAX_CONCURRENT_PREWARMS =
+    Number.isFinite(envPrewarmMax) && envPrewarmMax >= 0 ? Math.floor(envPrewarmMax) : 2;
+  const prewarmEnvEnabled = process.env.PREWARM_ENABLED !== 'false';
 
   const prepareTranslationJob = (payload: TranslateTokenPayload, origin: JobOrigin = 'user') => {
     const canonSrc = canonicalSubtitleCacheUrl(payload.src.u);
@@ -654,8 +657,14 @@ export function createApp(options?: {
           metrics.recordLanguageCoverage(lang, providerCount, aiOffered);
         }
       });
+      const providerSubCount = subtitles.filter(
+        (s) => !s.url.includes('/dual/') && !s.url.includes('/translate/')
+      ).length;
+      const shouldPrewarmTranslate =
+        isConfiguredSubtitlesReq || providerSubCount === 0;
       if (
         prewarmEnabled &&
+        prewarmEnvEnabled &&
         Boolean(query.videoHash) &&
         (config.aiMode !== 'off' || config.dualSubtitles) &&
         activePrewarms < MAX_CONCURRENT_PREWARMS
@@ -683,7 +692,8 @@ export function createApp(options?: {
         if (
           prewarmDualPayload &&
           (prewarmDualPayload.primary || prewarmDualPayload.secondary) &&
-          !prewarmDualPayload.annotate
+          !prewarmDualPayload.annotate &&
+          !prewarmDualPayload.aiApiKey
         ) {
           const { cached, jobKey, getOrStartJob } = prepareDualJob(prewarmDualPayload, 'prewarm');
           if (!cached && !inFlightJobs.has(jobKey) && activePrewarms < MAX_CONCURRENT_PREWARMS) {
@@ -702,7 +712,13 @@ export function createApp(options?: {
           /\/translate\/([^/?]+?)(?:\.srt)?(?:$|\?)/
         );
         const prewarmPayload = tokenMatch ? decodeTranslateToken(tokenMatch[1]) : null;
-        if (prewarmPayload && prewarmPayload.src && prewarmPayload.toLang) {
+        if (
+          shouldPrewarmTranslate &&
+          prewarmPayload &&
+          prewarmPayload.src &&
+          prewarmPayload.toLang &&
+          !prewarmPayload.aiApiKey
+        ) {
           const { cached, jobKey, getOrStartJob } = prepareTranslationJob(prewarmPayload, 'prewarm');
           if (!cached && !inFlightJobs.has(jobKey) && activePrewarms < MAX_CONCURRENT_PREWARMS) {
             metrics.recordPlaybackEvent(null, 'translate', { origin: 'prewarm' });

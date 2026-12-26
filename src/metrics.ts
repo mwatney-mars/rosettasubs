@@ -46,7 +46,40 @@ export interface UserRecord {
   searchCount?: number;
   subFetchCount?: number;
   translateFetchCount?: number;
+  translateCacheHitCount?: number;
   dualFetchCount?: number;
+}
+
+export type AiErrorReason =
+  | 'timeout'
+  | 'rate_limit'
+  | 'auth'
+  | 'http_4xx'
+  | 'http_5xx'
+  | 'parse_empty'
+  | 'network';
+
+export function classifyAiErrorReason(errOrStatus: unknown): AiErrorReason {
+  if (typeof errOrStatus === 'number') {
+    if (errOrStatus === 429) return 'rate_limit';
+    if (errOrStatus === 401 || errOrStatus === 402 || errOrStatus === 403) return 'auth';
+    if (errOrStatus >= 500) return 'http_5xx';
+    if (errOrStatus >= 400) return 'http_4xx';
+    return 'network';
+  }
+  if (errOrStatus instanceof Error && errOrStatus.name === 'AbortError') {
+    return 'timeout';
+  }
+  const msg = errOrStatus instanceof Error ? errOrStatus.message : String(errOrStatus || '');
+  if (/abort|timed?\s*out/i.test(msg)) return 'timeout';
+  if (/\(429\)|\b429\b|quota|cooldown|rate.?limit/i.test(msg)) return 'rate_limit';
+  if (/\(40[123]\)|API_KEY_INVALID|unauthorized|forbidden|permission/i.test(msg)) return 'auth';
+  if (/empty json|empty output|invalid.*json/i.test(msg)) return 'parse_empty';
+  const statusMatch = msg.match(/\((\d{3})\)|HTTP\s+(\d{3})/i);
+  if (statusMatch) {
+    return classifyAiErrorReason(Number(statusMatch[1] || statusMatch[2]));
+  }
+  return 'network';
 }
 
 export type PlaybackEventKind = 'search' | 'subFetch' | 'translate' | 'dual' | 'transcribe';
@@ -79,6 +112,7 @@ export interface AiUsageBucket {
   outputTokens: number;
   prewarmCalls: number;
   userCalls: number;
+  errorReasons?: Partial<Record<AiErrorReason, number>>;
 }
 
 export interface PlaybackCounters {
@@ -1057,7 +1091,12 @@ export class MetricsCollector {
     } else if (kind === 'translate') {
       this.playback.translateUserHits++;
       if (opts?.cacheHit) this.playback.translateCacheHits++;
-      if (user) user.translateFetchCount = (user.translateFetchCount || 0) + 1;
+      if (user) {
+        user.translateFetchCount = (user.translateFetchCount || 0) + 1;
+        if (opts?.cacheHit) {
+          user.translateCacheHitCount = (user.translateCacheHitCount || 0) + 1;
+        }
+      }
     } else if (kind === 'dual') {
       this.playback.dualUserHits++;
       if (opts?.cacheHit) this.playback.dualCacheHits++;
@@ -1096,6 +1135,7 @@ export class MetricsCollector {
     inputTokens?: number;
     outputTokens?: number;
     isError?: boolean;
+    errorReason?: AiErrorReason;
     origin?: JobOrigin;
   }): void {
     const bucket = this.aiUsage[params.task];
@@ -1104,7 +1144,14 @@ export class MetricsCollector {
     bucket.totalMs += Math.max(0, params.durationMs);
     bucket.inputTokens += Math.max(0, params.inputTokens || 0);
     bucket.outputTokens += Math.max(0, params.outputTokens || 0);
-    if (params.isError) bucket.errors++;
+    if (params.isError) {
+      bucket.errors++;
+      if (params.errorReason) {
+        if (!bucket.errorReasons) bucket.errorReasons = {};
+        bucket.errorReasons[params.errorReason] =
+          (bucket.errorReasons[params.errorReason] || 0) + 1;
+      }
+    }
     if (params.origin === 'prewarm') bucket.prewarmCalls++;
     else bucket.userCalls++;
     this.dirty = true;
@@ -1255,6 +1302,8 @@ export class MetricsCollector {
       proxyOff: 0,
       usersWithSubFetch: 0,
       usersWithTranslate: 0,
+      usersWithTranslateCacheHit: 0,
+      usersWithTranslateMiss: 0,
       usersWithDual: 0,
       uniqueDownloaders: 0,
       usersSubOnly: 0,
@@ -1269,6 +1318,10 @@ export class MetricsCollector {
     const dailyRequestsToday: number[] = [];
     const peakDailyRequestsAll: number[] = [];
     const lifetimeRequestsAll: number[] = [];
+    const downloaderDailyRequestsToday: number[] = [];
+    const downloaderPeakDailyRequestsAll: number[] = [];
+    const downloaderLifetimeRequestsAll: number[] = [];
+    let botSuspectUsers = 0;
     let d1Eligible = 0;
     let d1Retained = 0;
     let d7Eligible = 0;
@@ -1300,7 +1353,13 @@ export class MetricsCollector {
       if (u.hasSubdlKey) target.hasSubdlKey++;
       if (u.proxySubtitles === false) target.proxyOff++;
       if ((u.subFetchCount || 0) > 0) target.usersWithSubFetch++;
-      if ((u.translateFetchCount || 0) > 0) target.usersWithTranslate++;
+      if ((u.translateFetchCount || 0) > 0) {
+        target.usersWithTranslate++;
+        const trHits = u.translateFetchCount || 0;
+        const trCacheHits = u.translateCacheHitCount || 0;
+        if (trCacheHits > 0) target.usersWithTranslateCacheHit++;
+        if (trHits > trCacheHits) target.usersWithTranslateMiss++;
+      }
       if ((u.dualFetchCount || 0) > 0) target.usersWithDual++;
       const subC = u.subFetchCount || 0;
       const trC = u.translateFetchCount || 0;
@@ -1343,13 +1402,19 @@ export class MetricsCollector {
         if (u.configHash) uniqueConfigs7d.add(u.configHash);
       }
 
+      const isDownloader =
+        (u.subFetchCount || 0) + (u.translateFetchCount || 0) + (u.dualFetchCount || 0) > 0;
       if (u.lastDay === todayDay && (u.lastDayRequests || 0) > 0) {
         dailyRequestsToday.push(u.lastDayRequests || 0);
+        if (isDownloader) downloaderDailyRequestsToday.push(u.lastDayRequests || 0);
+        else if ((u.lastDayRequests || 0) > 500) botSuspectUsers++;
       }
       if ((u.peakDayRequests || 0) > 0) {
         peakDailyRequestsAll.push(u.peakDayRequests || 0);
+        if (isDownloader) downloaderPeakDailyRequestsAll.push(u.peakDayRequests || 0);
       }
       lifetimeRequestsAll.push(u.requests);
+      if (isDownloader) downloaderLifetimeRequestsAll.push(u.requests);
 
       const firstDay = Math.floor(u.firstSeen / DAY_MS);
       const maxActiveDay =
@@ -1442,7 +1507,12 @@ export class MetricsCollector {
         activeTodayUsers: dailyRequestsToday.length,
         dailyRequests: summarizeQuantiles(dailyRequestsToday),
         peakDailyRequests: summarizeQuantiles(peakDailyRequestsAll),
-        lifetimeRequests: summarizeQuantiles(lifetimeRequestsAll)
+        lifetimeRequests: summarizeQuantiles(lifetimeRequestsAll),
+        downloaderActiveTodayUsers: downloaderDailyRequestsToday.length,
+        downloaderDailyRequests: summarizeQuantiles(downloaderDailyRequestsToday),
+        downloaderPeakDailyRequests: summarizeQuantiles(downloaderPeakDailyRequestsAll),
+        downloaderLifetimeRequests: summarizeQuantiles(downloaderLifetimeRequestsAll),
+        botSuspectUsers
       },
       ratePct
     };
@@ -1533,6 +1603,8 @@ export class MetricsCollector {
       '# TYPE rosettasubs_ai_calls_total counter',
       '# HELP rosettasubs_ai_errors_total AI task errors by task.',
       '# TYPE rosettasubs_ai_errors_total counter',
+      '# HELP rosettasubs_ai_error_reasons_total AI task errors classified by failure reason.',
+      '# TYPE rosettasubs_ai_error_reasons_total counter',
       '# HELP rosettasubs_ai_tokens_total AI tokens consumed by task and direction.',
       '# TYPE rosettasubs_ai_tokens_total counter'
     );
@@ -1541,6 +1613,13 @@ export class MetricsCollector {
       lines.push(`rosettasubs_ai_calls_total{task="${task}",origin="user"} ${bucket.userCalls}`);
       lines.push(`rosettasubs_ai_calls_total{task="${task}",origin="prewarm"} ${bucket.prewarmCalls}`);
       lines.push(`rosettasubs_ai_errors_total{task="${task}"} ${bucket.errors}`);
+      if (bucket.errorReasons) {
+        for (const [reason, count] of Object.entries(bucket.errorReasons)) {
+          if (count) {
+            lines.push(`rosettasubs_ai_error_reasons_total{task="${task}",reason="${esc(reason)}"} ${count}`);
+          }
+        }
+      }
       lines.push(`rosettasubs_ai_tokens_total{task="${task}",direction="input"} ${bucket.inputTokens}`);
       lines.push(`rosettasubs_ai_tokens_total{task="${task}",direction="output"} ${bucket.outputTokens}`);
     }
@@ -1573,6 +1652,8 @@ export class MetricsCollector {
       ['unique_configs', 'uniqueConfigs'],
       ['users_with_sub_fetch', 'usersWithSubFetch'],
       ['users_with_translate', 'usersWithTranslate'],
+      ['users_with_translate_cache_hit', 'usersWithTranslateCacheHit'],
+      ['users_with_translate_miss', 'usersWithTranslateMiss'],
       ['users_with_dual', 'usersWithDual'],
       ['unique_downloaders', 'uniqueDownloaders'],
       ['users_sub_only', 'usersSubOnly'],
@@ -1629,6 +1710,27 @@ export class MetricsCollector {
       lines.push(`rosettasubs_user_requests_quantile{scope="${scope}",quantile="0.95"} ${q.p95}`);
       lines.push(`rosettasubs_user_requests_quantile{scope="${scope}",quantile="0.99"} ${q.p99}`);
       lines.push(`rosettasubs_user_requests_quantile{scope="${scope}",quantile="max"} ${q.max}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_bot_suspect_users Active non-downloading clients exceeding 500 requests today.',
+      '# TYPE rosettasubs_bot_suspect_users gauge',
+      `rosettasubs_bot_suspect_users ${product.usageQuantiles.botSuspectUsers}`,
+      '# HELP rosettasubs_downloader_active_today_users Unique downloading users active in the current UTC day.',
+      '# TYPE rosettasubs_downloader_active_today_users gauge',
+      `rosettasubs_downloader_active_today_users ${product.usageQuantiles.downloaderActiveTodayUsers}`,
+      '# HELP rosettasubs_downloader_requests_quantile Per-user request quantiles restricted to subtitle downloaders.',
+      '# TYPE rosettasubs_downloader_requests_quantile gauge'
+    );
+    for (const [scope, q] of [
+      ['daily', product.usageQuantiles.downloaderDailyRequests],
+      ['peak_daily', product.usageQuantiles.downloaderPeakDailyRequests],
+      ['lifetime', product.usageQuantiles.downloaderLifetimeRequests]
+    ] as const) {
+      lines.push(`rosettasubs_downloader_requests_quantile{scope="${scope}",quantile="0.5"} ${q.p50}`);
+      lines.push(`rosettasubs_downloader_requests_quantile{scope="${scope}",quantile="0.9"} ${q.p90}`);
+      lines.push(`rosettasubs_downloader_requests_quantile{scope="${scope}",quantile="0.95"} ${q.p95}`);
+      lines.push(`rosettasubs_downloader_requests_quantile{scope="${scope}",quantile="0.99"} ${q.p99}`);
+      lines.push(`rosettasubs_downloader_requests_quantile{scope="${scope}",quantile="max"} ${q.max}`);
     }
     lines.push(
       '# HELP rosettasubs_language_queries_total Subtitle queries per configured language.',
