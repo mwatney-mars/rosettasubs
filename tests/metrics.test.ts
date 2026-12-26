@@ -7,7 +7,9 @@ import {
   MAX_TRACKED_USERS,
   MetricsCollector,
   classifyProviderErrorReason,
-  compactRequestPathForLog
+  compactRequestPathForLog,
+  extractClientHashAndCountry,
+  isPrivateLanRequest
 } from '../src/metrics';
 
 function makeReq(ip: string, reqPath = '/manifest.json'): Request {
@@ -497,5 +499,68 @@ describe('MetricsCollector persistence and eviction', () => {
     expect(prom).toContain('rosettasubs_users_by_country{window="24h",country="BR"} 1');
     expect(prom).toContain('rosettasubs_users_by_country{window="1h",country="OTHER"} 2');
     expect(prom).toContain('rosettasubs_users_by_country{window="24h",country="OTHER"} 2');
+  });
+
+  it('sanitizes country/imdbId/type, ignores spoofed x-real-client-* on direct CF requests, and checks STATS_TOKEN safely', () => {
+    const { file } = makeTempMetricsPath();
+    const collector = new MetricsCollector({ persistPath: file });
+    collector.recordSubtitleQuery('<script>alert(1)</script>', 'tt1"onclick="alert(1)', ['eng']);
+    collector.recordSubtitleQuery('movie', 'tt0133093', ['eng']);
+    expect(collector.snapshot().topMedia.map((m) => `${m.imdbId}:${m.type}`)).toEqual(['tt0133093:movie']);
+
+    collector.recordSubtitleQuery('bad/type!', 'tt0111161', ['eng']);
+    expect(collector.snapshot().topMedia.find((m) => m.imdbId === 'tt0111161')?.type).toBe('other');
+
+    const spoofedCfReq = {
+      headers: {
+        'cf-connecting-ip': '203.0.113.10',
+        'cf-ipcountry': 'BR',
+        'x-real-client-ip': '198.51.100.99',
+        'x-real-client-country': '<img src=x onerror=alert(1)>'
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+      query: {}
+    } as unknown as Request;
+    const directCfReq = {
+      headers: {
+        'cf-connecting-ip': '203.0.113.10',
+        'cf-ipcountry': 'BR'
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+      query: {}
+    } as unknown as Request;
+    expect(extractClientHashAndCountry(spoofedCfReq)).toEqual(extractClientHashAndCountry(directCfReq));
+
+    const badRenderCountry = {
+      headers: {
+        'cf-connecting-ip': '203.0.113.10',
+        'x-real-client-country': '<svg onload=alert(1)>'
+      },
+      socket: { remoteAddress: '127.0.0.1' },
+      query: { via: 'render' }
+    } as unknown as Request;
+    expect(extractClientHashAndCountry(badRenderCountry).country).toBe('XX');
+
+    const prevToken = process.env.STATS_TOKEN;
+    try {
+      process.env.STATS_TOKEN = 's3cr3t-tok';
+      expect(
+        isPrivateLanRequest({
+          headers: { 'cf-connecting-ip': '203.0.113.1', authorization: 'Bearer s3cr3t-tok' },
+          socket: { remoteAddress: '203.0.113.1' },
+          query: {}
+        } as unknown as Request)
+      ).toBe(true);
+      expect(
+        isPrivateLanRequest({
+          headers: { 'cf-connecting-ip': '203.0.113.1', authorization: 'Bearer wrong' },
+          socket: { remoteAddress: '203.0.113.1' },
+          query: {}
+        } as unknown as Request)
+      ).toBe(false);
+    } finally {
+      if (prevToken === undefined) delete process.env.STATS_TOKEN;
+      else process.env.STATS_TOKEN = prevToken;
+    }
   });
 });

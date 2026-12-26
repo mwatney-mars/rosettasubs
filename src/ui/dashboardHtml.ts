@@ -1290,11 +1290,13 @@ export function renderDashboardPage(): string {
           document.getElementById('translationPills').innerHTML = kvRows(engineRows.concat(originRows));
         }
         document.getElementById('mediaPills').innerHTML = (d.topMedia || []).length
-          ? d.topMedia.map((x) =>
-              '<div class="kv-row"><a href="https://www.imdb.com/title/' + escapeHtml(x.imdbId) + '/" target="_blank" rel="noopener">' +
-              escapeHtml(x.imdbId) + ' <span class="meta">(' + escapeHtml(x.type) + ')</span></a>' +
-              '<span class="kv-val">' + x.count.toLocaleString() + '</span></div>'
-            ).join('')
+          ? d.topMedia.map((x) => {
+              const label = escapeHtml(x.imdbId) + ' <span class="meta">(' + escapeHtml(x.type) + ')</span>';
+              const body = /^tt\d+$/.test(String(x.imdbId || ''))
+                ? '<a href="https://www.imdb.com/title/' + encodeURIComponent(x.imdbId) + '/" target="_blank" rel="noopener">' + label + '</a>'
+                : '<span>' + label + '</span>';
+              return '<div class="kv-row">' + body + '<span class="kv-val">' + x.count.toLocaleString() + '</span></div>';
+            }).join('')
           : '<div class="empty-state">No titles queried yet</div>';
 
         // Ops & Logs

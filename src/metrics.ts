@@ -424,15 +424,32 @@ export function sanitizeUpstreamUrlForLog(rawUrl?: string): string {
   }
 }
 
+function timingSafeEqualString(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function sanitizeCountryCode(raw?: string): string {
+  const clean = (raw || '').trim().toUpperCase();
+  if (!clean) return 'LAN';
+  return /^[A-Z]{2,3}$/.test(clean) ? clean : 'XX';
+}
+
 export function extractClientHashAndCountry(req: Request): { clientHash: string; country: string } {
-  const realIp = (req.headers['x-real-client-ip'] as string)?.trim();
-  const realCountry = (req.headers['x-real-client-country'] as string)?.trim();
+  const hasCfHeaders = Boolean(req.headers['cf-connecting-ip'] || req.headers['cf-ray']);
+  const allowForwardedRealHeaders = !hasCfHeaders || req.query?.via === 'render';
+  const realIp = allowForwardedRealHeaders
+    ? (req.headers['x-real-client-ip'] as string)?.trim()
+    : undefined;
+  const realCountry = allowForwardedRealHeaders
+    ? (req.headers['x-real-client-country'] as string)?.trim()
+    : undefined;
   const cfIp = (req.headers['cf-connecting-ip'] as string)?.trim();
   const xff = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim();
   const rawIp = realIp || cfIp || xff || req.socket?.remoteAddress || req.ip || 'unknown';
-  const country = (realCountry || (req.headers['cf-ipcountry'] as string) || 'LAN')
-    .trim()
-    .toUpperCase();
+  const country = sanitizeCountryCode(realCountry || (req.headers['cf-ipcountry'] as string));
   const clientHash = crypto.createHash('sha256').update(rawIp).digest('hex').slice(0, 12);
   return { clientHash, country };
 }
@@ -442,7 +459,10 @@ export function isPrivateLanRequest(req: Request): boolean {
   if (token) {
     const qToken = typeof req.query.token === 'string' ? req.query.token : '';
     const authHeader = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
-    if (qToken === token || authHeader === token) {
+    if (
+      (qToken && timingSafeEqualString(qToken, token)) ||
+      (authHeader && timingSafeEqualString(authHeader, token))
+    ) {
       return true;
     }
   }
@@ -1138,8 +1158,9 @@ export class MetricsCollector {
     for (const lang of languages) {
       this.topLanguages.set(lang, (this.topLanguages.get(lang) || 0) + 1);
     }
-    if (imdbId && imdbId.startsWith('tt')) {
-      const cleanId = imdbId.split(':')[0];
+    const cleanId = imdbId ? imdbId.split(':')[0] : '';
+    const cleanType = /^[a-z0-9_-]{1,20}$/i.test(type || '') ? type.toLowerCase() : 'other';
+    if (/^tt\d+$/.test(cleanId)) {
       const existing = this.topMedia.get(cleanId);
       if (existing) {
         existing.count++;
@@ -1160,7 +1181,7 @@ export class MetricsCollector {
         }
         this.topMedia.set(cleanId, {
           imdbId: cleanId,
-          type,
+          type: cleanType,
           count: 1,
           lastSeen: Date.now()
         });

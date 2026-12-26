@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import {
@@ -50,6 +51,21 @@ function resolveBaseUrl(req: Request): string {
   return `${proto}://${host}`;
 }
 
+function setSecurityHeaders(_req: Request, res: Response, next: () => void): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+}
+
+function hasCustomAiBaseUrl(aiBaseUrl?: string): boolean {
+  const clean = aiBaseUrl?.trim() || '';
+  if (!clean) return false;
+  const defaultBase = process.env.AI_BASE_URL?.trim() || '';
+  return clean !== defaultBase;
+}
+
 export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: AccessLogger }) {
   const app = express();
   const prewarmEnabled = options?.enablePrewarm ?? process.env.NODE_ENV !== 'test';
@@ -71,8 +87,17 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
   };
 
   app.set('trust proxy', true);
+  app.use(setSecurityHeaders);
   app.use(cors());
-  app.use(express.json({ limit: '25mb' }));
+  const defaultJson = express.json({ limit: '100kb' });
+  const transcribeJson = express.json({ limit: '25mb' });
+  app.use((req: Request, res: Response, next) => {
+    if (req.path === '/api/multimodal/transcribe') {
+      next();
+      return;
+    }
+    defaultJson(req, res, next);
+  });
 
   app.use(async (req: Request, res: Response, next) => {
     if (req.path === '/metrics') {
@@ -381,11 +406,16 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
 
   const prepareTranslationJob = (payload: TranslateTokenPayload, origin: JobOrigin = 'user') => {
     const canonSrc = canonicalSubtitleCacheUrl(payload.src.u);
-    const cacheKey = `tr:${payload.aiProvider}:${payload.aiModel ?? ''}:${payload.fromLang}:${payload.toLang}:${canonSrc}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
+    const customBaseUrl = hasCustomAiBaseUrl(payload.aiBaseUrl);
+    const baseUrlKey = customBaseUrl
+      ? crypto.createHash('sha256').update(payload.aiBaseUrl!.trim()).digest('hex').slice(0, 12)
+      : '';
+    const cacheKey = `tr:${payload.aiProvider}:${payload.aiModel ?? ''}:${baseUrlKey}:${payload.fromLang}:${payload.toLang}:${canonSrc}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
     const sharedKey = `tr:shared:${payload.fromLang}:${payload.toLang}:${canonSrc}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
-    const cached =
-      subtitleContentCache.get(sharedKey) || subtitleContentCache.get(cacheKey);
-    const jobKey = payload.aiApiKey ? cacheKey : sharedKey;
+    const cached = customBaseUrl
+      ? subtitleContentCache.get(cacheKey)
+      : subtitleContentCache.get(sharedKey) || subtitleContentCache.get(cacheKey);
+    const jobKey = payload.aiApiKey || customBaseUrl ? cacheKey : sharedKey;
 
     const getOrStartJob = (): Promise<string> => {
       let job = inFlightJobs.get(jobKey);
@@ -411,8 +441,10 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
           });
 
           if (translatedSrt.trim()) {
-            subtitleContentCache.set(sharedKey, translatedSrt);
-            if (payload.aiApiKey) {
+            if (!customBaseUrl) {
+              subtitleContentCache.set(sharedKey, translatedSrt);
+            }
+            if (payload.aiApiKey || customBaseUrl) {
               subtitleContentCache.set(cacheKey, translatedSrt);
             }
           }
@@ -430,6 +462,11 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
   };
 
   const prepareDualJob = (payload: DualTokenPayload, origin: JobOrigin = 'user') => {
+    const customBaseUrl = hasCustomAiBaseUrl(payload.aiBaseUrl);
+    const baseUrlKey = customBaseUrl
+      ? crypto.createHash('sha256').update(payload.aiBaseUrl!.trim()).digest('hex').slice(0, 12)
+      : '';
+    const usesAi = !payload.primary || !payload.secondary || Boolean(payload.annotate);
     const cacheKey = [
       'dual',
       canonicalSubtitleCacheUrl(payload.primary?.u ?? ''),
@@ -439,13 +476,14 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
       payload.annotate ? 'ann1' : 'ann0',
       payload.annotate ? (payload.aiProvider ?? '') : '',
       payload.annotate ? (payload.aiModel ?? '') : '',
+      usesAi ? baseUrlKey : '',
       payload.primary?.se ?? payload.secondary?.se ?? '',
       payload.primary?.ep ?? payload.secondary?.ep ?? ''
     ].join(':');
     const cached = subtitleContentCache.get(cacheKey);
     const jobKey =
-      payload.aiApiKey && payload.annotate
-        ? `${cacheKey}:${payload.aiApiKey.slice(-8)}`
+      (payload.aiApiKey && payload.annotate) || (usesAi && customBaseUrl)
+        ? `${cacheKey}:${(payload.aiApiKey || '').slice(-8)}`
         : cacheKey;
 
     const getOrStartJob = (): Promise<string> => {
@@ -932,7 +970,7 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
     }
   });
 
-  app.post('/api/multimodal/transcribe', async (req: Request, res: Response) => {
+  app.post('/api/multimodal/transcribe', transcribeJson, async (req: Request, res: Response) => {
     const { mediaBase64, mimeType, targetLang, apiKey, model, baseUrl } = req.body || {};
     const logCtx = getAccessLogContext(res);
     logCtx.transcribe = {
@@ -999,7 +1037,7 @@ export function createApp(options?: { enablePrewarm?: boolean; accessLogger?: Ac
 
 export function createStatsApp() {
   const statsApp = express();
-  statsApp.use(cors());
+  statsApp.use(setSecurityHeaders);
   statsApp.use((req: Request, res: Response, next) => {
     if (!isPrivateLanRequest(req)) {
       res.status(404).send('Not found');

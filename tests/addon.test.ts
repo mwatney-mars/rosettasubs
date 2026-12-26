@@ -7,7 +7,7 @@ import vm from 'vm';
 import request from 'supertest';
 import zlib from 'zlib';
 import iconv from 'iconv-lite';
-import { createApp } from '../src/app';
+import { createApp, createStatsApp } from '../src/app';
 import {
   decodeConfig,
   encodeConfig,
@@ -3017,5 +3017,87 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     } finally {
       delete process.env.WYZIE_API_KEY;
     }
+  });
+
+  it('prevents shared cache poisoning from custom aiBaseUrl, sets security headers, escapes dashboard XSS, and scopes 25mb JSON limit', async () => {
+    subtitleContentCache.clear();
+    const app = createApp({ enablePrewarm: false });
+    const statsApp = createStatsApp();
+
+    // Baseline security headers on public and stats apps, and no wildcard CORS on statsApp
+    const cfgRes = await request(app).get('/configure');
+    expect(cfgRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(cfgRes.headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(cfgRes.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+    expect(cfgRes.headers['permissions-policy']).toContain('camera=()');
+
+    const statsRes = await request(statsApp).get('/stats');
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(statsRes.headers['access-control-allow-origin']).toBeUndefined();
+    expect(statsRes.text).toContain('escapeHtml(ev.country)');
+    expect(statsRes.text).toContain('escapeHtml(c.country)');
+    expect(statsRes.text).toContain('escapeHtml(x.imdbId)');
+    expect(statsRes.text).toContain('escapeHtml(x.type)');
+
+    // Non-transcribe routes reject payloads >100kb
+    const bigRes = await request(app)
+      .post('/configure')
+      .set('Content-Type', 'application/json')
+      .send({ pad: 'a'.repeat(150 * 1024) });
+    expect(bigRes.status).toBe(413);
+
+    // Custom aiBaseUrl translation must NOT poison tr:shared:* for other users
+    const srcUrl = 'https://public-mirror.example.com/cache-poison-test.srt';
+    const customTok = encodeTranslateToken({
+      src: { u: srcUrl, f: 'srt' },
+      fromLang: 'eng',
+      toLang: 'spa',
+      aiProvider: 'openai',
+      aiApiKey: 'sk-attacker',
+      aiBaseUrl: 'https://evil.example.com'
+    });
+    const normalTok = encodeTranslateToken({
+      src: { u: srcUrl, f: 'srt' },
+      fromLang: 'eng',
+      toLang: 'spa',
+      aiProvider: 'gemini'
+    });
+
+    let allowGoogleFree = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === srcUrl) {
+        return new Response('1\n00:00:01,000 --> 00:00:02,000\nHello world\n', { status: 200 });
+      }
+      if (url.startsWith('https://evil.example.com/')) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify([{ i: 1, t: 'POISONED TEXT' }]) } }]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.includes('clients5.google.com/translate_a/t')) {
+        if (!allowGoogleFree) {
+          return new Response('Rate limited', { status: 429 });
+        }
+        return new Response(JSON.stringify(['Hola mundo']), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const poisonedRes = await request(app).get(`/translate/${customTok}.srt`);
+    expect(poisonedRes.status).toBe(200);
+    expect(poisonedRes.text).toContain('POISONED TEXT');
+
+    allowGoogleFree = true;
+    const cleanRes = await request(app).get(`/translate/${normalTok}.srt`);
+    expect(cleanRes.status).toBe(200);
+    expect(cleanRes.text).toContain('Hola mundo');
+    expect(cleanRes.text).not.toContain('POISONED TEXT');
   });
 });
