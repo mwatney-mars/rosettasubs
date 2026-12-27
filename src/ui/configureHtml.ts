@@ -1303,18 +1303,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
                   <input type="checkbox" id="provOs" />
                   <span>OpenSubtitles REST API v1</span>
                 </label>
-                <div style="display:flex;align-items:center;gap:12px;">
-                  <span class="tag" data-i18n="optionalKey">Optional key</span>
-                  <a class="ext-link" href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer" data-i18n="getKey">Get key &nearr;</a>
-                </div>
+                <span class="tag tag-free" data-i18n="noKeyRequired">No key required</span>
               </div>
               <p class="provider-desc" data-i18n="osDesc">Direct OpenSubtitles.com REST queries with exact video hash matching</p>
-              <div class="provider-key-row">
-                <div class="input-with-toggle">
-                  <input type="password" id="osKey" placeholder="OpenSubtitles API key" autocomplete="off" />
-                  <button type="button" class="eye-btn" data-target="osKey">Show</button>
-                </div>
-              </div>
             </div>
 
             <div id="cardSubdl" class="provider-card">
@@ -1323,20 +1314,39 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
                   <input type="checkbox" id="provSubdl" />
                   <span>SubDL API</span>
                 </label>
-                <div style="display:flex;align-items:center;gap:12px;">
-                  <span class="tag" data-i18n="optionalKey">Optional key</span>
-                  <a class="ext-link" href="https://subdl.com/panel/api" target="_blank" rel="noopener noreferrer" data-i18n="getKey">Get key &nearr;</a>
-                </div>
+                <span class="tag tag-free" data-i18n="noKeyRequired">No key required</span>
               </div>
               <p class="provider-desc" data-i18n="subdlDesc">Movie and TV season pack archive with automatic ZIP episode extraction</p>
-              <div class="provider-key-row">
-                <div class="input-with-toggle">
-                  <input type="password" id="subdlKey" placeholder="SubDL API key" autocomplete="off" />
-                  <button type="button" class="eye-btn" data-target="subdlKey">Show</button>
-                </div>
-              </div>
             </div>
           </div>
+
+          <details id="providerKeysDrawer" class="byok-drawer">
+            <summary class="byok-summary" id="providerKeysSummary">Advanced: personal API keys (optional)</summary>
+            <div class="byok-body">
+              <div class="field-grid">
+                <label class="field">
+                  <span class="field-label-row">
+                    <span>OpenSubtitles API key</span>
+                    <a class="ext-link" href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer" data-i18n="getKey">Get key &nearr;</a>
+                  </span>
+                  <div class="input-with-toggle">
+                    <input type="password" id="osKey" placeholder="OpenSubtitles API key" autocomplete="off" />
+                    <button type="button" class="eye-btn" data-target="osKey">Show</button>
+                  </div>
+                </label>
+                <label class="field">
+                  <span class="field-label-row">
+                    <span>SubDL API key</span>
+                    <a class="ext-link" href="https://subdl.com/panel/api" target="_blank" rel="noopener noreferrer" data-i18n="getKey">Get key &nearr;</a>
+                  </span>
+                  <div class="input-with-toggle">
+                    <input type="password" id="subdlKey" placeholder="SubDL API key" autocomplete="off" />
+                    <button type="button" class="eye-btn" data-target="subdlKey">Show</button>
+                  </div>
+                </label>
+              </div>
+            </div>
+          </details>
         </div>
 
         <!-- STEP 3: MULTIMODAL AI -->
@@ -2550,6 +2560,14 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     provSubdl.checked = INITIAL_CONFIG.providers.includes('subdl');
     osKey.value = INITIAL_CONFIG.openSubtitlesApiKey || '';
     subdlKey.value = INITIAL_CONFIG.subdlApiKey || '';
+    const providerKeysDrawer = document.getElementById('providerKeysDrawer');
+    if (providerKeysDrawer && (osKey.value.trim() || subdlKey.value.trim())) {
+      providerKeysDrawer.open = true;
+    }
+    const providerKeysSummary = document.getElementById('providerKeysSummary');
+    if (providerKeysSummary && currentUiLang === 'pt') {
+      providerKeysSummary.textContent = 'Avançado: chaves API pessoais (opcional)';
+    }
     aiMode.value = INITIAL_CONFIG.aiMode || 'fallback';
     proxySubtitles.checked = INITIAL_CONFIG.proxySubtitles !== false;
     includeHi.checked = INITIAL_CONFIG.includeHearingImpaired !== false;

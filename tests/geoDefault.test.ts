@@ -79,6 +79,7 @@ describe('geo-default languages and intentional /configure selection', () => {
     expect(freshRes.text).toContain('id="installValidationError"');
     expect(freshRes.text).toContain('id="langRequiredNote"');
     expect(freshRes.text).toContain('id="providersRequiredNote"');
+    expect(freshRes.text).toContain('id="providerKeysDrawer"');
 
     const freshScript = freshRes.text.match(/<script>([\s\S]*?)<\/script>/);
     expect(freshScript).not.toBeNull();
