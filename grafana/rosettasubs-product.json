@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Product & Growth",
   "uid": "rosettasubs-product",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -517,8 +517,8 @@
     {
       "id": 117,
       "type": "timeseries",
-      "title": "Downloaders vs Search-Only (24h)",
-      "description": "Unique users who downloaded subtitles vs users who only searched (/subtitles) in the rolling 24h window.",
+      "title": "Downloaders vs Search-Only (6h zoom)",
+      "description": "Rolling 24h unique downloaders (right axis) vs search-only users (left axis), zoomed to the last 6 hours so changes stand out clearly.",
       "gridPos": {
         "x": 12,
         "y": 5,
@@ -568,13 +568,64 @@
             "drawStyle": "line",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "fillOpacity": 10,
+            "fillOpacity": 8,
             "showPoints": "never",
-            "spanNulls": true
+            "spanNulls": true,
+            "axisPlacement": "left",
+            "axisSoftMin": null
           }
         },
-        "overrides": []
-      }
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Downloaders (24h)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "DL"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Search-only (24h)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FADE2A"
+                }
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "left"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Search"
+              }
+            ]
+          }
+        ]
+      },
+      "timeFrom": "6h",
+      "hideTimeOverride": false
     },
     {
       "id": 44,
