@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Product & Growth",
   "uid": "rosettasubs-product",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -562,7 +562,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "locale",
           "decimals": 0,
           "custom": {
             "drawStyle": "line",

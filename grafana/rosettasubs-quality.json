@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Quality & Learning",
   "uid": "rosettasubs-quality",
   "schemaVersion": 39,
-  "version": 5,
+  "version": 6,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -1005,7 +1005,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "locale",
           "decimals": 0,
           "custom": {
             "drawStyle": "line",
