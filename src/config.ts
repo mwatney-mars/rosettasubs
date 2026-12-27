@@ -27,6 +27,82 @@ export function getServerAiConfig(): ServerAiConfig {
   };
 }
 
+const GEO_DEFAULT_LANGUAGES: Record<string, string[]> = {
+  BR: ['pob', 'por', 'eng'],
+  PT: ['por', 'pob', 'eng'],
+  AO: ['por', 'pob', 'eng'],
+  MZ: ['por', 'pob', 'eng'],
+  ES: ['spa', 'eng'],
+  AR: ['spa', 'eng'],
+  MX: ['spa', 'eng'],
+  CO: ['spa', 'eng'],
+  CL: ['spa', 'eng'],
+  PE: ['spa', 'eng'],
+  VE: ['spa', 'eng'],
+  UY: ['spa', 'eng'],
+  EC: ['spa', 'eng'],
+  SA: ['ara', 'eng'],
+  MA: ['ara', 'eng'],
+  DZ: ['ara', 'eng'],
+  EG: ['ara', 'eng'],
+  AE: ['ara', 'eng'],
+  IQ: ['ara', 'eng'],
+  JO: ['ara', 'eng'],
+  KW: ['ara', 'eng'],
+  TN: ['ara', 'eng'],
+  LB: ['ara', 'eng'],
+  QA: ['ara', 'eng'],
+  OM: ['ara', 'eng'],
+  TR: ['tur', 'eng'],
+  RO: ['ron', 'eng'],
+  MD: ['ron', 'eng'],
+  GR: ['ell', 'eng'],
+  CY: ['ell', 'eng'],
+  IL: ['heb', 'eng'],
+  IN: ['hin', 'eng'],
+  FR: ['fre', 'eng'],
+  BE: ['fre', 'eng'],
+  DE: ['ger', 'eng'],
+  AT: ['ger', 'eng'],
+  IT: ['ita', 'eng'],
+  PL: ['pol', 'eng'],
+  NL: ['nld', 'eng'],
+  RU: ['rus', 'eng'],
+  UA: ['ukr', 'eng'],
+  BG: ['bul', 'eng'],
+  RS: ['srp', 'eng'],
+  HR: ['hrv', 'eng'],
+  CZ: ['cze', 'eng'],
+  HU: ['hun', 'eng'],
+  SE: ['swe', 'eng'],
+  NO: ['nor', 'eng'],
+  DK: ['dan', 'eng'],
+  FI: ['fin', 'eng'],
+  ID: ['ind', 'eng'],
+  VN: ['vie', 'eng'],
+  TH: ['tha', 'eng'],
+  KR: ['kor', 'eng'],
+  JP: ['jpn', 'eng'],
+  CN: ['zho', 'eng'],
+  TW: ['zho', 'eng'],
+  HK: ['zho', 'eng'],
+  IR: ['fas', 'eng'],
+  PK: ['urd', 'eng'],
+  US: ['eng'],
+  GB: ['eng'],
+  AU: ['eng'],
+  CA: ['eng'],
+  NZ: ['eng'],
+  IE: ['eng']
+};
+
+export function getGeoDefaultLanguages(country?: string | null): string[] | null {
+  const code = country?.trim().toUpperCase();
+  if (!code || code === 'XX' || code === 'T1') return null;
+  const langs = GEO_DEFAULT_LANGUAGES[code];
+  return langs ? [...langs] : null;
+}
+
 export function getDefaultConfig(): AddonConfig {
   const defaultLangs = (process.env.DEFAULT_LANGUAGES || 'eng,spa,fre')
     .split(',')

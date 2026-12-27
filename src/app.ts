@@ -6,6 +6,7 @@ import {
   decodeDualToken,
   decodeProxyToken,
   decodeTranslateToken,
+  getGeoDefaultLanguages,
   getServerAiConfig
 } from './config';
 import { buildManifest } from './manifest';
@@ -565,14 +566,21 @@ export function createApp(options?: {
   const handleSubtitles = async (req: Request, res: Response) => {
     let searchExperimentArm: ReturnType<typeof getSearchLatencyExperimentArm>;
     try {
-      const config = resolveRequestConfig(req);
+      const baseConfig = resolveRequestConfig(req);
+      const isConfiguredSubtitlesReq = !req.path.startsWith('/subtitles/');
+      const { clientHash, country } = extractClientHashAndCountry(req);
+      const geoDefaultLangs = !isConfiguredSubtitlesReq
+        ? getGeoDefaultLanguages(country)
+        : null;
+      const config = geoDefaultLangs
+        ? { ...baseConfig, languages: geoDefaultLangs }
+        : baseConfig;
       const { type } = req.params;
       const rawId = req.params.id.replace(/\.json$/i, '');
       const rawExtra = req.params.extra;
 
       const query = parseStremioSubtitleRequest(type, rawId, rawExtra, config.languages);
       metrics.recordSubtitleQuery(type, query.imdbId, config.languages);
-      const isConfiguredSubtitlesReq = !req.path.startsWith('/subtitles/');
       const configHash = computeConfigHash(config, isConfiguredSubtitlesReq);
       const logCtx = getAccessLogContext(res);
       logCtx.config = buildAccessLogConfig(config, isConfiguredSubtitlesReq, configHash);
@@ -610,7 +618,6 @@ export function createApp(options?: {
           : undefined;
       res.locals.searchExperiment = searchExperimentArm;
       if (query.videoHash) {
-        const { clientHash } = extractClientHashAndCountry(req);
         syncFeedback.rememberVideoHash(
           clientHash,
           query.imdbId,
@@ -721,12 +728,14 @@ export function createApp(options?: {
           .join(',')}`
       );
 
-      res.setHeader('Vary', 'Origin');
+      res.setHeader('Vary', isConfiguredSubtitlesReq ? 'Origin' : 'Origin, CF-IPCountry');
       res.setHeader(
         'Cache-Control',
         searchExperimentArm
           ? 'private, no-store'
-          : 'public, max-age=900, s-maxage=3600, stale-while-revalidate=86400'
+          : isConfiguredSubtitlesReq
+            ? 'public, max-age=900, s-maxage=3600, stale-while-revalidate=86400'
+            : 'private, max-age=300'
       );
       if (searchExperimentArm) {
         metrics.recordSearchExperimentOutcome(searchExperimentArm, subtitles.length);

@@ -1065,7 +1065,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
               <h2 class="step-title"><span class="step-num">01</span> <span data-i18n="step1Title">Subtitle languages</span></h2>
               <p class="hint" data-i18n="step1Hint">Select the languages to list in Stremio's player menu</p>
             </div>
-            <span id="langCountBadge" class="badge-count">1 selected</span>
+            <span id="langCountBadge" class="badge-count">0 selected</span>
           </div>
 
           <div id="selectedChips" class="selected-chips"></div>
@@ -2212,18 +2212,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       return 'en';
     }
 
-    function detectBrowserSubLangs() {
-      const locales = detectBrowserLocales();
-      const codes = [];
-      for (const loc of locales) {
-        const exact = BROWSER_TO_SUB_LANG[loc];
-        const base = BROWSER_TO_SUB_LANG[loc.split('-')[0]];
-        const chosen = exact || base;
-        if (chosen && !codes.includes(chosen)) codes.push(chosen);
-      }
-      return codes;
-    }
-
     let currentUiLang = detectInitialUiLang();
     function t(key) {
       const dict = UI_TRANSLATIONS[currentUiLang] || UI_TRANSLATIONS.en;
@@ -2251,16 +2239,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const hasEncodedUrlToken = Boolean(
       window.location.pathname.replace(/\\/configure\\/?$/, '').replace(/^\\/+|\\/+$/g, '')
     );
-    const initialLangList = Array.isArray(INITIAL_CONFIG.languages) && INITIAL_CONFIG.languages.length
-      ? INITIAL_CONFIG.languages.slice()
-      : ['eng'];
-    const browserSubLangs = detectBrowserSubLangs();
-    if (!hasEncodedUrlToken && browserSubLangs.length > 0) {
-      const primarySubLang = browserSubLangs[0];
-      if (primarySubLang && !initialLangList.includes(primarySubLang)) {
-        initialLangList.unshift(primarySubLang);
-      }
-    }
+    const initialLangList =
+      hasEncodedUrlToken && Array.isArray(INITIAL_CONFIG.languages) && INITIAL_CONFIG.languages.length
+        ? INITIAL_CONFIG.languages.slice()
+        : [];
 
     const selectedLangs = new Set(initialLangList);
     const langByCode = new Map(LANGUAGES.map((l) => [l.iso639_2, l]));
@@ -2268,27 +2250,32 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
     function renderChips() {
       selectedChips.innerHTML = '';
+      if (selectedLangs.size === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'hint';
+        empty.style.color = '#fbbf24';
+        empty.textContent = 'Select at least 1 subtitle language below';
+        selectedChips.appendChild(empty);
+      }
       selectedLangs.forEach((code) => {
         const entry = langByCode.get(code);
         const chip = document.createElement('span');
         chip.className = 'chip';
         chip.appendChild(document.createTextNode((entry ? entry.name : code) + ' '));
-        if (selectedLangs.size > 1) {
-          const rm = document.createElement('button');
-          rm.type = 'button';
-          rm.title = 'Remove ' + (entry ? entry.name : code);
-          rm.textContent = '×';
-          rm.addEventListener('click', () => {
-            selectedLangs.delete(code);
-            const pillObj = pillElements.get(code);
-            if (pillObj) {
-              pillObj.cb.checked = false;
-              pillObj.lbl.classList.remove('active');
-            }
-            updateLinks();
-          });
-          chip.appendChild(rm);
-        }
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.title = 'Remove ' + (entry ? entry.name : code);
+        rm.textContent = '×';
+        rm.addEventListener('click', () => {
+          selectedLangs.delete(code);
+          const pillObj = pillElements.get(code);
+          if (pillObj) {
+            pillObj.cb.checked = false;
+            pillObj.lbl.classList.remove('active');
+          }
+          updateLinks();
+        });
+        chip.appendChild(rm);
         selectedChips.appendChild(chip);
       });
       langCountBadge.textContent = selectedLangs.size + ' ' + t('selected');
@@ -2311,11 +2298,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         if (cb.checked) {
           selectedLangs.add(lang.iso639_2);
           lbl.classList.add('active');
-        } else if (selectedLangs.size > 1) {
+        } else {
           selectedLangs.delete(lang.iso639_2);
           lbl.classList.remove('active');
-        } else {
-          cb.checked = true;
         }
         updateLinks();
       });
@@ -2487,7 +2472,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         ? t('dualImmersion')
         : t('standardSrt');
 
-      const langNames = cfg.languages.map((c) => (langByCode.get(c) ? langByCode.get(c).name : c)).join(', ');
+      const langNames = cfg.languages.length
+        ? cfg.languages.map((c) => (langByCode.get(c) ? langByCode.get(c).name : c)).join(', ')
+        : '—';
       const aiSummary =
         cfg.aiMode === 'off'
           ? t('aiModeOff')
@@ -2502,11 +2489,41 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         dualSummary;
     }
 
+    function requireSelectedLanguage(e) {
+      if (selectedLangs.size > 0) return true;
+      if (e && e.preventDefault) e.preventDefault();
+      langCountBadge.style.background = 'rgba(239, 68, 68, 0.25)';
+      langCountBadge.style.color = '#fca5a5';
+      langGrid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return false;
+    }
+
     function updateLinks() {
       renderChips();
       const cfg = buildCurrentConfig();
       syncVisualStates(cfg);
 
+      const hasLang = selectedLangs.size > 0;
+      if (hasLang) {
+        langCountBadge.style.background = '';
+        langCountBadge.style.color = '';
+      }
+      const installBtn = document.getElementById('installBtn');
+      const webInstallBtn = document.getElementById('webInstallBtn');
+      const copyBtn = document.getElementById('copyBtn');
+      if (!hasLang) {
+        document.getElementById('manifestUrlBox').textContent = 'Select at least 1 subtitle language above to generate your install link';
+        installBtn.href = '#';
+        webInstallBtn.href = '#';
+        installBtn.style.opacity = '0.5';
+        webInstallBtn.style.opacity = '0.5';
+        copyBtn.style.opacity = '0.5';
+        return;
+      }
+
+      installBtn.style.opacity = '';
+      webInstallBtn.style.opacity = '';
+      copyBtn.style.opacity = '';
       const encoded = toBase64Url(JSON.stringify(cfg));
       const origin = window.location.origin || BASE_URL;
       const manifestUrl = origin + '/' + encoded + '/manifest.json';
@@ -2514,8 +2531,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       const webUrl = 'https://web.stremio.com/#/addons?addon=' + encodeURIComponent(manifestUrl);
 
       document.getElementById('manifestUrlBox').textContent = manifestUrl;
-      document.getElementById('installBtn').href = stremioUrl;
-      document.getElementById('webInstallBtn').href = webUrl;
+      installBtn.href = stremioUrl;
+      webInstallBtn.href = webUrl;
     }
 
     function revealStarCallout(headlineText) {
@@ -2527,15 +2544,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       if (card) card.classList.add('visible');
     }
 
-    document.getElementById('installBtn').addEventListener('click', () => {
+    document.getElementById('installBtn').addEventListener('click', (e) => {
+      if (!requireSelectedLanguage(e)) return;
       revealStarCallout(t('openingStremio'));
     });
 
-    document.getElementById('webInstallBtn').addEventListener('click', () => {
+    document.getElementById('webInstallBtn').addEventListener('click', (e) => {
+      if (!requireSelectedLanguage(e)) return;
       revealStarCallout(t('openedStremioWeb'));
     });
 
-    document.getElementById('copyBtn').addEventListener('click', async () => {
+    document.getElementById('copyBtn').addEventListener('click', async (e) => {
+      if (!requireSelectedLanguage(e)) return;
       const text = document.getElementById('manifestUrlBox').textContent;
       await navigator.clipboard.writeText(text);
       const btn = document.getElementById('copyBtn');
