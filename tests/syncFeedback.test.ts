@@ -4,7 +4,8 @@ import os from 'os';
 import path from 'path';
 import {
   SyncFeedbackStore,
-  buildSyncContextKey
+  buildSyncContextKey,
+  normalizeSyncSubIdentity
 } from '../src/providers/syncFeedback';
 
 describe('SyncFeedbackStore smart learning', () => {
@@ -156,5 +157,79 @@ describe('SyncFeedbackStore smart learning', () => {
       }).recordedSwitch
     ).toBe(false);
     expect(store.snapshot().switchesDetected).toBe(0);
+  });
+
+  it('deduplicates Wyzie and Stremio mirrors of the same numeric OpenSubtitles ID', () => {
+    const store = new SyncFeedbackStore();
+    const t0 = Date.now() - 120_000;
+    const wyzieUrl = 'wyzie://id/1958617705?format=srt&encoding=UTF-8&lang=ar';
+    const stremioUrl = 'https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1958617705';
+    const otherUrl = 'https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/9999999999';
+
+    expect(normalizeSyncSubIdentity(wyzieUrl)).toBe('osid:1958617705');
+    expect(normalizeSyncSubIdentity(stremioUrl)).toBe('osid:1958617705');
+    expect(normalizeSyncSubIdentity('wyzie://id/custom-slug?format=srt')).toBe(
+      'wyzie://id/custom-slug?format=srt'
+    );
+
+    store.rememberVideoHash('u1', 'tt2293002', 1, 4, '1b8b648eb69fe5ed', t0);
+    store.recordSubtitlePick({
+      clientHash: 'u1',
+      imdbId: 'tt2293002',
+      season: 1,
+      episode: 4,
+      lang: 'ara',
+      canonicalUrl: wyzieUrl,
+      now: t0 + 1_000
+    });
+    const mirrorSwitch = store.recordSubtitlePick({
+      clientHash: 'u1',
+      imdbId: 'tt2293002',
+      season: 1,
+      episode: 4,
+      lang: 'ara',
+      canonicalUrl: stremioUrl,
+      now: t0 + 15_000
+    });
+    expect(mirrorSwitch.recordedSwitch).toBe(false);
+    expect(store.snapshot().switchesDetected).toBe(0);
+
+    // Real switch to a different ID still counts and applies across both mirrors
+    const realSwitch = store.recordSubtitlePick({
+      clientHash: 'u1',
+      imdbId: 'tt2293002',
+      season: 1,
+      episode: 4,
+      lang: 'ara',
+      canonicalUrl: otherUrl,
+      now: t0 + 30_000
+    });
+    expect(realSwitch.recordedSwitch).toBe(true);
+    expect(store.snapshot().switchesDetected).toBe(1);
+
+    // Second distinct user repeats switch -> score adjustment applies to Wyzie mirror too
+    store.rememberVideoHash('u2', 'tt2293002', 1, 4, '1b8b648eb69fe5ed', t0 + 35_000);
+    store.recordSubtitlePick({
+      clientHash: 'u2',
+      imdbId: 'tt2293002',
+      season: 1,
+      episode: 4,
+      lang: 'ara',
+      canonicalUrl: stremioUrl,
+      now: t0 + 36_000
+    });
+    store.recordSubtitlePick({
+      clientHash: 'u2',
+      imdbId: 'tt2293002',
+      season: 1,
+      episode: 4,
+      lang: 'ara',
+      canonicalUrl: otherUrl,
+      now: t0 + 50_000
+    });
+    const ctx = buildSyncContextKey('tt2293002', 1, 4, 'ara', '1b8b648eb69fe5ed');
+    expect(store.getScoreAdjustment(ctx, wyzieUrl, t0 + 55_000)).toBe(-16);
+    expect(store.getScoreAdjustment(ctx, stremioUrl, t0 + 55_000)).toBe(-16);
+    expect(store.getScoreAdjustment(ctx, otherUrl, t0 + 55_000)).toBe(12);
   });
 });

@@ -41,6 +41,17 @@ const PROMOTE_WEIGHT = 6;
 const DEMOTE_WEIGHT = 8;
 const MAX_SCORE_DELTA = 30;
 
+const WYZIE_NUMERIC_ID_RE = /^wyzie:\/\/id\/(\d+)(?:$|[/?#])/i;
+const STREMIO_OS_FILE_ID_RE = /^https?:\/\/[^/]*subs\d*\.strem\.io\/[^?#]*\/src-api\/file\/(\d+)(?:$|[/?#])/i;
+
+export function normalizeSyncSubIdentity(rawUrl: string): string {
+  const wyzieMatch = rawUrl.match(WYZIE_NUMERIC_ID_RE);
+  if (wyzieMatch) return `osid:${wyzieMatch[1]}`;
+  const stremioMatch = rawUrl.match(STREMIO_OS_FILE_ID_RE);
+  if (stremioMatch) return `osid:${stremioMatch[1]}`;
+  return rawUrl;
+}
+
 export function buildSyncContextKey(
   imdbId: string,
   season: number | undefined,
@@ -149,12 +160,13 @@ export class SyncFeedbackStore {
       return { recordedSwitch: false };
     }
 
+    const subId = normalizeSyncSubIdentity(canonicalUrl);
     const contextKey = buildSyncContextKey(imdbId, season, episode, lang, vhEntry.videoHash);
     const pickKey = `${clientHash}:${contextKey}`;
     const prev = this.recentPicks.get(pickKey);
-    touchLru(this.recentPicks, pickKey, { url: canonicalUrl, ts: now }, MAX_RECENT_PICKS);
+    touchLru(this.recentPicks, pickKey, { url: subId, ts: now }, MAX_RECENT_PICKS);
 
-    if (!prev || prev.url === canonicalUrl) {
+    if (!prev || prev.url === subId) {
       return { recordedSwitch: false, contextKey };
     }
     const elapsed = now - prev.ts;
@@ -183,7 +195,7 @@ export class SyncFeedbackStore {
     rejected.promoters.delete(clientHash);
     capSet(rejected.demoters, clientHash, MAX_VOTERS_PER_SUB);
 
-    const chosen = getOrCreate(canonicalUrl);
+    const chosen = getOrCreate(subId);
     chosen.demoters.delete(clientHash);
     capSet(chosen.promoters, clientHash, MAX_VOTERS_PER_SUB);
 
@@ -195,10 +207,11 @@ export class SyncFeedbackStore {
   public getScoreAdjustment(contextKey: string, canonicalUrl: string, now = Date.now()): number {
     const ctxMap = this.signals.get(contextKey);
     if (!ctxMap) return 0;
-    const entry = ctxMap.get(canonicalUrl);
+    const subId = normalizeSyncSubIdentity(canonicalUrl);
+    const entry = ctxMap.get(subId);
     if (!entry) return 0;
     if (now - entry.updatedAt > SIGNAL_TTL_MS) {
-      ctxMap.delete(canonicalUrl);
+      ctxMap.delete(subId);
       if (ctxMap.size === 0) this.signals.delete(contextKey);
       this.dirty = true;
       return 0;
