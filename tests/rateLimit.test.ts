@@ -119,4 +119,37 @@ describe('RateLimiter', () => {
       else process.env.RENDER_PROXY_SECRET = prevSecret;
     }
   });
+
+  it('enforces per-IP subMax independently on /sub/:token with Retry-After and no-store', async () => {
+    const app = createApp({
+      enablePrewarm: false,
+      rateLimit: {
+        enabled: true,
+        manifestMax: 10,
+        subtitlesMax: 10,
+        subMax: 2,
+        windowMs: 60_000
+      }
+    });
+
+    const ip = '198.51.100.77';
+    const r1 = await request(app).get('/sub/invalid-token.srt').set('cf-connecting-ip', ip);
+    expect(r1.status).toBe(400);
+    expect(r1.headers['x-ratelimit-limit']).toBe('2');
+    expect(r1.headers['x-ratelimit-remaining']).toBe('1');
+
+    const r2 = await request(app).get('/sub/invalid-token.srt').set('cf-connecting-ip', ip);
+    expect(r2.status).toBe(400);
+    expect(r2.headers['x-ratelimit-remaining']).toBe('0');
+
+    const r3 = await request(app).get('/sub/invalid-token.srt').set('cf-connecting-ip', ip);
+    expect(r3.status).toBe(429);
+    expect(r3.headers['cache-control']).toBe('no-store');
+    expect(Number(r3.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+    expect(r3.body.scope).toBe('sub');
+
+    // Other scopes remain unaffected for the same IP
+    const manifestRes = await request(app).get('/manifest.json').set('cf-connecting-ip', ip);
+    expect(manifestRes.status).toBe(200);
+  });
 });

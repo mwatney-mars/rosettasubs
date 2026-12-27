@@ -86,6 +86,7 @@ export function createApp(options?: {
   const rateLimiter = new RateLimiter(options?.rateLimit);
   const manifestRateLimit = rateLimiter.middleware('manifest');
   const subtitlesRateLimit = rateLimiter.middleware('subtitles');
+  const subRateLimit = rateLimiter.middleware('sub');
   const getAccessLogContext = (res: Response): AccessLogContext => {
     if (!res.locals.accessLog) {
       res.locals.accessLog = {} as AccessLogContext;
@@ -816,7 +817,7 @@ export function createApp(options?: {
           ? 429
           : 502;
 
-  app.get('/sub/:token', async (req: Request, res: Response) => {
+  app.get('/sub/:token', subRateLimit, async (req: Request, res: Response) => {
     const payload = decodeProxyToken(req.params.token);
     const logCtx = getAccessLogContext(res);
     if (!payload || !payload.u) {

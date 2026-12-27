@@ -7,10 +7,13 @@ export interface RateLimitRule {
   windowMs: number;
 }
 
+export type RateLimitScope = 'subtitles' | 'manifest' | 'sub';
+
 export interface RateLimitOptions {
   enabled?: boolean;
   subtitlesMax?: number;
   manifestMax?: number;
+  subMax?: number;
   windowMs?: number;
   maxKeys?: number;
   now?: () => number;
@@ -24,6 +27,7 @@ interface WindowBucket {
 const DEFAULT_WINDOW_MS = 60_000;
 const DEFAULT_SUBTITLES_MAX = 60;
 const DEFAULT_MANIFEST_MAX = 30;
+const DEFAULT_SUB_MAX = 30;
 const DEFAULT_MAX_KEYS = 50_000;
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -53,6 +57,7 @@ export class RateLimiter {
   private readonly enabled: boolean;
   private readonly subtitlesMax: number;
   private readonly manifestMax: number;
+  private readonly subMax: number;
   private readonly windowMs: number;
   private readonly maxKeys: number;
   private readonly now: () => number;
@@ -69,6 +74,9 @@ export class RateLimiter {
     this.manifestMax =
       options?.manifestMax ??
       parsePositiveInt(process.env.RATE_LIMIT_MANIFEST_PER_MIN, DEFAULT_MANIFEST_MAX);
+    this.subMax =
+      options?.subMax ??
+      parsePositiveInt(process.env.RATE_LIMIT_SUB_PER_MIN, DEFAULT_SUB_MAX);
     this.windowMs = options?.windowMs ?? DEFAULT_WINDOW_MS;
     this.maxKeys = options?.maxKeys ?? DEFAULT_MAX_KEYS;
     this.now = options?.now ?? (() => Date.now());
@@ -93,13 +101,19 @@ export class RateLimiter {
     }
   }
 
-  public check(scope: 'subtitles' | 'manifest', clientIp: string): {
+  private getLimit(scope: RateLimitScope): number {
+    if (scope === 'subtitles') return this.subtitlesMax;
+    if (scope === 'manifest') return this.manifestMax;
+    return this.subMax;
+  }
+
+  public check(scope: RateLimitScope, clientIp: string): {
     allowed: boolean;
     limit: number;
     remaining: number;
     retryAfterSec: number;
   } {
-    const limit = scope === 'subtitles' ? this.subtitlesMax : this.manifestMax;
+    const limit = this.getLimit(scope);
     if (!this.enabled || limit <= 0) {
       return { allowed: true, limit: 0, remaining: 0, retryAfterSec: 0 };
     }
@@ -128,7 +142,7 @@ export class RateLimiter {
     };
   }
 
-  public middleware(scope: 'subtitles' | 'manifest') {
+  public middleware(scope: RateLimitScope) {
     return (req: Request, res: Response, next: NextFunction): void => {
       const result = this.check(scope, extractRateLimitClientIp(req));
       if (result.limit > 0) {
