@@ -472,6 +472,12 @@ export class AccessLogger {
     this.dirEnsured = true;
   }
 
+  private async ensureDirAsync(): Promise<void> {
+    if (this.dirEnsured) return;
+    await fs.promises.mkdir(this.logDir, { recursive: true });
+    this.dirEnsured = true;
+  }
+
   private filePathForDate(dateKey: string): string {
     return path.join(this.logDir, `access-${dateKey}.jsonl`);
   }
@@ -517,14 +523,97 @@ export class AccessLogger {
     }
   }
 
-  private enforceLimitsSync(todayKey: string, incomingBytes: number): boolean {
+  private async listLogFilesAsync(): Promise<
+    Array<{ file: string; fullPath: string; dateMs: number; size: number }>
+  > {
+    try {
+      const files = await fs.promises.readdir(this.logDir);
+      const entries: Array<{ file: string; fullPath: string; dateMs: number; size: number }> = [];
+      for (const file of files) {
+        const match = LOG_FILE_RE.exec(file);
+        if (!match) continue;
+        const dateMs = Date.parse(`${match[1]}T00:00:00.000Z`);
+        if (!Number.isFinite(dateMs)) continue;
+        const fullPath = path.join(this.logDir, file);
+        const st = await fs.promises.stat(fullPath);
+        entries.push({ file, fullPath, dateMs, size: st.size });
+      }
+      entries.sort((a, b) => a.dateMs - b.dateMs);
+      return entries;
+    } catch {
+      return [];
+    }
+  }
+
+  private shouldCheckLimits(todayKey: string, incomingBytes: number): {
+    shouldCheckRetention: boolean;
+    shouldCheckBytes: boolean;
+  } {
     const shouldCheckRetention = this.retentionDays > 0 && this.lastPrunedDateKey !== todayKey;
     const shouldCheckBytes =
       this.maxTotalBytes > 0 &&
       (this.lastPrunedDateKey !== todayKey ||
         this.bytesWrittenSincePrune + incomingBytes >= PRUNE_BYTES_INTERVAL ||
         incomingBytes >= this.maxTotalBytes);
+    return { shouldCheckRetention, shouldCheckBytes };
+  }
 
+  private async enforceLimitsAsync(todayKey: string, incomingBytes: number): Promise<boolean> {
+    const { shouldCheckRetention, shouldCheckBytes } = this.shouldCheckLimits(
+      todayKey,
+      incomingBytes
+    );
+    if (!shouldCheckRetention && !shouldCheckBytes) {
+      return true;
+    }
+
+    let entries = await this.listLogFilesAsync();
+    if (shouldCheckRetention) {
+      this.lastPrunedDateKey = todayKey;
+      const cutoffMs = Date.parse(`${todayKey}T00:00:00.000Z`) - this.retentionDays * DAY_MS;
+      const kept: typeof entries = [];
+      for (const entry of entries) {
+        if (entry.dateMs < cutoffMs) {
+          try {
+            await fs.promises.unlink(entry.fullPath);
+          } catch (err) {
+            this.reportWriteError(err);
+            kept.push(entry);
+          }
+        } else {
+          kept.push(entry);
+        }
+      }
+      entries = kept;
+    }
+
+    if (this.maxTotalBytes > 0) {
+      let totalBytes = entries.reduce((sum, e) => sum + e.size, 0);
+      const todayMs = Date.parse(`${todayKey}T00:00:00.000Z`);
+      for (const entry of entries) {
+        if (totalBytes + incomingBytes <= this.maxTotalBytes) break;
+        if (entry.dateMs >= todayMs) continue;
+        try {
+          await fs.promises.unlink(entry.fullPath);
+          totalBytes -= entry.size;
+        } catch (err) {
+          this.reportWriteError(err);
+        }
+      }
+      this.bytesWrittenSincePrune = 0;
+      if (totalBytes + incomingBytes > this.maxTotalBytes) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private enforceLimitsSync(todayKey: string, incomingBytes: number): boolean {
+    const { shouldCheckRetention, shouldCheckBytes } = this.shouldCheckLimits(
+      todayKey,
+      incomingBytes
+    );
     if (!shouldCheckRetention && !shouldCheckBytes) {
       return true;
     }
@@ -615,9 +704,9 @@ export class AccessLogger {
     this.flushPromise = this.flushPromise
       .then(async () => {
         try {
-          this.ensureDir();
+          await this.ensureDirAsync();
           for (const [dateKey, group] of grouped.entries()) {
-            if (!this.enforceLimitsSync(todayKey, group.bytes)) {
+            if (!(await this.enforceLimitsAsync(todayKey, group.bytes))) {
               this.droppedRecords += group.count;
               continue;
             }

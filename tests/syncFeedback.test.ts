@@ -171,6 +171,12 @@ describe('SyncFeedbackStore smart learning', () => {
     expect(normalizeSyncSubIdentity('wyzie://id/custom-slug?format=srt')).toBe(
       'wyzie://id/custom-slug?format=srt'
     );
+    expect(normalizeSyncSubIdentity('wyzie://id/12345?format=srt')).toBe(
+      'wyzie://id/12345?format=srt'
+    );
+    expect(
+      normalizeSyncSubIdentity('https://subs5.strem.io/en/download/src-api/file/12345')
+    ).toBe('https://subs5.strem.io/en/download/src-api/file/12345');
 
     store.rememberVideoHash('u1', 'tt2293002', 1, 4, '1b8b648eb69fe5ed', t0);
     store.recordSubtitlePick({

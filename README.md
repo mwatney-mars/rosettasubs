@@ -2,7 +2,7 @@
 
 > Subtitles in 30+ languages from OpenSubtitles, SubDL, and Wyzie — with dual-language immersion tracks and instant AI translation when subtitles are missing in your language.
 
-A TypeScript + Express Stremio Subtitles Add-on combining **multi-provider aggregation** (**OpenSubtitles v3**, **Wyzie Subs**, **OpenSubtitles REST API v1**, **SubDL**), **Dual-Language Immersion Subtitles**, and **Multimodal AI fallback translation & audio/video transcription** (**Google Gemini** & **OpenAI-compatible** APIs).
+A TypeScript + Express Stremio Subtitles Add-on combining **multi-provider aggregation** (**OpenSubtitles v3**, **Wyzie Subs**, **OpenSubtitles REST API v1**, **SubDL**), **Dual-Language Immersion Subtitles**, **Subtitle QA & Smart Learning**, and **AI fallback translation** (**Google Translate built-in**, optional server-side **Google Gemini** / **OpenAI-compatible** keys).
 
 ## Features
 
@@ -10,11 +10,13 @@ A TypeScript + Express Stremio Subtitles Add-on combining **multi-provider aggre
 - **Dual-Language / Immersion Subtitles (`/dual/:token.srt`)**:
   - Timestamp-aligns target-language and native-reference-language tracks by maximum temporal overlap and merges overlapping cues into stacked two-line `.srt` cues (`<b>Target Line</b>` + `<font color="#999999">Native Reference Line</font>`).
   - Automatically falls back to AI translation when either the target or native track is missing.
-  - Optional **Inline B2/C1 Idiom & Slang Annotations** (`[idiom: meaning]`) powered by Gemini/OpenAI for language learners.
-- **Multimodal AI Fallback & Translation**:
+- **AI Fallback Translation**:
   - Automatically generates on-the-fly AI translation tracks when a configured language is missing from upstream providers (or always, if configured).
   - Preserves exact `.srt` cue timestamps while translating dialogue in concurrent batches.
-  - Exposes `POST /api/multimodal/transcribe` for direct audio/video-to-SRT transcription and translation via Gemini.
+- **Subtitle Quality QA & Smart Learning**:
+  - Release scoring favors matching cut/edition, FPS, streaming service, and `REPACK/PROPER` tags, with an optional `Synced AI (hash sync)` track derived from a `moviehash`-matched source.
+  - Per-fetch SRT sanity checks (`empty`, `broken_timestamps`, `truncated`, `wrong_script`, `fps_drift` against cached reference timing) and a post-translation QA gate that skips writing defective outputs to the shared cache.
+  - Opt-out-free passive smart learning promotes/demotes subtitles within the same `imdbId:season:episode:lang:videoHash` context once ≥2 distinct users switch away within `2s–15m` (deduplicating Wyzie/Stremio OpenSubtitles mirrors).
 - **Subtitle Proxy & Encoding/Format Normalization**:
   - Automatically detects and converts `UTF-16LE/BE`, `Windows-1252` / `Latin1`, and `UTF-8 BOM` to clean `UTF-8`.
   - Converts `.vtt` (WebVTT), `.ass`/`.ssa` (SubStation Alpha), `.sub` (MicroDVD), and `.zip` archives into standard `.srt` on the fly.

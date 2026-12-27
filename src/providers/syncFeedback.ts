@@ -41,8 +41,8 @@ const PROMOTE_WEIGHT = 6;
 const DEMOTE_WEIGHT = 8;
 const MAX_SCORE_DELTA = 30;
 
-const WYZIE_NUMERIC_ID_RE = /^wyzie:\/\/id\/(\d+)(?:$|[/?#])/i;
-const STREMIO_OS_FILE_ID_RE = /^https?:\/\/[^/]*subs\d*\.strem\.io\/[^?#]*\/src-api\/file\/(\d+)(?:$|[/?#])/i;
+const WYZIE_NUMERIC_ID_RE = /^wyzie:\/\/id\/(\d{6,12})(?:$|[/?#])/i;
+const STREMIO_OS_FILE_ID_RE = /^https?:\/\/[^/]*subs\d*\.strem\.io\/[^?#]*\/src-api\/file\/(\d{6,12})(?:$|[/?#])/i;
 
 export function normalizeSyncSubIdentity(rawUrl: string): string {
   const wyzieMatch = rawUrl.match(WYZIE_NUMERIC_ID_RE);

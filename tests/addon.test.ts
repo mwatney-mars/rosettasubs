@@ -509,7 +509,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(res2.body.description).toContain('Dual-language immersion enabled');
   });
 
-  it('serves /configure HTML UI with collapsed BYOK drawer and valid inline script', async () => {
+  it('serves /configure HTML UI without removed AI BYOK fields and with valid inline script', async () => {
     const res = await request(app).get('/configure');
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('text/html');

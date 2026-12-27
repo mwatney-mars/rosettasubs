@@ -825,7 +825,7 @@ export function renderDashboardPage(): string {
       translate: 'AI translate (/translate)',
       configure: 'Configure (/configure)',
       manifest: 'Manifest (/manifest)',
-      transcribe: 'Transcribe (/api)',
+      transcribe: 'Transcribe (legacy)',
       other: 'Other'
     };
 
@@ -833,15 +833,15 @@ export function renderDashboardPage(): string {
       cacheHit: 'Cache hit (translate)',
       dualCacheHit: 'Cache hit (dual)',
       freeBuiltIn: 'Built-in (Google)',
-      geminiByok: 'Gemini BYOK',
-      openaiByok: 'OpenAI BYOK',
+      geminiByok: 'Gemini BYOK (legacy)',
+      openaiByok: 'OpenAI BYOK (legacy)',
       quotaFallback: 'Cooldown fallback'
     };
 
     const AI_TASK_LABELS = {
       translate: 'Translate (LLM)',
-      annotate: 'Idiom annotate',
-      transcribe: 'Audio transcribe'
+      annotate: 'Idiom annotate (legacy)',
+      transcribe: 'Audio transcribe (legacy)'
     };
 
     const PROVIDER_LABELS = {
@@ -1209,13 +1209,18 @@ export function renderDashboardPage(): string {
         document.getElementById('kpiProdStarUsers').textContent = (d.starClicks?.uniqueUsers || 0).toLocaleString();
 
         document.getElementById('playbackSummary').textContent = ratio + ' fetch/search';
+        const qaSub = d.qualityQa?.sub || {};
+        const qaTr = d.qualityQa?.translate || {};
+        const sf = d.syncFeedback || {};
         document.getElementById('playbackPills').innerHTML = kvRows([
           ['Searches (/subtitles)', (pb.searches || 0).toLocaleString()],
           ['Subtitle downloads (/sub)', (pb.subFetches || 0).toLocaleString()],
           ['Translate hits (cache)', (pb.translateUserHits || 0).toLocaleString() + ' <span class="meta">(' + (pb.translateCacheHits || 0).toLocaleString() + ' hit)</span>'],
           ['Dual hits (cache)', (pb.dualUserHits || 0).toLocaleString() + ' <span class="meta">(' + (pb.dualCacheHits || 0).toLocaleString() + ' hit)</span>'],
           ['Prewarm translate / dual', (pb.prewarmTranslateStarted || 0).toLocaleString() + ' / ' + (pb.prewarmDualStarted || 0).toLocaleString()],
-          ['Transcribe requests', (pb.transcribeRequests || 0).toLocaleString()]
+          ['QA /sub pass / fail', (qaSub.passed || 0).toLocaleString() + ' / ' + (qaSub.failed || 0).toLocaleString()],
+          ['QA /translate pass / fail', (qaTr.passed || 0).toLocaleString() + ' / ' + (qaTr.failed || 0).toLocaleString()],
+          ['Smart learning switches', (sf.switchesDetected || 0).toLocaleString() + ' <span class="meta">(adj ' + (sf.activeAdjustments || 0).toLocaleString() + ')</span>']
         ]);
 
         const f7 = d.features?.active7d || {};
@@ -1224,9 +1229,8 @@ export function renderDashboardPage(): string {
         const pair = (k) => (f7[k] || 0).toLocaleString() + ' <span class="meta">/ ' + (ft[k] || 0).toLocaleString() + '</span>';
         document.getElementById('featurePills').innerHTML = kvRows([
           ['Dual subtitles', pair('dual')],
-          ['Idiom annotations', pair('annotate')],
           ['AI fallback / always / off', (f7.aiFallback || 0) + ' / ' + (f7.aiAlways || 0) + ' / ' + (f7.aiOff || 0)],
-          ['BYOK AI / OS / SubDL', (f7.hasByokAi || 0) + ' / ' + (f7.hasOsKey || 0) + ' / ' + (f7.hasSubdlKey || 0)],
+          ['BYOK OS / SubDL', (f7.hasOsKey || 0) + ' / ' + (f7.hasSubdlKey || 0)],
           ['Proxy disabled', pair('proxyOff')],
           ['Users sub / tr / dual', (f7.usersWithSubFetch || 0) + ' / ' + (f7.usersWithTranslate || 0) + ' / ' + (f7.usersWithDual || 0)]
         ]);
