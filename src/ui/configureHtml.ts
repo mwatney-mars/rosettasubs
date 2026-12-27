@@ -1396,6 +1396,14 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
             </label>
 
             <label class="switch-card">
+              <input type="checkbox" id="removeAds" />
+              <div>
+                <div class="switch-title" data-i18n="cleanAdsTitle">Remove ads &amp; credits</div>
+                <div class="switch-sub" data-i18n="cleanAdsSub">Strips subtitle site ads, social promos, and translation-team credits</div>
+              </div>
+            </label>
+
+            <label class="switch-card">
               <input type="checkbox" id="dualSubtitles" />
               <div>
                 <div class="switch-title" data-i18n="dualTitle">Dual-language immersion</div>
@@ -1563,7 +1571,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Step 02 — Enable at least 1 subtitle source',
         goToLangs: 'Go to languages (Step 01)',
         goToProviders: 'Go to sources (Step 02)',
-        requiredZero: 'Required — 0'
+        requiredZero: 'Required — 0',
+        cleanAdsTitle: 'Remove ads & credits',
+        cleanAdsSub: 'Strips subtitle site ads, social promos, and translation-team credits'
       },
       es: {
         topbarStar: '★ Valorar en Stremio Addons',
@@ -1648,7 +1658,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Paso 02 — Activa al menos 1 fuente de subtítulos',
         goToLangs: 'Ir a idiomas (Paso 01)',
         goToProviders: 'Ir a fuentes (Paso 02)',
-        requiredZero: 'Obligatorio — 0'
+        requiredZero: 'Obligatorio — 0',
+        cleanAdsTitle: 'Eliminar anuncios y créditos',
+        cleanAdsSub: 'Quita anuncios de sitios, promos sociales y créditos de equipos de traducción'
       },
       pt: {
         topbarStar: '★ Avaliar no Stremio Addons',
@@ -1733,7 +1745,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Passo 02 — Ative pelo menos 1 fonte de legendas',
         goToLangs: 'Ir para idiomas (Passo 01)',
         goToProviders: 'Ir para fontes (Passo 02)',
-        requiredZero: 'Obrigatório — 0'
+        requiredZero: 'Obrigatório — 0',
+        cleanAdsTitle: 'Remover anúncios e créditos',
+        cleanAdsSub: 'Remove propagandas de sites, promos sociais e créditos de equipes de tradução'
       },
       fr: {
         topbarStar: '★ Noter sur Stremio Addons',
@@ -1818,7 +1832,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Étape 02 — Activez au moins 1 source de sous-titres',
         goToLangs: 'Aller aux langues (Étape 01)',
         goToProviders: 'Aller aux sources (Étape 02)',
-        requiredZero: 'Obligatoire — 0'
+        requiredZero: 'Obligatoire — 0',
+        cleanAdsTitle: 'Supprimer pubs et crédits',
+        cleanAdsSub: 'Retire les pubs de sites, promos sociales et crédits des équipes de traduction'
       },
       de: {
         topbarStar: '★ Auf Stremio Addons bewerten',
@@ -1903,7 +1919,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Schritt 02 — Mindestens 1 Untertitelquelle aktivieren',
         goToLangs: 'Zu den Sprachen (Schritt 01)',
         goToProviders: 'Zu den Quellen (Schritt 02)',
-        requiredZero: 'Erforderlich — 0'
+        requiredZero: 'Erforderlich — 0',
+        cleanAdsTitle: 'Werbung & Credits entfernen',
+        cleanAdsSub: 'Entfernt Seitenwerbung, Social-Promos und Credits von Übersetzungsteams'
       },
       it: {
         topbarStar: '★ Vota su Stremio Addons',
@@ -1988,7 +2006,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Passaggio 02 — Attiva almeno 1 fonte di sottotitoli',
         goToLangs: 'Vai alle lingue (Passaggio 01)',
         goToProviders: 'Vai alle fonti (Passaggio 02)',
-        requiredZero: 'Obbligatorio — 0'
+        requiredZero: 'Obbligatorio — 0',
+        cleanAdsTitle: 'Rimuovi pubblicità e crediti',
+        cleanAdsSub: 'Elimina annunci dei siti, promo social e crediti dei team di traduzione'
       },
       ro: {
         topbarStar: '★ Evaluează pe Stremio Addons',
@@ -2073,7 +2093,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Pasul 02 — Activează cel puțin 1 sursă de subtitrări',
         goToLangs: 'Mergi la limbi (Pasul 01)',
         goToProviders: 'Mergi la surse (Pasul 02)',
-        requiredZero: 'Obligatoriu — 0'
+        requiredZero: 'Obligatoriu — 0',
+        cleanAdsTitle: 'Elimină reclame și credite',
+        cleanAdsSub: 'Elimină reclamele site-urilor, promoțiile sociale și creditele echipelor de traducere'
       },
       tr: {
         topbarStar: "★ Stremio Addons'ta Yıldızla",
@@ -2158,7 +2180,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Adım 02 — En az 1 altyazı kaynağı etkinleştirin',
         goToLangs: 'Dillere git (Adım 01)',
         goToProviders: 'Kaynaklara git (Adım 02)',
-        requiredZero: 'Zorunlu — 0'
+        requiredZero: 'Zorunlu — 0',
+        cleanAdsTitle: 'Reklam ve jenerikleri temizle',
+        cleanAdsSub: 'Site reklamlarını, sosyal tanıtımları ve çeviri ekibi kredilerini kaldırır'
       },
       ru: {
         topbarStar: '★ Оценить в Stremio Addons',
@@ -2243,7 +2267,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Шаг 02 — Включите хотя бы 1 источник субтитров',
         goToLangs: 'К выбору языков (Шаг 01)',
         goToProviders: 'К источникам (Шаг 02)',
-        requiredZero: 'Обязательно — 0'
+        requiredZero: 'Обязательно — 0',
+        cleanAdsTitle: 'Удалять рекламу и титры команд',
+        cleanAdsSub: 'Убирает рекламу сайтов, промо в соцсетях и титры переводчиков'
       },
       ar: {
         topbarStar: '★ قيّمنا على Stremio Addons',
@@ -2328,7 +2354,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'الخطوة 02 — فعّل مصدر ترجمة واحد على الأقل',
         goToLangs: 'الانتقال إلى اللغات (الخطوة 01)',
         goToProviders: 'الانتقال إلى المصادر (الخطوة 02)',
-        requiredZero: 'مطلوب — 0'
+        requiredZero: 'مطلوب — 0',
+        cleanAdsTitle: 'إزالة الإعلانات والاعتمادات',
+        cleanAdsSub: 'يزيل إعلانات المواقع وترويجات التواصل واعتمادات فرق الترجمة'
       },
       id: {
         topbarStar: '★ Beri bintang di Stremio Addons',
@@ -2413,7 +2441,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Langkah 02 — Aktifkan minimal 1 sumber subtitle',
         goToLangs: 'Ke pilihan bahasa (Langkah 01)',
         goToProviders: 'Ke sumber (Langkah 02)',
-        requiredZero: 'Wajib — 0'
+        requiredZero: 'Wajib — 0',
+        cleanAdsTitle: 'Hapus iklan & kredit',
+        cleanAdsSub: 'Menghapus iklan situs, promo sosial, dan kredit tim penerjemah'
       },
       pl: {
         topbarStar: '★ Oceń na Stremio Addons',
@@ -2498,7 +2528,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Krok 02 — Włącz co najmniej 1 źródło napisów',
         goToLangs: 'Przejdź do języków (Krok 01)',
         goToProviders: 'Przejdź do źródeł (Krok 02)',
-        requiredZero: 'Wymagane — 0'
+        requiredZero: 'Wymagane — 0',
+        cleanAdsTitle: 'Usuwaj reklamy i napisy ekip',
+        cleanAdsSub: 'Usuwa reklamy stron, promocje w sieciach i napisy zespołów tłumaczy'
       }
     };
 
@@ -2679,6 +2711,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const aiMode = document.getElementById('aiMode');
     const proxySubtitles = document.getElementById('proxySubtitles');
     const includeHi = document.getElementById('includeHi');
+    const removeAds = document.getElementById('removeAds');
     const dualSubtitles = document.getElementById('dualSubtitles');
     const dualSubtitlesNativeLang = document.getElementById('dualSubtitlesNativeLang');
 
@@ -2701,6 +2734,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     aiMode.value = INITIAL_CONFIG.aiMode || 'fallback';
     proxySubtitles.checked = INITIAL_CONFIG.proxySubtitles !== false;
     includeHi.checked = INITIAL_CONFIG.includeHearingImpaired !== false;
+    removeAds.checked = INITIAL_CONFIG.removeAds !== false;
     dualSubtitles.checked = Boolean(INITIAL_CONFIG.dualSubtitles);
     const defaultNativeLang = INITIAL_CONFIG.dualSubtitlesNativeLang || 'eng';
     dualSubtitlesNativeLang.value = defaultNativeLang;
@@ -2755,7 +2789,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       });
     });
 
-    [provWyzie, provOs, provSubdl, osKey, subdlKey, aiMode, proxySubtitles, includeHi, dualSubtitles, dualSubtitlesNativeLang].forEach((el) => {
+    [provWyzie, provOs, provSubdl, osKey, subdlKey, aiMode, proxySubtitles, includeHi, removeAds, dualSubtitles, dualSubtitlesNativeLang].forEach((el) => {
       el.addEventListener('input', updateLinks);
       el.addEventListener('change', updateLinks);
     });
@@ -2780,6 +2814,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         aiMode: aiMode.value,
         proxySubtitles: proxySubtitles.checked,
         includeHearingImpaired: includeHi.checked,
+        removeAds: removeAds.checked,
         dualSubtitles: dualSubtitles.checked,
         dualSubtitlesNativeLang: dualSubtitlesNativeLang.value || 'eng'
       };

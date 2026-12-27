@@ -342,7 +342,8 @@ function toProxyPayload(
     id: query.imdbId,
     l: sub.originalLang || sub.lang,
     ...(query.season !== undefined ? { se: query.season } : {}),
-    ...(query.episode !== undefined ? { ep: query.episode } : {})
+    ...(query.episode !== undefined ? { ep: query.episode } : {}),
+    ...(config.removeAds === false ? { ca: 0 as const } : {})
   };
 
   if (fallbackSub && fallbackSub.downloadUrl !== sub.downloadUrl) {

@@ -12,6 +12,7 @@ export interface AddonConfig {
   aiMode: AIMode;
   proxySubtitles: boolean;
   includeHearingImpaired: boolean;
+  removeAds?: boolean;
   dualSubtitles: boolean;
   dualSubtitlesNativeLang: string;
 }
@@ -75,6 +76,7 @@ export interface ProxyTokenPayload {
   l?: string; // ISO 639-2 language code for last-resort SubDL rescue
   ep?: number; // episode number hint for zip extraction
   se?: number; // season number hint for zip extraction
+  ca?: 0; // set to 0 only when user disables ad/credit cleaning (default: enabled)
 }
 
 export interface TranslateTokenPayload {

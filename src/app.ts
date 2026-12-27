@@ -22,6 +22,7 @@ import {
 } from './providers/fetcher';
 import { translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
+import { cleanSubtitleAdsAndCredits } from './subtitleCleaner';
 import {
   checkFpsDriftAgainstReference,
   inspectSubtitleSanity,
@@ -434,7 +435,7 @@ export function createApp(options?: {
       let job = inFlightJobs.get(jobKey);
       if (!job) {
         job = (async () => {
-          const sourceSrt = await fetchAndNormalizeSubtitle(
+          const rawSourceSrt = await fetchAndNormalizeSubtitle(
             {
               ...payload.src,
               l: payload.src.l || payload.fromLang
@@ -442,6 +443,8 @@ export function createApp(options?: {
             8000,
             { allowAnyLangRescue: true }
           );
+          const sourceSrt =
+            payload.src.ca === 0 ? rawSourceSrt : cleanSubtitleAdsAndCredits(rawSourceSrt);
           const translatedSrt = await translateSrtContent({
             srtContent: sourceSrt,
             fromLang: payload.fromLang,
@@ -872,7 +875,8 @@ export function createApp(options?: {
       logEvent(
         `[SUB-OK] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} bytes=${Buffer.byteLength(srt, 'utf8')} se=${payload.se ?? '-'} ep=${payload.ep ?? '-'}`
       );
-      sendSubtitleResponse(req, res, srt, 'public, max-age=86400, s-maxage=604800, immutable');
+      const outputSrt = payload.ca === 0 ? srt : cleanSubtitleAdsAndCredits(srt);
+      sendSubtitleResponse(req, res, outputSrt, 'public, max-age=86400, s-maxage=604800, immutable');
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle fetch failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);

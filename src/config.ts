@@ -117,6 +117,7 @@ export function getDefaultConfig(): AddonConfig {
     aiMode: 'fallback',
     proxySubtitles: true,
     includeHearingImpaired: true,
+    removeAds: true,
     dualSubtitles: false,
     dualSubtitlesNativeLang: 'eng'
   };
@@ -166,6 +167,10 @@ export function decodeConfig(encoded?: string): AddonConfig {
         typeof parsed.includeHearingImpaired === 'boolean'
           ? parsed.includeHearingImpaired
           : defaults.includeHearingImpaired,
+      removeAds:
+        typeof parsed.removeAds === 'boolean'
+          ? parsed.removeAds
+          : defaults.removeAds,
       dualSubtitles:
         typeof parsed.dualSubtitles === 'boolean'
           ? parsed.dualSubtitles
