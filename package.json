@@ -1,7 +1,7 @@
 {
   "name": "rosettasubs",
-  "version": "1.1.8",
-  "description": "RosettaSubs — Multi-provider (Wyzie, OpenSubtitles, SubDL) + Multimodal AI (Gemini/OpenAI) Subtitles Add-on for Stremio",
+  "version": "1.2.0",
+  "description": "RosettaSubs — Multi-provider (Wyzie, OpenSubtitles, SubDL) subtitles add-on for Stremio, Nuvio & Streamlah with ad cleaning, QA fallback, smart sync learning, geo-defaults, dual-language immersion, and AI translation",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
@@ -18,8 +18,7 @@
     "subdl",
     "wyzie",
     "gemini",
-    "openai",
-    "multimodal"
+    "openai"
   ],
   "license": "MIT",
   "dependencies": {

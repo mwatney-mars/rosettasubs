@@ -492,10 +492,12 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     const res1 = await request(app).get('/manifest.json');
     expect(res1.status).toBe(200);
     expect(res1.body.id).toBe('org.stremio.rosettasubs');
-    expect(res1.body.version).toBe('1.1.8');
+    expect(res1.body.version).toBe('1.2.0');
     expect(res1.body.resources).toContain('subtitles');
     expect(res1.body.logo).toContain('/logo.svg');
-    expect(res1.body.description).toContain('dual-language immersion tracks');
+    expect(res1.body.description).toContain('dual-language immersion');
+    expect(res1.body.description).toContain('ad & credit cleaning');
+    expect(res1.body.description).toContain('smart sync learning');
 
     const logoRes = await request(app).get('/logo.svg');
     expect(logoRes.status).toBe(200);

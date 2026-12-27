@@ -1206,7 +1206,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         <span class="brand-name">RosettaSubs</span>
       </div>
       <div class="topbar-meta">
-        <span class="topbar-version">org.stremio.rosettasubs • v1.1.8</span>
+        <span class="topbar-version">org.stremio.rosettasubs • v1.2.0</span>
         <select id="uiLangSelect" class="ui-lang-select" aria-label="Interface language">
           <option value="en">EN</option>
           <option value="es">ES</option>
@@ -1229,9 +1229,11 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     <header class="hero">
       <div class="hero-copy">
         <h1 data-i18n="heroTitle">Subtitles for every release, in one track or two</h1>
-        <p class="subtitle" data-i18n="heroSubtitle">Subtitles in 30+ languages from OpenSubtitles, SubDL, and Wyzie — with dual-language immersion tracks and instant AI translation when subtitles are missing in your language</p>
+        <p class="subtitle" data-i18n="heroSubtitle">Subtitles in 30+ languages from OpenSubtitles, SubDL, and Wyzie — with automatic ad &amp; credit cleaning, QA fallback checks, smart sync learning, geo-defaults, dual-language immersion, and instant AI translation for Stremio, Nuvio &amp; Streamlah</p>
         <div class="hero-specs">
-          <span class="hero-spec-item"><span class="spec-dot"></span><span data-i18n="specHash">MovieHash sync</span></span>
+          <span class="hero-spec-item"><span class="spec-dot"></span><span data-i18n="specHash">MovieHash sync &amp; smart learning</span></span>
+          <span class="hero-spec-item" data-i18n="specQa">QA checks &amp; auto-fallback</span>
+          <span class="hero-spec-item" data-i18n="specClean">Ad &amp; credit cleaning</span>
           <span class="hero-spec-item" data-i18n="specUtf8">UTF-8 SubRip normalization</span>
           <span class="hero-spec-item" data-i18n="specDual">Dual-language cue alignment</span>
         </div>
@@ -1249,7 +1251,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
           </div>
           <div class="cinema-cue-box">
             <div class="cinema-line-primary">
-              <span id="previewPrimaryText">目が覚めたか、ネオ</span><span id="previewIdiomNote" class="cinema-line-note">[目が覚める: wake up to reality]</span>
+              <span id="previewPrimaryText">目が覚めたか、ネオ</span>
             </div>
             <div id="previewSecondaryText" class="cinema-line-secondary">Wake up, Neo</div>
           </div>
@@ -1492,8 +1494,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Star on Stremio Addons',
         sponsor: 'Sponsor',
         heroTitle: 'Subtitles for every release, in one track or two',
-        heroSubtitle: 'Subtitles in 30+ languages from OpenSubtitles, SubDL, and Wyzie — with dual-language immersion tracks and instant AI translation when subtitles are missing in your language',
-        specHash: 'MovieHash sync',
+        heroSubtitle: 'Subtitles in 30+ languages from OpenSubtitles, SubDL, and Wyzie — with automatic ad & credit cleaning, QA fallback checks, smart sync learning, geo-defaults, dual-language immersion, and instant AI translation for Stremio, Nuvio & Streamlah',
+        specHash: 'MovieHash sync & smart learning',
+        specQa: 'QA checks & auto-fallback',
+        specClean: 'Ad & credit cleaning',
         specUtf8: 'UTF-8 SubRip normalization',
         specDual: 'Dual-language cue alignment',
         step1Title: 'Subtitle languages',
@@ -1579,8 +1583,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Valorar en Stremio Addons',
         sponsor: 'Apoyar',
         heroTitle: 'Subtítulos para cada versión, en una o dos pistas',
-        heroSubtitle: 'Subtítulos en más de 30 idiomas desde OpenSubtitles, SubDL y Wyzie — con pistas bilingües y traducción IA instantánea cuando falta tu idioma',
-        specHash: 'Sincronización MovieHash',
+        heroSubtitle: 'Subtítulos en más de 30 idiomas desde OpenSubtitles, SubDL y Wyzie — con limpieza automática de anuncios y créditos, respaldo QA, aprendizaje de sincronía, idiomas automáticos por país, pistas bilingües y traducción IA para Stremio, Nuvio y Streamlah',
+        specHash: 'MovieHash y aprendizaje inteligente',
+        specQa: 'Verificación QA y respaldo automático',
+        specClean: 'Limpieza de anuncios y créditos',
         specUtf8: 'Normalización UTF-8 SubRip',
         specDual: 'Alineación bilingüe',
         step1Title: 'Idiomas de subtítulos',
@@ -1666,8 +1672,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Avaliar no Stremio Addons',
         sponsor: 'Apoiar',
         heroTitle: 'Legendas para cada lançamento, em uma ou duas faixas',
-        heroSubtitle: 'Legendas em mais de 30 idiomas do OpenSubtitles, SubDL e Wyzie — com faixas bilíngues e tradução IA instantânea quando faltar o seu idioma',
-        specHash: 'Sincronização MovieHash',
+        heroSubtitle: 'Legendas em mais de 30 idiomas do OpenSubtitles, SubDL e Wyzie — com remoção automática de anúncios e créditos, verificação QA com fallback, aprendizado de sincronia, idiomas por país, faixas bilíngues e tradução IA para Stremio, Nuvio e Streamlah',
+        specHash: 'MovieHash e aprendizado inteligente',
+        specQa: 'QA e fallback automático',
+        specClean: 'Remoção de anúncios e créditos',
         specUtf8: 'Normalização UTF-8 SubRip',
         specDual: 'Alinhamento bilíngue',
         step1Title: 'Idiomas das legendas',
@@ -1753,8 +1761,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Noter sur Stremio Addons',
         sponsor: 'Soutenir',
         heroTitle: 'Des sous-titres pour chaque version, sur une ou deux pistes',
-        heroSubtitle: 'Sous-titres dans plus de 30 langues via OpenSubtitles, SubDL et Wyzie — avec pistes bilingues et traduction IA instantanée quand votre langue manque',
-        specHash: 'Synchro MovieHash',
+        heroSubtitle: 'Sous-titres dans plus de 30 langues via OpenSubtitles, SubDL et Wyzie — avec suppression auto des pubs et crédits, contrôle QA avec secours, apprentissage de synchro, langues par pays, pistes bilingues et traduction IA pour Stremio, Nuvio et Streamlah',
+        specHash: 'MovieHash et apprentissage intelligent',
+        specQa: 'Contrôle QA et secours auto',
+        specClean: 'Suppression pubs & crédits',
         specUtf8: 'Normalisation UTF-8 SubRip',
         specDual: 'Alignement bilingue',
         step1Title: 'Langues des sous-titres',
@@ -1840,8 +1850,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Auf Stremio Addons bewerten',
         sponsor: 'Unterstützen',
         heroTitle: 'Untertitel für jedes Release, ein- oder zweisprachig',
-        heroSubtitle: 'Untertitel in über 30 Sprachen von OpenSubtitles, SubDL und Wyzie — mit zweisprachigen Spuren und sofortiger KI-Übersetzung, wenn deine Sprache fehlt',
-        specHash: 'MovieHash-Sync',
+        heroSubtitle: 'Untertitel in über 30 Sprachen von OpenSubtitles, SubDL und Wyzie — mit automatischer Werbe- & Credit-Bereinigung, QA-Fallback, Sync-Lernen, Länder-Standard, zweisprachigen Spuren und KI-Übersetzung für Stremio, Nuvio & Streamlah',
+        specHash: 'MovieHash-Sync & Smart Learning',
+        specQa: 'QA-Prüfung & Auto-Fallback',
+        specClean: 'Werbung & Credits entfernen',
         specUtf8: 'UTF-8 SubRip-Normalisierung',
         specDual: 'Zweisprachige Synchronisation',
         step1Title: 'Untertitelsprachen',
@@ -1927,8 +1939,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Vota su Stremio Addons',
         sponsor: 'Supporta',
         heroTitle: 'Sottotitoli per ogni release, su una o due tracce',
-        heroSubtitle: 'Sottotitoli in oltre 30 lingue da OpenSubtitles, SubDL e Wyzie — con tracce bilingui e traduzione IA istantanea quando manca la tua lingua',
-        specHash: 'Sincronizzazione MovieHash',
+        heroSubtitle: 'Sottotitoli in oltre 30 lingue da OpenSubtitles, SubDL e Wyzie — con rimozione automatica di annunci e crediti, controllo QA con fallback, apprendimento sincronia, lingue per paese, tracce bilingui e traduzione IA per Stremio, Nuvio e Streamlah',
+        specHash: 'MovieHash e apprendimento sync',
+        specQa: 'Controllo QA e fallback auto',
+        specClean: 'Rimozione annunci e crediti',
         specUtf8: 'Normalizzazione UTF-8 SubRip',
         specDual: 'Allineamento bilingue',
         step1Title: 'Lingue dei sottotitoli',
@@ -2014,8 +2028,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Evaluează pe Stremio Addons',
         sponsor: 'Susține',
         heroTitle: 'Subtitrări pentru fiecare versiune, pe una sau două piste',
-        heroSubtitle: 'Subtitrări în peste 30 de limbi din OpenSubtitles, SubDL și Wyzie — cu piste bilingve și traducere AI instantanee când lipsește limba ta',
-        specHash: 'Sincronizare MovieHash',
+        heroSubtitle: 'Subtitrări în peste 30 de limbi din OpenSubtitles, SubDL și Wyzie — cu eliminare automată a reclamelor și creditelor, verificare QA cu fallback, învățare sincronizare, limbi după țară, piste bilingve și traducere AI pentru Stremio, Nuvio și Streamlah',
+        specHash: 'MovieHash și învățare inteligentă',
+        specQa: 'Verificare QA și fallback auto',
+        specClean: 'Eliminare reclame și credite',
         specUtf8: 'Normalizare UTF-8 SubRip',
         specDual: 'Aliniere bilingvă',
         step1Title: 'Limbi subtitrări',
@@ -2101,8 +2117,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: "★ Stremio Addons'ta Yıldızla",
         sponsor: 'Destekle',
         heroTitle: 'Her sürüm için tek veya çift satırlı altyazılar',
-        heroSubtitle: 'OpenSubtitles, SubDL ve Wyzie üzerinden 30+ dilde altyazı — çift dilli altyazı ve diliniz eksik olduğunda anında yapay zeka çevirisiyle',
-        specHash: 'MovieHash senkronizasyonu',
+        heroSubtitle: 'OpenSubtitles, SubDL ve Wyzie üzerinden 30+ dilde altyazı — otomatik reklam ve jenerik temizleme, QA yedek kontrolü, akıllı senkron öğrenme, ülkeye göre dil, çift dilli altyazı ve anında YZ çevirisiyle (Stremio, Nuvio & Streamlah)',
+        specHash: 'MovieHash ve akıllı öğrenme',
+        specQa: 'QA kontrolü ve otomatik yedek',
+        specClean: 'Reklam ve jenerik temizleme',
         specUtf8: 'UTF-8 SubRip dönüştürme',
         specDual: 'Çift dilli hizalama',
         step1Title: 'Altyazı dilleri',
@@ -2188,8 +2206,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Оценить в Stremio Addons',
         sponsor: 'Поддержать',
         heroTitle: 'Субтитры для любого релиза, в одну или две дорожки',
-        heroSubtitle: 'Субтитры на 30+ языках из OpenSubtitles, SubDL и Wyzie — с двуязычными дорожками и мгновенным ИИ-переводом, когда нет вашего языка',
-        specHash: 'Синхронизация MovieHash',
+        heroSubtitle: 'Субтитры на 30+ языках из OpenSubtitles, SubDL и Wyzie — автоматическое удаление рекламы и титров команд, QA-проверка с автозаменой, умное обучение синхронизации, автоязык по стране, двуязычные дорожки и ИИ-перевод для Stremio, Nuvio и Streamlah',
+        specHash: 'MovieHash и умное обучение',
+        specQa: 'QA-проверка и автозамена',
+        specClean: 'Удаление рекламы и титров',
         specUtf8: 'Нормализация UTF-8 SubRip',
         specDual: 'Двуязычное выравнивание',
         step1Title: 'Языки субтитров',
@@ -2275,8 +2295,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ قيّمنا على Stremio Addons',
         sponsor: 'دعم',
         heroTitle: 'ترجمات لكل إصدار، في مسار واحد أو مسارين',
-        heroSubtitle: 'ترجمات بأكثر من 30 لغة من OpenSubtitles وSubDL وWyzie — مع مسارات ثنائية اللغة وترجمة فورية بالذكاء الاصطناعي عند غياب لغتك',
-        specHash: 'مزامنة MovieHash',
+        heroSubtitle: 'ترجمات بأكثر من 30 لغة من OpenSubtitles وSubDL وWyzie — مع إزالة الإعلانات والاعتمادات تلقائيًا، فحص QA واستبدال بديل، تعلم ذكي للمزامنة، لغة تلقائية حسب البلد، مسارات ثنائية اللغة وترجمة AI فورية لـ Stremio وNuvio وStreamlah',
+        specHash: 'MovieHash وتعلم ذكي للمزامنة',
+        specQa: 'فحص QA واستبدال تلقائي',
+        specClean: 'إزالة الإعلانات والاعتمادات',
         specUtf8: 'توحيد UTF-8 SubRip',
         specDual: 'محاذاة ثنائية اللغة',
         step1Title: 'لغات الترجمة',
@@ -2362,8 +2384,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Beri bintang di Stremio Addons',
         sponsor: 'Dukung',
         heroTitle: 'Subtitle untuk setiap rilis, dalam satu atau dua jalur',
-        heroSubtitle: 'Subtitle dalam 30+ bahasa dari OpenSubtitles, SubDL, dan Wyzie — dengan subtitle dwibahasa dan terjemahan AI instan saat bahasa Anda tidak tersedia',
-        specHash: 'Sinkronisasi MovieHash',
+        heroSubtitle: 'Subtitle dalam 30+ bahasa dari OpenSubtitles, SubDL, dan Wyzie — dengan pembersihan iklan & kredit otomatis, cek QA fallback, pembelajaran sinkronisasi, bahasa otomatis per negara, subtitle dwibahasa, dan terjemahan AI untuk Stremio, Nuvio & Streamlah',
+        specHash: 'MovieHash & pembelajaran cerdas',
+        specQa: 'Cek QA & fallback otomatis',
+        specClean: 'Hapus iklan & kredit',
         specUtf8: 'Normalisasi UTF-8 SubRip',
         specDual: 'Penyelarasan dwibahasa',
         step1Title: 'Bahasa subtitle',
@@ -2449,8 +2473,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         topbarStar: '★ Oceń na Stremio Addons',
         sponsor: 'Wesprzyj',
         heroTitle: 'Napisy do każdego wydania, w jednej lub dwóch ścieżkach',
-        heroSubtitle: 'Napisy w ponad 30 językach z OpenSubtitles, SubDL i Wyzie — ze ścieżkami dwujęzycznymi i natychmiastowym tłumaczeniem AI, gdy brakuje Twojego języka',
-        specHash: 'Synchronizacja MovieHash',
+        heroSubtitle: 'Napisy w ponad 30 językach z OpenSubtitles, SubDL i Wyzie — z automatycznym usuwaniem reklam i napisów ekip, kontrolą QA z fallbackiem, inteligentnym uczeniem synchronizacji, językiem wg kraju, ścieżkami dwujęzycznymi i tłumaczeniem AI dla Stremio, Nuvio i Streamlah',
+        specHash: 'MovieHash i uczenie synchronizacji',
+        specQa: 'Kontrola QA i auto-fallback',
+        specClean: 'Usuwanie reklam i napisów ekip',
         specUtf8: 'Normalizacja UTF-8 SubRip',
         specDual: 'Wyrównanie dwujęzyczne',
         step1Title: 'Języki napisów',
@@ -2840,8 +2866,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       const sample = SAMPLE_LINES[primaryCode] || SAMPLE_LINES.jpn;
       const refSample = SAMPLE_LINES[nativeCode] || SAMPLE_LINES.eng;
       document.getElementById('previewPrimaryText').textContent = sample.text;
-      const idiomEl = document.getElementById('previewIdiomNote');
-      if (idiomEl) idiomEl.style.display = 'none';
       const secEl = document.getElementById('previewSecondaryText');
       secEl.textContent = refSample.text;
       secEl.style.display = cfg.dualSubtitles ? 'block' : 'none';
