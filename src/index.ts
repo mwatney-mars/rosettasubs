@@ -8,6 +8,7 @@ import { searchCache, subtitleContentCache } from './cache';
 import { accessLogger } from './accessLog';
 import { metrics } from './metrics';
 import { syncFeedback } from './providers/syncFeedback';
+import { markActiveSlot, shouldStartPaused } from './handoff';
 import { fetchRawSubtitles, parseStremioSubtitleRequest } from './providers';
 import { syncAllWyzieKeysUsage } from './providers/wyzie';
 
@@ -40,27 +41,74 @@ async function warmupPopularCache() {
   );
 }
 
-app.listen(port, '0.0.0.0', () => {
+const waitForPromote = shouldStartPaused();
+let backgroundStarted = false;
+let usageTimer: ReturnType<typeof setInterval> | null = null;
+
+function startBackgroundTasks(): void {
+  if (backgroundStarted || isRenderEdge || process.env.NODE_ENV === 'test') return;
+  backgroundStarted = true;
+  void syncAllWyzieKeysUsage();
+  usageTimer = setInterval(() => void syncAllWyzieKeysUsage(), 10 * 60_000);
+  usageTimer.unref();
+  void warmupPopularCache();
+}
+
+const server = app.listen(port, '0.0.0.0', () => {
   process.stdout.write(`Stremio Multimodal Subtitles Add-on listening on http://localhost:${port}\n`);
   process.stdout.write(`Manifest URL: http://localhost:${port}/manifest.json\n`);
   process.stdout.write(`Configure URL: http://localhost:${port}/configure\n`);
-  if (!isRenderEdge && process.env.NODE_ENV !== 'test') {
-    void syncAllWyzieKeysUsage();
-    const usageTimer = setInterval(() => void syncAllWyzieKeysUsage(), 10 * 60_000);
-    usageTimer.unref();
+  if (!waitForPromote) {
+    startBackgroundTasks();
+  } else {
+    process.stdout.write('Waiting for blue/green promotion before enabling disk writes\n');
   }
-  void warmupPopularCache();
 });
 
+let statsServer: ReturnType<typeof app.listen> | null = null;
 if (!isRenderEdge) {
-  const statsApp = createStatsApp();
-  statsApp.listen(statsPort, '0.0.0.0', () => {
+  const statsApp = createStatsApp({
+    onPrepareHandoff: () => {
+      accessLogger.flushSync();
+      metrics.flushToDisk();
+      metrics.pausePersistence();
+      syncFeedback.flushToDisk();
+      syncFeedback.pausePersistence();
+      searchCache.flushToDisk(true);
+      searchCache.pausePersistence();
+      subtitleContentCache.flushToDisk(true);
+      subtitleContentCache.pausePersistence();
+      process.stdout.write('[HANDOFF] Flushed and paused disk persistence\n');
+    },
+    onPromote: () => {
+      metrics.resumePersistence(true);
+      syncFeedback.resumePersistence(true);
+      searchCache.resumePersistence();
+      subtitleContentCache.resumePersistence();
+      markActiveSlot();
+      startBackgroundTasks();
+      process.stdout.write('[HANDOFF] Promoted to active and resumed disk persistence\n');
+    },
+    onCancelHandoff: () => {
+      metrics.resumePersistence(false);
+      syncFeedback.resumePersistence(false);
+      searchCache.resumePersistence();
+      subtitleContentCache.resumePersistence();
+      process.stdout.write('[HANDOFF] Cancelled handoff and resumed disk persistence\n');
+    }
+  });
+  statsServer = statsApp.listen(statsPort, '0.0.0.0', () => {
     process.stdout.write(`Private Observability Dashboard listening on http://localhost:${statsPort}\n`);
   });
 }
 
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(sig, () => {
+let shuttingDown = false;
+function shutdown(): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (usageTimer) clearInterval(usageTimer);
+
+  const finalize = () => {
     accessLogger.flushSync();
     accessLogger.dispose();
     metrics.flushToDisk();
@@ -70,5 +118,23 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     subtitleContentCache.flushToDisk(true);
     subtitleContentCache.dispose();
     process.exit(0);
-  });
+  };
+
+  const forceTimer = setTimeout(finalize, 10_000);
+  forceTimer.unref();
+
+  let pending = statsServer ? 2 : 1;
+  const done = () => {
+    pending -= 1;
+    if (pending <= 0) {
+      clearTimeout(forceTimer);
+      finalize();
+    }
+  };
+  server.close(done);
+  if (statsServer) statsServer.close(done);
+}
+
+for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(sig, shutdown);
 }

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { shouldStartPaused } from '../handoff';
 
 export interface SyncFeedbackSnapshot {
   switchesDetected: number;
@@ -104,6 +105,7 @@ export class SyncFeedbackStore {
   private signals = new Map<string, Map<string, SubSignalEntry>>();
   private switchesDetected = 0;
   private dirty = false;
+  private persistPaused = shouldStartPaused();
 
   constructor(options?: { persistPath?: string; persistInTest?: boolean }) {
     this.persistPath =
@@ -268,6 +270,7 @@ export class SyncFeedbackStore {
         this.switchesDetected = raw.switchesDetected;
       }
       const cutoff = Date.now() - SIGNAL_TTL_MS;
+      const nextSignals = new Map<string, Map<string, SubSignalEntry>>();
       if (Array.isArray(raw.contexts)) {
         for (const [ctxKey, subs] of raw.contexts.slice(-MAX_SIGNAL_CONTEXTS)) {
           if (typeof ctxKey !== 'string' || !Array.isArray(subs)) continue;
@@ -282,16 +285,29 @@ export class SyncFeedbackStore {
               updatedAt
             });
           }
-          if (ctxMap.size > 0) this.signals.set(ctxKey, ctxMap);
+          if (ctxMap.size > 0) nextSignals.set(ctxKey, ctxMap);
         }
       }
+      this.signals = nextSignals;
     } catch {
       // Ignore missing or corrupt signal store
     }
   }
 
+  public pausePersistence(): void {
+    this.persistPaused = true;
+  }
+
+  public resumePersistence(reloadFromDisk: boolean = false): void {
+    if (reloadFromDisk) {
+      this.loadFromDisk();
+      this.dirty = false;
+    }
+    this.persistPaused = false;
+  }
+
   public flushToDisk(): void {
-    if (!this.dirty || (process.env.NODE_ENV === 'test' && !this.persistInTest)) return;
+    if (this.persistPaused || !this.dirty || (process.env.NODE_ENV === 'test' && !this.persistInTest)) return;
     const tmpPath = `${this.persistPath}.tmp.${process.pid}.${Date.now()}`;
     try {
       const dir = path.dirname(this.persistPath);

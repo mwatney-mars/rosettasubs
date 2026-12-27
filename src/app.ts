@@ -1038,7 +1038,13 @@ export function createApp(options?: {
   return app;
 }
 
-export function createStatsApp() {
+export interface StatsAppCallbacks {
+  onPrepareHandoff?: () => void;
+  onPromote?: () => void;
+  onCancelHandoff?: () => void;
+}
+
+export function createStatsApp(callbacks?: StatsAppCallbacks) {
   const statsApp = express();
   statsApp.use(setSecurityHeaders);
   statsApp.use((req: Request, res: Response, next) => {
@@ -1070,6 +1076,30 @@ export function createStatsApp() {
     res.setHeader('Cache-Control', 'no-store');
     res.send(`${metrics.prometheusLatencyMetrics()}${defaultAccessLogger.prometheusMetrics()}`);
   });
+
+  if (callbacks?.onPrepareHandoff) {
+    statsApp.post('/internal/prepare-handoff', (_req: Request, res: Response) => {
+      callbacks.onPrepareHandoff!();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, state: 'prepared' });
+    });
+  }
+
+  if (callbacks?.onPromote) {
+    statsApp.post('/internal/promote', (_req: Request, res: Response) => {
+      callbacks.onPromote!();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, state: 'active' });
+    });
+  }
+
+  if (callbacks?.onCancelHandoff) {
+    statsApp.post('/internal/cancel-handoff', (_req: Request, res: Response) => {
+      callbacks.onCancelHandoff!();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, state: 'active' });
+    });
+  }
 
   return statsApp;
 }

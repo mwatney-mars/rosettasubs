@@ -1,23 +1,42 @@
+x-rosettasubs-app: &rosettasubs-app
+  build: .
+  image: rosettasubs:local
+  dns:
+    - 1.1.1.1
+    - 8.8.8.8
+  volumes:
+    - ./data:/data
+  env_file:
+    - .env
+  healthcheck:
+    test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7000/health >/dev/null || exit 1"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+  restart: unless-stopped
+
 services:
-  rosettasubs:
-    build: .
-    container_name: rosettasubs
-    dns:
-      - 1.1.1.1
-      - 8.8.8.8
+  proxy:
+    image: nginx:alpine
+    container_name: rosettasubs-proxy
     ports:
       - "${PORT:-7000}:7000"
       - "${STATS_PORT:-7001}:7001"
     volumes:
-      - ./data:/data
-    env_file:
-      - .env
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7000/health >/dev/null || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
+      - ./deploy/nginx:/etc/nginx/conf.d:ro
     restart: unless-stopped
+
+  rosettasubs-blue:
+    <<: *rosettasubs-app
+    container_name: rosettasubs-blue
+    environment:
+      - SLOT_NAME=blue
+
+  rosettasubs-green:
+    <<: *rosettasubs-app
+    container_name: rosettasubs-green
+    environment:
+      - SLOT_NAME=green
 
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -28,5 +47,5 @@ services:
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on:
-      - rosettasubs
+      - proxy
     restart: unless-stopped

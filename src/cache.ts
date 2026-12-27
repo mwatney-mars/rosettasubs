@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import zlib from 'zlib';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import { shouldStartPaused } from './handoff';
 import {
   DiskShardStore,
   makeTempFilePath,
@@ -128,6 +129,7 @@ export class PersistentSubtitleCache extends TTLCache<string> {
   private generation = 0;
   private readonly pendingWrites = new Map<string, number>();
   private flushTimer: ReturnType<typeof setInterval> | null = null;
+  private persistPaused = shouldStartPaused();
 
   constructor(
     ramTtlMs: number = 24 * 60 * 60 * 1000,
@@ -349,8 +351,16 @@ export class PersistentSubtitleCache extends TTLCache<string> {
     });
   }
 
+  public pausePersistence(): void {
+    this.persistPaused = true;
+  }
+
+  public resumePersistence(): void {
+    this.persistPaused = false;
+  }
+
   public flushToDisk(syncPending: boolean = true): void {
-    if (!this.indexFile || (!this.indexDirty && (!syncPending || this.pendingWrites.size === 0))) {
+    if (this.persistPaused || !this.indexFile || (!this.indexDirty && (!syncPending || this.pendingWrites.size === 0))) {
       return;
     }
     try {
@@ -432,6 +442,7 @@ export class PersistentSearchCache extends TTLCache<unknown> {
   private writeSeq = 0;
   private flushingAsync = false;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
+  private persistPaused = shouldStartPaused();
 
   constructor(
     defaultTtlMs: number,
@@ -742,7 +753,16 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     }
   }
 
+  public pausePersistence(): void {
+    this.persistPaused = true;
+  }
+
+  public resumePersistence(): void {
+    this.persistPaused = false;
+  }
+
   public flushToDisk(sync: boolean = true): void {
+    if (this.persistPaused) return;
     if (sync && this.coldStore) {
       this.coldStore.flushPendingSync();
     }

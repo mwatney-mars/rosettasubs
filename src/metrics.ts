@@ -6,6 +6,7 @@ import { Request } from 'express';
 import { searchCache, subtitleContentCache } from './cache';
 import { getWyzieQuotaSnapshot } from './providers/wyzie';
 import { syncFeedback } from './providers/syncFeedback';
+import { shouldStartPaused } from './handoff';
 
 export type RouteCategory =
   | 'manifest'
@@ -635,6 +636,7 @@ export class MetricsCollector {
   private readonly maxMedia: number;
   private readonly persistInTest: boolean;
   private dirty = false;
+  private persistPaused = shouldStartPaused();
 
   constructor(options?: {
     persistPath?: string;
@@ -861,8 +863,20 @@ export class MetricsCollector {
     }
   }
 
+  public pausePersistence(): void {
+    this.persistPaused = true;
+  }
+
+  public resumePersistence(reloadFromDisk: boolean = false): void {
+    if (reloadFromDisk) {
+      this.loadFromDisk();
+      this.dirty = false;
+    }
+    this.persistPaused = false;
+  }
+
   public flushToDisk(): void {
-    if (!this.dirty || (process.env.NODE_ENV === 'test' && !this.persistInTest)) return;
+    if (this.persistPaused || !this.dirty || (process.env.NODE_ENV === 'test' && !this.persistInTest)) return;
     const tmpPath = `${this.persistPath}.tmp.${process.pid}.${Date.now()}`;
     try {
       const dir = path.dirname(this.persistPath);
