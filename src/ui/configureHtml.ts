@@ -946,7 +946,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     }
 
     .star-sub-links a {
-      color: var(--text-secondary);
+      color: var(--muted);
       text-decoration: none;
     }
 
@@ -1221,7 +1221,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
           <option value="id">ID</option>
           <option value="pl">PL</option>
         </select>
-        <a class="topbar-star-pill" href="/go/star?src=topbar" target="_blank" rel="noopener noreferrer" data-i18n="topbarStar">★ Star on Stremio Addons</a>
+        <a class="topbar-star-pill" href="/go/star?src=topbar" target="_blank" rel="noopener noreferrer nofollow" data-i18n="topbarStar">★ Star on Stremio Addons</a>
         <a class="topbar-link" href="${supportUrl}" target="_blank" rel="noopener noreferrer" data-i18n="sponsor">Sponsor</a>
       </div>
     </nav>
@@ -1452,7 +1452,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
         <div id="preInstallStarRow" class="pre-install-star">
           <span data-i18n="listedOnAddons">Listed on Stremio Addons</span>
-          <a href="/go/star?src=pre" target="_blank" rel="noopener noreferrer" data-i18n="giveStar">★ Give it a star &nearr;</a>
+          <a href="/go/star?src=pre" target="_blank" rel="noopener noreferrer nofollow" data-i18n="giveStar">★ Give it a star &nearr;</a>
         </div>
 
         <div id="starCalloutCard" class="star-callout" role="status" aria-live="polite">
@@ -1461,12 +1461,12 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
             <span id="starCalloutHeadline" data-i18n="readyHeadline">Add-on ready in Stremio!</span>
           </div>
           <p class="star-callout-desc" data-i18n="starCalloutDesc">Help other Stremio users find RosettaSubs — it takes 2 seconds to star it on the community directory:</p>
-          <a class="btn-star" href="/go/star?src=post" target="_blank" rel="noopener noreferrer">
+          <a id="starCalloutBtn" class="btn-star" href="/go/star?src=post" target="_blank" rel="noopener noreferrer nofollow">
             <span data-i18n="starPostBtn">★ Star RosettaSubs on Stremio Addons</span>
           </a>
           <div class="star-sub-links">
             <span data-i18n="freeOpenSource">Free &amp; open-source</span>
-            <a href="/go/star?src=github" target="_blank" rel="noopener noreferrer" data-i18n="starGithub">★ Star on GitHub &nearr;</a>
+            <a href="/go/star?src=github" target="_blank" rel="noopener noreferrer nofollow" data-i18n="starGithub">★ Star on GitHub &nearr;</a>
           </div>
         </div>
       </div>
@@ -1540,6 +1540,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'Listed on Stremio Addons',
         giveStar: '★ Give it a star ↗',
         readyHeadline: 'Add-on ready in Stremio!',
+        returningHeadline: 'Enjoying RosettaSubs?',
         starCalloutDesc: 'Help other Stremio users find RosettaSubs — it takes 2 seconds to star it on the community directory:',
         starPostBtn: '★ Star RosettaSubs on Stremio Addons',
         freeOpenSource: 'Free & open-source',
@@ -1629,6 +1630,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'Listado en Stremio Addons',
         giveStar: '★ Dale una estrella ↗',
         readyHeadline: '¡Complemento listo en Stremio!',
+        returningHeadline: '¿Te gusta RosettaSubs?',
         starCalloutDesc: 'Ayuda a otros usuarios de Stremio a encontrar RosettaSubs — solo toma 2 segundos darle una estrella en el directorio:',
         starPostBtn: '★ Dar estrella a RosettaSubs en Stremio Addons',
         freeOpenSource: 'Gratis y de código abierto',
@@ -1718,6 +1720,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'Listado no Stremio Addons',
         giveStar: '★ Dê uma estrela ↗',
         readyHeadline: 'Add-on pronto no Stremio!',
+        returningHeadline: 'Curtindo o RosettaSubs?',
         starCalloutDesc: 'Ajude outros usuários do Stremio a encontrar o RosettaSubs — leva 2 segundos para dar uma estrela no diretório:',
         starPostBtn: '★ Dar estrela ao RosettaSubs no Stremio Addons',
         freeOpenSource: 'Gratuito e código aberto',
@@ -1807,6 +1810,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'Répertorié sur Stremio Addons',
         giveStar: '★ Donner une étoile ↗',
         readyHeadline: 'Add-on prêt dans Stremio !',
+        returningHeadline: 'RosettaSubs vous est utile ?',
         starCalloutDesc: 'Aidez les autres utilisateurs de Stremio à découvrir RosettaSubs — cela prend 2 secondes de lui donner une étoile :',
         starPostBtn: '★ Donner une étoile à RosettaSubs sur Stremio Addons',
         freeOpenSource: 'Gratuit et open-source',
@@ -1896,6 +1900,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'Gelistet auf Stremio Addons',
         giveStar: '★ Gib einen Stern ↗',
         readyHeadline: 'Add-on bereit in Stremio!',
+        returningHeadline: 'Gefällt dir RosettaSubs?',
         starCalloutDesc: 'Hilf anderen Stremio-Nutzern, RosettaSubs zu finden — es dauert nur 2 Sekunden, einen Stern im Verzeichnis zu vergeben:',
         starPostBtn: '★ RosettaSubs auf Stremio Addons bewerten',
         freeOpenSource: 'Kostenlos & Open Source',
@@ -1985,6 +1990,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'Presente su Stremio Addons',
         giveStar: '★ Lascia una stella ↗',
         readyHeadline: 'Add-on pronto in Stremio!',
+        returningHeadline: 'Ti piace RosettaSubs?',
         starCalloutDesc: 'Aiuta altri utenti Stremio a trovare RosettaSubs — bastano 2 secondi per lasciare una stella nella directory:',
         starPostBtn: '★ Dai una stella a RosettaSubs su Stremio Addons',
         freeOpenSource: 'Gratuito e open-source',
@@ -2074,6 +2080,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'Listat pe Stremio Addons',
         giveStar: '★ Oferă o stea ↗',
         readyHeadline: 'Add-on pregătit în Stremio!',
+        returningHeadline: 'Îți place RosettaSubs?',
         starCalloutDesc: 'Ajută alți utilizatori Stremio să găsească RosettaSubs — durează 2 secunde să îi oferi o stea în director:',
         starPostBtn: '★ Oferă o stea lui RosettaSubs pe Stremio Addons',
         freeOpenSource: 'Gratuit și open-source',
@@ -2163,6 +2170,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: "Stremio Addons'ta listeleniyor",
         giveStar: '★ Yıldız ver ↗',
         readyHeadline: "Eklenti Stremio'da hazır!",
+        returningHeadline: "RosettaSubs'ı beğendiniz mi?",
         starCalloutDesc: "Diğer Stremio kullanıcılarının RosettaSubs'ı bulmasına yardımcı olun — topluluk dizininde yıldız vermek 2 saniye sürer:",
         starPostBtn: "★ Stremio Addons'ta RosettaSubs'a yıldız ver",
         freeOpenSource: 'Ücretsiz ve açık kaynak',
@@ -2252,6 +2260,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'В каталоге Stremio Addons',
         giveStar: '★ Поставить звезду ↗',
         readyHeadline: 'Аддон готов к работе в Stremio!',
+        returningHeadline: 'Нравится RosettaSubs?',
         starCalloutDesc: 'Помогите другим пользователям Stremio найти RosettaSubs — поставьте звезду в каталоге за 2 секунды:',
         starPostBtn: '★ Поставить звезду RosettaSubs в Stremio Addons',
         freeOpenSource: 'Бесплатно и с открытым кодом',
@@ -2341,6 +2350,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'مدرج في Stremio Addons',
         giveStar: '★ امنحنا نجمة ↗',
         readyHeadline: 'الإضافة جاهزة في Stremio!',
+        returningHeadline: 'هل تعجبك إضافة RosettaSubs؟',
         starCalloutDesc: 'ساعد مستخدمي Stremio الآخرين في العثور على RosettaSubs — يستغرق الأمر ثانيتين لمنحها نجمة في الدليل:',
         starPostBtn: '★ امنح RosettaSubs نجمة على Stremio Addons',
         freeOpenSource: 'مجاني ومفتوح المصدر',
@@ -2430,6 +2440,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'Terdaftar di Stremio Addons',
         giveStar: '★ Beri bintang ↗',
         readyHeadline: 'Add-on siap di Stremio!',
+        returningHeadline: 'Suka dengan RosettaSubs?',
         starCalloutDesc: 'Bantu pengguna Stremio lainnya menemukan RosettaSubs — hanya butuh 2 detik untuk memberi bintang di direktori komunitas:',
         starPostBtn: '★ Beri bintang RosettaSubs di Stremio Addons',
         freeOpenSource: 'Gratis & sumber terbuka',
@@ -2519,6 +2530,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         listedOnAddons: 'Dostępny w Stremio Addons',
         giveStar: '★ Daj gwiazdkę ↗',
         readyHeadline: 'Dodatek gotowy w Stremio!',
+        returningHeadline: 'Podoba Ci się RosettaSubs?',
         starCalloutDesc: 'Pomóż innym użytkownikom Stremio znaleźć RosettaSubs — przyznanie gwiazdki w katalogu zajmuje 2 sekundy:',
         starPostBtn: '★ Daj gwiazdkę RosettaSubs na Stremio Addons',
         freeOpenSource: 'Darmowy i open-source',
@@ -2644,9 +2656,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const summaryBar = document.getElementById('summaryBar');
     const uiLangSelect = document.getElementById('uiLangSelect');
 
-    const hasEncodedUrlToken = Boolean(
-      window.location.pathname.replace(/\\/configure\\/?$/, '').replace(/^\\/+|\\/+$/g, '')
-    );
+    const rawEncodedPath = window.location.pathname.replace(/\\/configure\\/?$/, '').replace(/^\\/+|\\/+$/g, '');
+    const hasEncodedUrlToken = Boolean(rawEncodedPath) && /(?:^|\\/)eyJ[A-Za-z0-9+/=_-]+/.test(rawEncodedPath);
     const initialLangList =
       hasEncodedUrlToken && Array.isArray(INITIAL_CONFIG.languages) && INITIAL_CONFIG.languages.length
         ? INITIAL_CONFIG.languages.slice()
@@ -2786,6 +2797,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         if (!input) return;
         btn.textContent = input.type === 'password' ? t('show') : t('hide');
       });
+      if (activeStarHeadlineKey) {
+        const headline = document.getElementById('starCalloutHeadline');
+        if (headline) headline.textContent = t(activeStarHeadlineKey);
+      }
       updateLinks();
     }
 
@@ -3049,39 +3064,60 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       if (nuvioInstallBtn) nuvioInstallBtn.href = nuvioUrl;
     }
 
-    function revealStarCallout(headlineText) {
+    let activeStarHeadlineKey = null;
+
+    function trackInstallClick(method) {
+      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        try {
+          navigator.sendBeacon('/go/install?method=' + encodeURIComponent(method));
+        } catch (_e) {}
+      }
+    }
+
+    function revealStarCallout(headlineKey, src) {
       const card = document.getElementById('starCalloutCard');
       const preRow = document.getElementById('preInstallStarRow');
       const headline = document.getElementById('starCalloutHeadline');
-      if (headline && headlineText) headline.textContent = headlineText;
+      const starBtn = document.getElementById('starCalloutBtn');
+      activeStarHeadlineKey = headlineKey || 'readyHeadline';
+      if (headline) headline.textContent = t(activeStarHeadlineKey);
+      if (starBtn && src) starBtn.href = '/go/star?src=' + encodeURIComponent(src);
       if (preRow) preRow.style.display = 'none';
       if (card) card.classList.add('visible');
     }
 
     document.getElementById('installBtn').addEventListener('click', (e) => {
       if (!requireSelectedLanguage(e)) return;
-      revealStarCallout(t('openingStremio'));
+      trackInstallClick('stremio');
+      revealStarCallout('openingStremio', 'post');
     });
 
     document.getElementById('webInstallBtn').addEventListener('click', (e) => {
       if (!requireSelectedLanguage(e)) return;
-      revealStarCallout(t('openedStremioWeb'));
+      trackInstallClick('web');
+      revealStarCallout('openedStremioWeb', 'post');
     });
 
     document.getElementById('nuvioInstallBtn')?.addEventListener('click', (e) => {
       if (!requireSelectedLanguage(e)) return;
-      revealStarCallout(t('openingNuvio'));
+      trackInstallClick('nuvio');
+      revealStarCallout('openingNuvio', 'post');
     });
 
     document.getElementById('copyBtn').addEventListener('click', async (e) => {
       if (!requireSelectedLanguage(e)) return;
+      trackInstallClick('copy');
       const text = document.getElementById('manifestUrlBox').textContent;
       await navigator.clipboard.writeText(text);
       const btn = document.getElementById('copyBtn');
       btn.textContent = t('copied');
-      revealStarCallout(t('manifestCopied'));
+      revealStarCallout('manifestCopied', 'post');
       setTimeout(() => (btn.textContent = t('copyManifest')), 1500);
     });
+
+    if (hasEncodedUrlToken) {
+      revealStarCallout('returningHeadline', 'returning');
+    }
 
     applyUiLanguage(currentUiLang);
   </script>

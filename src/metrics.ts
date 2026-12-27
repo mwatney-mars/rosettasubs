@@ -11,6 +11,7 @@ import { shouldStartPaused } from './handoff';
 export type RouteCategory =
   | 'manifest'
   | 'configure'
+  | 'starClick'
   | 'subtitles'
   | 'subProxy'
   | 'translate'
@@ -208,7 +209,8 @@ export function classifyProviderErrorReason(errOrStatus: unknown): ProviderError
   return 'network';
 }
 
-export type StarClickSource = 'pre' | 'post' | 'topbar' | 'github';
+export type StarClickSource = 'pre' | 'post' | 'returning' | 'topbar' | 'github';
+export type InstallClickMethod = 'stremio' | 'web' | 'nuvio' | 'copy';
 export type SearchLatencyExperimentArm = 'control' | 'budget';
 
 export interface LatencyDistribution {
@@ -306,6 +308,8 @@ interface PersistedMetrics {
   aiUsage?: Record<AiUsageTask, AiUsageBucket>;
   starClicksBySource?: Record<StarClickSource, number>;
   starClickUsers?: string[];
+  configureViews?: { fresh: number; returning: number };
+  installClicksByMethod?: Record<InstallClickMethod, number>;
   users: Array<[string, UserRecord]>;
   topLanguages: Array<[string, number]>;
   playedLanguages?: Array<[string, number]>;
@@ -334,6 +338,7 @@ interface PersistedMetrics {
 const ROUTE_CATEGORIES: RouteCategory[] = [
   'manifest',
   'configure',
+  'starClick',
   'subtitles',
   'subProxy',
   'translate',
@@ -442,7 +447,8 @@ function createEmptyProviderMap(): Record<UpstreamProviderMetricName, UpstreamPr
 
 export function classifyRoute(reqPath: string): RouteCategory {
   if (reqPath.endsWith('/manifest.json')) return 'manifest';
-  if (reqPath === '/' || reqPath.endsWith('/configure') || reqPath.startsWith('/go/')) {
+  if (reqPath.startsWith('/go/')) return 'starClick';
+  if (reqPath === '/' || reqPath.endsWith('/configure')) {
     return 'configure';
   }
   if (reqPath.includes('/subtitles/')) return 'subtitles';
@@ -596,10 +602,18 @@ export class MetricsCollector {
   private starClicksBySource: Record<StarClickSource, number> = {
     pre: 0,
     post: 0,
+    returning: 0,
     topbar: 0,
     github: 0
   };
   private starClickUsers = new Set<string>();
+  private configureViews = { fresh: 0, returning: 0 };
+  private installClicksByMethod: Record<InstallClickMethod, number> = {
+    stremio: 0,
+    web: 0,
+    nuvio: 0,
+    copy: 0
+  };
   private users = new Map<string, UserRecord>();
   private topLanguages = new Map<string, number>();
   private playedLanguages = new Map<string, number>();
@@ -740,6 +754,18 @@ export class MetricsCollector {
       }
       if (Array.isArray(data.starClickUsers)) {
         this.starClickUsers = new Set(data.starClickUsers.slice(-MAX_STAR_CLICK_USERS));
+      }
+      if (data.configureViews) {
+        this.configureViews = {
+          fresh: Number(data.configureViews.fresh) || 0,
+          returning: Number(data.configureViews.returning) || 0
+        };
+      }
+      if (data.installClicksByMethod) {
+        this.installClicksByMethod = {
+          ...this.installClicksByMethod,
+          ...data.installClicksByMethod
+        };
       }
       if (Array.isArray(data.users)) {
         const validUsers = data.users.filter(
@@ -905,6 +931,8 @@ export class MetricsCollector {
         aiUsage: this.aiUsage,
         starClicksBySource: this.starClicksBySource,
         starClickUsers: Array.from(this.starClickUsers).slice(-MAX_STAR_CLICK_USERS),
+        configureViews: this.configureViews,
+        installClicksByMethod: this.installClicksByMethod,
         users: Array.from(this.users.entries()).slice(-this.maxUsers),
         topLanguages: Array.from(this.topLanguages.entries()),
         playedLanguages: Array.from(this.playedLanguages.entries()),
@@ -1337,7 +1365,10 @@ export class MetricsCollector {
 
   public recordStarClick(req: Request, rawSource?: string): StarClickSource {
     const src: StarClickSource =
-      rawSource === 'post' || rawSource === 'topbar' || rawSource === 'github'
+      rawSource === 'post' ||
+      rawSource === 'returning' ||
+      rawSource === 'topbar' ||
+      rawSource === 'github'
         ? rawSource
         : 'pre';
     this.starClicksBySource[src] = (this.starClicksBySource[src] || 0) + 1;
@@ -1349,6 +1380,22 @@ export class MetricsCollector {
     this.starClickUsers.add(clientHash);
     this.dirty = true;
     return src;
+  }
+
+  public recordConfigureView(isReturning: boolean): void {
+    if (isReturning) this.configureViews.returning++;
+    else this.configureViews.fresh++;
+    this.dirty = true;
+  }
+
+  public recordInstallClick(rawMethod?: string): InstallClickMethod {
+    const method: InstallClickMethod =
+      rawMethod === 'web' || rawMethod === 'nuvio' || rawMethod === 'copy'
+        ? rawMethod
+        : 'stremio';
+    this.installClicksByMethod[method] = (this.installClicksByMethod[method] || 0) + 1;
+    this.dirty = true;
+    return method;
   }
 
   public recordSubtitleQuery(type: string, imdbId: string, languages: string[]): void {
@@ -1960,6 +2007,37 @@ export class MetricsCollector {
       '# TYPE rosettasubs_ad_clean_skipped_guard_total counter',
       `rosettasubs_ad_clean_skipped_guard_total ${this.adClean.skippedByGuard}`
     );
+    const marketplaceStarClicks =
+      (this.starClicksBySource.pre || 0) +
+      (this.starClicksBySource.post || 0) +
+      (this.starClicksBySource.returning || 0) +
+      (this.starClicksBySource.topbar || 0);
+    const totalStarClicks = marketplaceStarClicks + (this.starClicksBySource.github || 0);
+    lines.push(
+      '# HELP rosettasubs_star_clicks_total Total outbound star link clicks across all sources.',
+      '# TYPE rosettasubs_star_clicks_total counter',
+      `rosettasubs_star_clicks_total ${totalStarClicks}`,
+      '# HELP rosettasubs_star_clicks_by_source_total Outbound star link clicks broken down by placement source.',
+      '# TYPE rosettasubs_star_clicks_by_source_total counter',
+      `rosettasubs_star_clicks_by_source_total{source="pre"} ${this.starClicksBySource.pre || 0}`,
+      `rosettasubs_star_clicks_by_source_total{source="post"} ${this.starClicksBySource.post || 0}`,
+      `rosettasubs_star_clicks_by_source_total{source="returning"} ${this.starClicksBySource.returning || 0}`,
+      `rosettasubs_star_clicks_by_source_total{source="topbar"} ${this.starClicksBySource.topbar || 0}`,
+      `rosettasubs_star_clicks_by_source_total{source="github"} ${this.starClicksBySource.github || 0}`,
+      '# HELP rosettasubs_star_clicks_unique_users Approximate unique users who clicked any star link.',
+      '# TYPE rosettasubs_star_clicks_unique_users gauge',
+      `rosettasubs_star_clicks_unique_users ${this.starClickUsers.size}`,
+      '# HELP rosettasubs_configure_views_total Configure page views split by fresh vs returning configured URLs.',
+      '# TYPE rosettasubs_configure_views_total counter',
+      `rosettasubs_configure_views_total{kind="fresh"} ${this.configureViews.fresh}`,
+      `rosettasubs_configure_views_total{kind="returning"} ${this.configureViews.returning}`,
+      '# HELP rosettasubs_install_clicks_total Install/copy action clicks recorded from /configure.',
+      '# TYPE rosettasubs_install_clicks_total counter',
+      `rosettasubs_install_clicks_total{method="stremio"} ${this.installClicksByMethod.stremio || 0}`,
+      `rosettasubs_install_clicks_total{method="web"} ${this.installClicksByMethod.web || 0}`,
+      `rosettasubs_install_clicks_total{method="nuvio"} ${this.installClicksByMethod.nuvio || 0}`,
+      `rosettasubs_install_clicks_total{method="copy"} ${this.installClicksByMethod.copy || 0}`
+    );
     lines.push(
       '# HELP rosettasubs_users_by_country Unique active users by country code (top 15 plus OTHER rollup).',
       '# TYPE rosettasubs_users_by_country gauge'
@@ -2105,12 +2183,33 @@ export class MetricsCollector {
       adClean: this.adClean,
       starClicks: {
         total:
-          this.starClicksBySource.pre +
-          this.starClicksBySource.post +
-          this.starClicksBySource.topbar +
-          this.starClicksBySource.github,
+          (this.starClicksBySource.pre || 0) +
+          (this.starClicksBySource.post || 0) +
+          (this.starClicksBySource.returning || 0) +
+          (this.starClicksBySource.topbar || 0) +
+          (this.starClicksBySource.github || 0),
+        marketplaceTotal:
+          (this.starClicksBySource.pre || 0) +
+          (this.starClicksBySource.post || 0) +
+          (this.starClicksBySource.returning || 0) +
+          (this.starClicksBySource.topbar || 0),
         uniqueUsers: this.starClickUsers.size,
         bySource: this.starClicksBySource
+      },
+      configureFunnel: {
+        views: {
+          fresh: this.configureViews.fresh,
+          returning: this.configureViews.returning,
+          total: this.configureViews.fresh + this.configureViews.returning
+        },
+        installClicks: {
+          total:
+            (this.installClicksByMethod.stremio || 0) +
+            (this.installClicksByMethod.web || 0) +
+            (this.installClicksByMethod.nuvio || 0) +
+            (this.installClicksByMethod.copy || 0),
+          byMethod: this.installClicksByMethod
+        }
       },
       render: {
         redirectRequests: this.renderRedirectRequests,

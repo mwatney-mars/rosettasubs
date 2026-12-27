@@ -41,6 +41,7 @@ import {
 import { RateLimitOptions, RateLimiter } from './rateLimit';
 import {
   JobOrigin,
+  StarClickSource,
   compactRequestPathForLog,
   extractClientHashAndCountry,
   getSearchLatencyExperimentArm,
@@ -344,7 +345,8 @@ export function createApp(options?: {
         'Disallow: /translate/',
         'Disallow: /dual/',
         'Disallow: /stats',
-        'Disallow: /api/'
+        'Disallow: /api/',
+        'Disallow: /go/'
       ].join('\n') + '\n'
     );
   });
@@ -373,9 +375,17 @@ export function createApp(options?: {
     return decodeConfig(withoutKeywords || directSegment);
   };
 
+  const hasEncodedConfigToken = (reqPath: string): boolean => {
+    const cleaned = reqPath
+      .replace(/\/configure\/?$/i, '')
+      .replace(/^\/+|\/+$/g, '');
+    return Boolean(cleaned) && /(?:^|\/)eyJ[A-Za-z0-9+/=_-]+/.test(cleaned);
+  };
+
   app.get(['/configure', '/:config/configure', '/*/configure'], (req: Request, res: Response) => {
     const config = resolveRequestConfig(req);
-    const isConfigured = req.path !== '/configure';
+    const isConfigured = hasEncodedConfigToken(req.path);
+    metrics.recordConfigureView(isConfigured);
     getAccessLogContext(res).config = buildAccessLogConfig(
       config,
       isConfigured,
@@ -386,15 +396,61 @@ export function createApp(options?: {
     res.send(renderConfigurePage(config, baseUrl));
   });
 
+  app.post('/go/install', manifestRateLimit, (req: Request, res: Response) => {
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (originHeader) {
+      let originHost = '';
+      let expectedHost = '';
+      try {
+        originHost = new URL(originHeader).host.toLowerCase();
+        expectedHost = new URL(resolveBaseUrl(req)).host.toLowerCase();
+      } catch {
+        res.status(403).end();
+        return;
+      }
+      if (!originHost || originHost !== expectedHost) {
+        res.status(403).end();
+        return;
+      }
+    }
+    const methodRaw = typeof req.query.method === 'string' ? req.query.method : '';
+    if (
+      methodRaw !== 'stremio' &&
+      methodRaw !== 'web' &&
+      methodRaw !== 'nuvio' &&
+      methodRaw !== 'copy'
+    ) {
+      res.status(400).end();
+      return;
+    }
+    const method = metrics.recordInstallClick(methodRaw);
+    logEvent(`[INSTALL-CLICK] method=${method}`);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.status(204).end();
+  });
+
   app.get('/go/star', (req: Request, res: Response) => {
     const srcRaw = typeof req.query.src === 'string' ? req.query.src : 'pre';
-    const src = metrics.recordStarClick(req, srcRaw);
-    getAccessLogContext(res).starSource = src;
+    const src: StarClickSource =
+      srcRaw === 'post' ||
+      srcRaw === 'returning' ||
+      srcRaw === 'topbar' ||
+      srcRaw === 'github'
+        ? srcRaw
+        : 'pre';
+    const ua = String(req.headers['user-agent'] || '');
+    const isLikelyBot = /bot|crawl|spider|slurp|bingpreview|facebookexternalhit|whatsapp|telegram|discordbot|headless|lighthouse|uptime|monitor|curl|wget|python-requests/i.test(
+      ua
+    );
+    if (!isLikelyBot) {
+      metrics.recordStarClick(req, src);
+      getAccessLogContext(res).starSource = src;
+    }
     const target =
       src === 'github'
         ? 'https://github.com/mwatney-mars/rosettasubs'
         : 'https://stremio-addons.net/addons/rosettasubs';
-    logEvent(`[STAR-CLICK] src=${src} -> ${target}`);
+    logEvent(`[STAR-CLICK] src=${src} bot=${isLikelyBot ? 1 : 0} -> ${target}`);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.redirect(302, target);
   });

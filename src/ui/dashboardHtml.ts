@@ -669,7 +669,7 @@ export function renderDashboardPage(): string {
         <div class="card kpi">
           <div class="kpi-label">Star clicks</div>
           <div id="kpiProdStars" class="kpi-value">0</div>
-          <div class="kpi-sub">unique <strong id="kpiProdStarUsers">0</strong> · render saved <strong id="kpiRenderSaved">0 B</strong></div>
+          <div class="kpi-sub">unique <strong id="kpiProdStarUsers">0</strong> · cfg <strong id="kpiProdCfgViews">0</strong> · inst <strong id="kpiProdInstallClicks">0</strong> · render <strong id="kpiRenderSaved">0 B</strong></div>
         </div>
       </div>
 
@@ -854,6 +854,7 @@ export function renderDashboardPage(): string {
     const STAR_LABELS = {
       pre: 'Pre-install CTA',
       post: 'Post-install CTA',
+      returning: 'Returning user CTA',
       topbar: 'Topbar badge',
       github: 'GitHub repo'
     };
@@ -1207,6 +1208,8 @@ export function renderDashboardPage(): string {
         document.getElementById('kpiProdRetD30').textContent = (d.retention?.d30?.ratePercent || 0) + '%';
         document.getElementById('kpiProdStars').textContent = (d.starClicks?.total || 0).toLocaleString();
         document.getElementById('kpiProdStarUsers').textContent = (d.starClicks?.uniqueUsers || 0).toLocaleString();
+        document.getElementById('kpiProdCfgViews').textContent = (d.configureFunnel?.views?.total || 0).toLocaleString();
+        document.getElementById('kpiProdInstallClicks').textContent = (d.configureFunnel?.installClicks?.total || 0).toLocaleString();
 
         document.getElementById('playbackSummary').textContent = ratio + ' fetch/search';
         const qaSub = d.qualityQa?.sub || {};

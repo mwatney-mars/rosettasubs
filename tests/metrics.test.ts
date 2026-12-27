@@ -667,4 +667,62 @@ describe('MetricsCollector persistence and eviction', () => {
     expect(prom).toContain('rosettasubs_feature_users{window="7d",feature="users_with_translate_cache_hit"} 1');
     expect(prom).toContain('rosettasubs_feature_users{window="7d",feature="users_with_translate_miss"} 1');
   });
+
+  it('separates /go/ routes from configure, persists funnel counts, and exports Prometheus star metrics', () => {
+    const { file } = makeTempMetricsPath();
+    const collector = new MetricsCollector({ persistPath: file, persistInTest: true });
+
+    collector.recordRequest({
+      req: makeReq('203.0.113.31', '/configure'),
+      status: 200,
+      durationMs: 12,
+      bytesSent: 5000,
+      bytesReceived: 0
+    });
+    collector.recordConfigureView(false);
+    collector.recordConfigureView(true);
+    collector.recordInstallClick('stremio');
+    collector.recordInstallClick('web');
+    collector.recordInstallClick('invalid-method');
+
+    const starReq = makeReq('203.0.113.31', '/go/star');
+    collector.recordRequest({
+      req: starReq,
+      status: 302,
+      durationMs: 3,
+      bytesSent: 0,
+      bytesReceived: 0
+    });
+    expect(collector.recordStarClick(starReq, 'returning')).toBe('returning');
+    expect(collector.recordStarClick(starReq, 'github')).toBe('github');
+
+    collector.flushToDisk();
+    const reloaded = new MetricsCollector({ persistPath: file, persistInTest: true });
+    const snap = reloaded.snapshot();
+
+    expect(snap.traffic.byRoute.configure.count).toBe(1);
+    expect(snap.traffic.byRoute.starClick.count).toBe(1);
+    expect(snap.starClicks.total).toBe(2);
+    expect(snap.starClicks.marketplaceTotal).toBe(1);
+    expect(snap.starClicks.uniqueUsers).toBe(1);
+    expect(snap.starClicks.bySource.returning).toBe(1);
+    expect(snap.starClicks.bySource.github).toBe(1);
+    expect(snap.configureFunnel).toEqual({
+      views: { fresh: 1, returning: 1, total: 2 },
+      installClicks: {
+        total: 3,
+        byMethod: { stremio: 2, web: 1, nuvio: 0, copy: 0 }
+      }
+    });
+
+    const prom = reloaded.prometheusLatencyMetrics();
+    expect(prom).toContain('rosettasubs_star_clicks_total 2');
+    expect(prom).toContain('rosettasubs_star_clicks_by_source_total{source="returning"} 1');
+    expect(prom).toContain('rosettasubs_star_clicks_by_source_total{source="github"} 1');
+    expect(prom).toContain('rosettasubs_star_clicks_unique_users 1');
+    expect(prom).toContain('rosettasubs_configure_views_total{kind="fresh"} 1');
+    expect(prom).toContain('rosettasubs_configure_views_total{kind="returning"} 1');
+    expect(prom).toContain('rosettasubs_install_clicks_total{method="stremio"} 2');
+    expect(prom).toContain('rosettasubs_install_clicks_total{method="web"} 1');
+  });
 });

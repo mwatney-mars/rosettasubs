@@ -185,5 +185,58 @@ describe('geo-default languages and intentional /configure selection', () => {
     // Switching UI language must NOT silently pre-select subtitle languages (e.g. por instead of pob)
     expect(getEl('manifestUrlBox').textContent).toContain('Passo 01');
     expect(getEl('installBtn').href).toBe('#');
+    expect(getEl('starCalloutCard').classList.contains('visible')).toBe(false);
+
+    // Returning configured visitors auto-reveal the star callout with src=returning
+    const retElements = new Map<string, ReturnType<typeof makeEl>>();
+    const getRetEl = (id: string) => {
+      if (!retElements.has(id)) retElements.set(id, makeEl());
+      return retElements.get(id)!;
+    };
+    const retDocEl = makeEl('html');
+    const beaconCalls: string[] = [];
+    const retSandbox = {
+      console,
+      window: {
+        location: {
+          pathname: '/eyJsYW5ndWFnZXMiOlsiZW5nIl0sInByb3ZpZGVycyI6WyJ3eXppZSJdfQ/configure',
+          origin: 'https://rosettasubs.mwatney.com'
+        },
+        navigator: { languages: ['en-US'], language: 'en-US' }
+      },
+      navigator: {
+        languages: ['en-US'],
+        language: 'en-US',
+        sendBeacon: (url: string) => {
+          beaconCalls.push(url);
+          return true;
+        },
+        clipboard: { writeText: async () => {} }
+      },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      document: {
+        documentElement: retDocEl,
+        getElementById: getRetEl,
+        createElement: makeEl,
+        createTextNode: (t: string) => ({ textContent: t }),
+        querySelectorAll: () => []
+      },
+      TextEncoder,
+      btoa: (s: string) => Buffer.from(s, 'binary').toString('base64'),
+      setTimeout,
+      clearTimeout
+    };
+    vm.runInNewContext(freshScript![1], retSandbox);
+    expect(getRetEl('starCalloutCard').classList.contains('visible')).toBe(true);
+    expect(getRetEl('starCalloutBtn').href).toBe('/go/star?src=returning');
+    expect(getRetEl('starCalloutHeadline').textContent).toBe('Enjoying RosettaSubs?');
+    expect(getRetEl('preInstallStarRow').style.display).toBe('none');
+    const retUiSelect = getRetEl('uiLangSelect');
+    retUiSelect.value = 'pt';
+    (retUiSelect.dispatchEvent as (ev: string) => void)('change');
+    expect(getRetEl('starCalloutHeadline').textContent).toBe('Curtindo o RosettaSubs?');
+    (getRetEl('installBtn').dispatchEvent as (ev: string) => void)('click');
+    expect(beaconCalls).toContain('/go/install?method=stremio');
+    expect(getRetEl('starCalloutBtn').href).toBe('/go/star?src=post');
   });
 });

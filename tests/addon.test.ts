@@ -1112,12 +1112,58 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(starClickRes.status).toBe(302);
     expect(starClickRes.headers.location).toBe('https://stremio-addons.net/addons/rosettasubs');
 
+    const returningStarRes = await request(app).get('/go/star?src=returning');
+    expect(returningStarRes.status).toBe(302);
+    expect(returningStarRes.headers.location).toBe('https://stremio-addons.net/addons/rosettasubs');
+
+    const botStarBefore = (await request(app).get('/api/stats')).body.starClicks.total;
+    const botStarRes = await request(app)
+      .get('/go/star?src=pre')
+      .set('User-Agent', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)');
+    expect(botStarRes.status).toBe(302);
+    const botStarAfter = (await request(app).get('/api/stats')).body.starClicks.total;
+    expect(botStarAfter).toBe(botStarBefore);
+
+    const robotsRes = await request(app).get('/robots.txt');
+    expect(robotsRes.text).toContain('Disallow: /go/');
+
+    const installBeaconRes = await request(app).post('/go/install?method=web');
+    expect(installBeaconRes.status).toBe(204);
+
+    const crossOriginInstall = await request(app)
+      .post('/go/install?method=web')
+      .set('Origin', 'https://evil.example');
+    expect(crossOriginInstall.status).toBe(403);
+
+    const invalidMethodInstall = await request(app).post('/go/install?method=bogus');
+    expect(invalidMethodInstall.status).toBe(400);
+
+    const statsBeforeCfg = await request(app).get('/api/stats');
+    const returningBefore = statsBeforeCfg.body.configureFunnel.views.returning;
+    await request(app).get('/configure/');
+    await request(app).get('/not-a-token/configure');
+    const statsAfterBogusCfg = await request(app).get('/api/stats');
+    expect(statsAfterBogusCfg.body.configureFunnel.views.returning).toBe(returningBefore);
+
+    await request(app).get('/eyJsYW5ndWFnZXMiOlsiZW5nIl0sInByb3ZpZGVycyI6WyJ3eXppZSJdfQ/configure');
+    const statsAfterRealCfg = await request(app).get('/api/stats');
+    expect(statsAfterRealCfg.body.configureFunnel.views.returning).toBe(returningBefore + 1);
+
     const lanStats = await request(app).get('/api/stats');
     expect(lanStats.status).toBe(200);
     expect(lanStats.body.traffic.totalRequests).toBeGreaterThan(0);
     expect(lanStats.body.users.totalUnique).toBeGreaterThan(0);
-    expect(lanStats.body.starClicks.total).toBeGreaterThanOrEqual(1);
+    expect(lanStats.body.starClicks.total).toBeGreaterThanOrEqual(2);
+    expect(lanStats.body.starClicks.marketplaceTotal).toBeGreaterThanOrEqual(2);
     expect(lanStats.body.starClicks.bySource.pre).toBeGreaterThanOrEqual(1);
+    expect(lanStats.body.starClicks.bySource.returning).toBeGreaterThanOrEqual(1);
+    expect(lanStats.body.configureFunnel.installClicks.byMethod.web).toBeGreaterThanOrEqual(1);
+
+    const metricsRes = await request(app).get('/metrics');
+    expect(metricsRes.status).toBe(200);
+    expect(metricsRes.text).toContain('rosettasubs_star_clicks_total ');
+    expect(metricsRes.text).toContain('rosettasubs_star_clicks_by_source_total{source="returning"} ');
+    expect(metricsRes.text).toContain('rosettasubs_install_clicks_total{method="web"} ');
 
     const publicBlocked = await request(app)
       .get('/api/stats')
@@ -3147,5 +3193,40 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(res.status).toBe(429);
     expect(res.headers['retry-after']).toBe('300');
     expect(res.text).toContain('SubDL download quota active');
+  });
+
+  it('cools down OSv3 after HTTP 429 using Retry-After instead of hammering upstream', async () => {
+    const wyzieMod = await import('../src/providers/wyzie');
+    wyzieMod.resetOsv3RateLimitForTests();
+    let osv3Calls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('opensubtitles-v3.strem.io')) {
+        osv3Calls++;
+        return new Response('Too Many Requests', {
+          status: 429,
+          headers: { 'Retry-After': '120' }
+        });
+      }
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    try {
+      await wyzieMod.searchWyzie({
+        imdbId: 'tt9991111',
+        type: 'movie',
+        languages: ['eng']
+      });
+      expect(osv3Calls).toBe(1);
+      expect(wyzieMod.isOsv3RateLimited()).toBe(true);
+
+      await wyzieMod.searchWyzie({
+        imdbId: 'tt9991112',
+        type: 'movie',
+        languages: ['eng']
+      });
+      expect(osv3Calls).toBe(1);
+    } finally {
+      wyzieMod.resetOsv3RateLimitForTests();
+    }
   });
 });

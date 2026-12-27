@@ -109,12 +109,37 @@ const WYZIE_USAGE_SYNC_DEBOUNCE_MS = 60 * 1000;
 const WYZIE_SEARCH_TIMEOUT_MS = 2500;
 const OSV3_SEARCH_TIMEOUT_MS = 1200;
 const OSV3_HASH_DELTA_TIMEOUT_MS = 600;
+const OSV3_RATE_LIMIT_DEFAULT_MS = 60 * 1000;
+const OSV3_RATE_LIMIT_MAX_MS = 10 * 60 * 1000;
 const WYZIE_SOFT_RACE_GRACE_MS = 200;
 const MAX_WYZIE_ITEMS_PER_LANG = 15;
 const MAX_OSV3_ITEMS_PER_LANG = 20;
 
 const inFlightOsv3 = new Map<string, Promise<StremioOsV3Item[]>>();
 const inFlightWyzie = new Map<string, Promise<WyzieSubItem[]>>();
+
+let osv3RateLimitedUntil = 0;
+
+export function isOsv3RateLimited(): boolean {
+  return Date.now() < osv3RateLimitedUntil;
+}
+
+export function resetOsv3RateLimitForTests(): void {
+  osv3RateLimitedUntil = 0;
+}
+
+function parseRetryAfterMs(headerVal: string | null): number {
+  if (!headerVal) return OSV3_RATE_LIMIT_DEFAULT_MS;
+  const secs = Number(headerVal.trim());
+  if (Number.isFinite(secs) && secs > 0) {
+    return Math.min(secs * 1000, OSV3_RATE_LIMIT_MAX_MS);
+  }
+  const dateMs = Date.parse(headerVal);
+  if (Number.isFinite(dateMs) && dateMs > Date.now()) {
+    return Math.min(dateMs - Date.now(), OSV3_RATE_LIMIT_MAX_MS);
+  }
+  return OSV3_RATE_LIMIT_DEFAULT_MS;
+}
 
 let keyStates: WyzieKeyState[] = [];
 let configuredKeysSignature = '';
@@ -624,6 +649,10 @@ async function searchStremioOsV3(
     rawSubs = mergeOsv3Items(cachedHash, cachedBase);
   }
 
+  if (rawSubs === undefined && isOsv3RateLimited()) {
+    rawSubs = cachedBase ?? [];
+  }
+
   if (rawSubs === undefined) {
     const inflightKey = `${baseCacheKey}${query.videoHash ?? ''}`;
     let inflight = inFlightOsv3.get(inflightKey);
@@ -658,10 +687,14 @@ async function searchStremioOsV3(
               signal: controller.signal
             });
             if (res.ok) {
+              osv3RateLimitedUntil = 0;
               const json = (await res.json()) as { subtitles?: StremioOsV3Item[] };
               const rawList = Array.isArray(json.subtitles) ? json.subtitles : [];
               metrics.recordProviderCall('osv3', Date.now() - t0, rawList.length, false);
               return storeSplitOsv3Cache(baseCacheKey, hashCacheKey, rawList, cachedBase);
+            }
+            if (res.status === 429) {
+              osv3RateLimitedUntil = Date.now() + parseRetryAfterMs(res.headers.get('retry-after'));
             }
             if (res.status === 404) {
               metrics.recordProviderCall('osv3', Date.now() - t0, 0, false);
