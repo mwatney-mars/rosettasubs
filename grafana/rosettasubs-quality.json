@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Quality & Learning",
   "uid": "rosettasubs-quality",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -307,7 +307,7 @@
         "x": 0,
         "y": 5,
         "w": 12,
-        "h": 7
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -387,7 +387,7 @@
         "x": 12,
         "y": 5,
         "w": 12,
-        "h": 7
+        "h": 8
       },
       "datasource": {
         "type": "prometheus",
@@ -438,9 +438,9 @@
       "description": "Which upstream provider failed hard sanity and had to be rescued.",
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 13,
         "w": 12,
-        "h": 5
+        "h": 6
       },
       "datasource": {
         "type": "prometheus",
@@ -462,9 +462,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "left",
+        "namePlacement": "top",
         "showUnfilled": true,
-        "minVizHeight": 12,
+        "minVizHeight": 18,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -494,9 +494,9 @@
       "description": "Hard sanity failure reasons rescued by fallback mirrors.",
       "gridPos": {
         "x": 12,
-        "y": 12,
+        "y": 13,
         "w": 12,
-        "h": 5
+        "h": 6
       },
       "datasource": {
         "type": "prometheus",
@@ -518,9 +518,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "left",
+        "namePlacement": "top",
         "showUnfilled": true,
-        "minVizHeight": 12,
+        "minVizHeight": 18,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -550,7 +550,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 19,
         "w": 24,
         "h": 1
       },
@@ -563,7 +563,7 @@
       "description": "Subtitles where at least 1 ad, promo, or credit line was stripped.",
       "gridPos": {
         "x": 0,
-        "y": 19,
+        "y": 20,
         "w": 6,
         "h": 4
       },
@@ -612,7 +612,7 @@
       "description": "Full subtitle cues stripped as ads/credits.",
       "gridPos": {
         "x": 6,
-        "y": 19,
+        "y": 20,
         "w": 6,
         "h": 4
       },
@@ -661,7 +661,7 @@
       "description": "Total individual lines stripped as ads/credits (incl. mixed cues).",
       "gridPos": {
         "x": 12,
-        "y": 19,
+        "y": 20,
         "w": 6,
         "h": 4
       },
@@ -710,7 +710,7 @@
       "description": "Files left untouched because cleaning exceeded the >15% safety threshold.",
       "gridPos": {
         "x": 18,
-        "y": 19,
+        "y": 20,
         "w": 6,
         "h": 4
       },
@@ -776,7 +776,7 @@
       "description": "Checked vs cleaned files, removed lines, and >15% guard skips per minute.",
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 24,
         "w": 24,
         "h": 7
       },
@@ -856,7 +856,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 31,
         "w": 24,
         "h": 1
       },
@@ -869,7 +869,7 @@
       "description": "Total subtitle switch events (2s-15m window) and active promoted/demoted adjustments (>=2 distinct users).",
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 32,
         "w": 8,
         "h": 4
       },
@@ -928,7 +928,7 @@
       "description": "Cumulative switch detections, tracked contexts, promoted/demoted subtitles, and active score adjustments.",
       "gridPos": {
         "x": 8,
-        "y": 31,
+        "y": 32,
         "w": 16,
         "h": 7
       },
