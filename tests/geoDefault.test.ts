@@ -80,6 +80,9 @@ describe('geo-default languages and intentional /configure selection', () => {
     expect(freshRes.text).toContain('id="langRequiredNote"');
     expect(freshRes.text).toContain('id="providersRequiredNote"');
     expect(freshRes.text).toContain('id="providerKeysDrawer"');
+    expect(freshRes.text).toContain('id="nuvioInstallBtn"');
+    expect(freshRes.text).toContain('data-i18n="compatNote"');
+    expect(freshRes.text).toContain('nuvio://');
 
     const freshScript = freshRes.text.match(/<script>([\s\S]*?)<\/script>/);
     expect(freshScript).not.toBeNull();

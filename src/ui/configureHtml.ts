@@ -1321,7 +1321,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
           </div>
 
           <details id="providerKeysDrawer" class="byok-drawer">
-            <summary class="byok-summary" id="providerKeysSummary">Advanced: personal API keys (optional)</summary>
+            <summary class="byok-summary" id="providerKeysSummary" data-i18n="advancedApiKeys">Advanced: personal API keys (optional)</summary>
             <div class="byok-body">
               <div class="field-grid">
                 <label class="field">
@@ -1435,7 +1435,9 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
             <span data-i18n="installStremio">Install in Stremio</span>
           </a>
           <a id="webInstallBtn" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer" data-i18n="openStremioWeb">Open in Stremio Web</a>
+          <a id="nuvioInstallBtn" class="btn btn-secondary" href="#" data-i18n="installNuvio">Install in Nuvio</a>
           <button id="copyBtn" class="btn btn-secondary" type="button" data-i18n="copyManifest">Copy manifest URL</button>
+          <p class="hint" style="margin:6px 0 0;font-size:12px;line-height:17px;color:var(--muted);" data-i18n="compatNote">Also works with Cauce, OtterHub, Streamlah &amp; other Stremio-compatible apps — paste the manifest URL.</p>
         </div>
 
         <div id="preInstallStarRow" class="pre-install-star">
@@ -1550,7 +1552,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Dual reference',
         openingStremio: 'Opening Stremio — enjoy RosettaSubs!',
         openedStremioWeb: 'Opened in Stremio Web — enjoy RosettaSubs!',
-        manifestCopied: 'Manifest URL copied — enjoy RosettaSubs!'
+        manifestCopied: 'Manifest URL copied — enjoy RosettaSubs!',
+        installNuvio: 'Install in Nuvio',
+        openingNuvio: 'Opening Nuvio — enjoy RosettaSubs!',
+        compatNote: 'Also works with Cauce, OtterHub, Streamlah & other Stremio-compatible apps — paste the manifest URL.',
+        advancedApiKeys: 'Advanced: personal API keys (optional)',
+        selectLangHint: 'Select at least 1 subtitle language below',
+        missingTitle: 'Missing required settings before installing:',
+        missingLang: 'Step 01 — Select at least 1 subtitle language',
+        missingProvider: 'Step 02 — Enable at least 1 subtitle source',
+        goToLangs: 'Go to languages (Step 01)',
+        goToProviders: 'Go to sources (Step 02)',
+        requiredZero: 'Required — 0'
       },
       es: {
         topbarStar: '★ Valorar en Stremio Addons',
@@ -1624,7 +1637,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Referencia dual',
         openingStremio: 'Abriendo Stremio — ¡disfruta RosettaSubs!',
         openedStremioWeb: 'Abierto en Stremio Web — ¡disfruta RosettaSubs!',
-        manifestCopied: 'URL copiada — ¡disfruta RosettaSubs!'
+        manifestCopied: 'URL copiada — ¡disfruta RosettaSubs!',
+        installNuvio: 'Instalar en Nuvio',
+        openingNuvio: 'Abriendo Nuvio — ¡disfruta RosettaSubs!',
+        compatNote: 'También funciona en Cauce, OtterHub, Streamlah y otras apps compatibles con Stremio — pega la URL del manifiesto.',
+        advancedApiKeys: 'Avanzado: claves API personales (opcional)',
+        selectLangHint: 'Selecciona al menos 1 idioma de subtítulos abajo',
+        missingTitle: 'Faltan opciones obligatorias antes de instalar:',
+        missingLang: 'Paso 01 — Selecciona al menos 1 idioma de subtítulos',
+        missingProvider: 'Paso 02 — Activa al menos 1 fuente de subtítulos',
+        goToLangs: 'Ir a idiomas (Paso 01)',
+        goToProviders: 'Ir a fuentes (Paso 02)',
+        requiredZero: 'Obligatorio — 0'
       },
       pt: {
         topbarStar: '★ Avaliar no Stremio Addons',
@@ -1698,7 +1722,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Referência dupla',
         openingStremio: 'Abrindo o Stremio — aproveite o RosettaSubs!',
         openedStremioWeb: 'Aberto no Stremio Web — aproveite o RosettaSubs!',
-        manifestCopied: 'URL copiada — aproveite o RosettaSubs!'
+        manifestCopied: 'URL copiada — aproveite o RosettaSubs!',
+        installNuvio: 'Instalar no Nuvio',
+        openingNuvio: 'Abrindo o Nuvio — aproveite o RosettaSubs!',
+        compatNote: 'Também funciona no Cauce, OtterHub, Streamlah e outros apps compatíveis com Stremio — cole a URL do manifesto.',
+        advancedApiKeys: 'Avançado: chaves API pessoais (opcional)',
+        selectLangHint: 'Escolha pelo menos 1 idioma de legenda abaixo',
+        missingTitle: 'Faltam opções obrigatórias para instalar:',
+        missingLang: 'Passo 01 — Escolha pelo menos 1 idioma de legenda',
+        missingProvider: 'Passo 02 — Ative pelo menos 1 fonte de legendas',
+        goToLangs: 'Ir para idiomas (Passo 01)',
+        goToProviders: 'Ir para fontes (Passo 02)',
+        requiredZero: 'Obrigatório — 0'
       },
       fr: {
         topbarStar: '★ Noter sur Stremio Addons',
@@ -1772,7 +1807,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Référence double',
         openingStremio: 'Ouverture de Stremio — profitez de RosettaSubs !',
         openedStremioWeb: 'Ouvert dans Stremio Web — profitez de RosettaSubs !',
-        manifestCopied: 'URL copiée — profitez de RosettaSubs !'
+        manifestCopied: 'URL copiée — profitez de RosettaSubs !',
+        installNuvio: 'Installer dans Nuvio',
+        openingNuvio: 'Ouverture de Nuvio — profitez de RosettaSubs !',
+        compatNote: "Fonctionne aussi avec Cauce, OtterHub, Streamlah et d'autres apps compatibles Stremio — collez l'URL du manifeste.",
+        advancedApiKeys: 'Avancé : clés API personnelles (optionnel)',
+        selectLangHint: 'Sélectionnez au moins 1 langue de sous-titres ci-dessous',
+        missingTitle: 'Paramètres obligatoires manquants avant installation :',
+        missingLang: 'Étape 01 — Sélectionnez au moins 1 langue de sous-titres',
+        missingProvider: 'Étape 02 — Activez au moins 1 source de sous-titres',
+        goToLangs: 'Aller aux langues (Étape 01)',
+        goToProviders: 'Aller aux sources (Étape 02)',
+        requiredZero: 'Obligatoire — 0'
       },
       de: {
         topbarStar: '★ Auf Stremio Addons bewerten',
@@ -1846,7 +1892,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Doppel-Referenz',
         openingStremio: 'Stremio wird geöffnet — viel Spaß mit RosettaSubs!',
         openedStremioWeb: 'In Stremio Web geöffnet — viel Spaß mit RosettaSubs!',
-        manifestCopied: 'Manifest-URL kopiert — viel Spaß mit RosettaSubs!'
+        manifestCopied: 'Manifest-URL kopiert — viel Spaß mit RosettaSubs!',
+        installNuvio: 'In Nuvio installieren',
+        openingNuvio: 'Nuvio wird geöffnet — viel Spaß mit RosettaSubs!',
+        compatNote: 'Funktioniert auch mit Cauce, OtterHub, Streamlah und anderen Stremio-kompatiblen Apps — einfach die Manifest-URL einfügen.',
+        advancedApiKeys: 'Erweitert: eigene API-Schlüssel (optional)',
+        selectLangHint: 'Wähle unten mindestens 1 Untertitelsprache aus',
+        missingTitle: 'Pflichteinstellungen fehlen vor der Installation:',
+        missingLang: 'Schritt 01 — Mindestens 1 Untertitelsprache auswählen',
+        missingProvider: 'Schritt 02 — Mindestens 1 Untertitelquelle aktivieren',
+        goToLangs: 'Zu den Sprachen (Schritt 01)',
+        goToProviders: 'Zu den Quellen (Schritt 02)',
+        requiredZero: 'Erforderlich — 0'
       },
       it: {
         topbarStar: '★ Vota su Stremio Addons',
@@ -1920,7 +1977,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Riferimento doppio',
         openingStremio: 'Apertura di Stremio — buon divertimento con RosettaSubs!',
         openedStremioWeb: 'Aperto in Stremio Web — buon divertimento con RosettaSubs!',
-        manifestCopied: 'URL copiato — buon divertimento con RosettaSubs!'
+        manifestCopied: 'URL copiato — buon divertimento con RosettaSubs!',
+        installNuvio: 'Installa in Nuvio',
+        openingNuvio: 'Apertura di Nuvio — buon divertimento con RosettaSubs!',
+        compatNote: "Funziona anche con Cauce, OtterHub, Streamlah e altre app compatibili con Stremio — incolla l'URL del manifesto.",
+        advancedApiKeys: 'Avanzate: chiavi API personali (opzionale)',
+        selectLangHint: 'Seleziona almeno 1 lingua dei sottotitoli qui sotto',
+        missingTitle: "Impostazioni obbligatorie mancanti prima dell'installazione:",
+        missingLang: 'Passaggio 01 — Seleziona almeno 1 lingua dei sottotitoli',
+        missingProvider: 'Passaggio 02 — Attiva almeno 1 fonte di sottotitoli',
+        goToLangs: 'Vai alle lingue (Passaggio 01)',
+        goToProviders: 'Vai alle fonti (Passaggio 02)',
+        requiredZero: 'Obbligatorio — 0'
       },
       ro: {
         topbarStar: '★ Evaluează pe Stremio Addons',
@@ -1994,7 +2062,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Referință dublă',
         openingStremio: 'Se deschide Stremio — vizionare plăcută cu RosettaSubs!',
         openedStremioWeb: 'Deschis în Stremio Web — vizionare plăcută cu RosettaSubs!',
-        manifestCopied: 'URL copiat — vizionare plăcută cu RosettaSubs!'
+        manifestCopied: 'URL copiat — vizionare plăcută cu RosettaSubs!',
+        installNuvio: 'Instalează în Nuvio',
+        openingNuvio: 'Se deschide Nuvio — vizionare plăcută cu RosettaSubs!',
+        compatNote: 'Funcționează și cu Cauce, OtterHub, Streamlah și alte aplicații compatibile cu Stremio — lipește URL-ul manifestului.',
+        advancedApiKeys: 'Avansat: chei API personale (opțional)',
+        selectLangHint: 'Selectează cel puțin 1 limbă pentru subtitrări mai jos',
+        missingTitle: 'Lipsesc setări obligatorii înainte de instalare:',
+        missingLang: 'Pasul 01 — Selectează cel puțin 1 limbă pentru subtitrări',
+        missingProvider: 'Pasul 02 — Activează cel puțin 1 sursă de subtitrări',
+        goToLangs: 'Mergi la limbi (Pasul 01)',
+        goToProviders: 'Mergi la surse (Pasul 02)',
+        requiredZero: 'Obligatoriu — 0'
       },
       tr: {
         topbarStar: "★ Stremio Addons'ta Yıldızla",
@@ -2068,7 +2147,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Çift dil referansı',
         openingStremio: "Stremio açılıyor — RosettaSubs'ın keyfini çıkarın!",
         openedStremioWeb: "Stremio Web'de açıldı — RosettaSubs'ın keyfini çıkarın!",
-        manifestCopied: "Manifest bağlantısı kopyalandı — RosettaSubs'ın keyfini çıkarın!"
+        manifestCopied: "Manifest bağlantısı kopyalandı — RosettaSubs'ın keyfini çıkarın!",
+        installNuvio: "Nuvio'da kur",
+        openingNuvio: "Nuvio açılıyor — RosettaSubs'ın keyfini çıkarın!",
+        compatNote: 'Cauce, OtterHub, Streamlah ve Stremio uyumlu diğer uygulamalarla da çalışır — manifest bağlantısını yapıştırın.',
+        advancedApiKeys: 'Gelişmiş: kişisel API anahtarları (isteğe bağlı)',
+        selectLangHint: 'Aşağıdan en az 1 altyazı dili seçin',
+        missingTitle: 'Kurulumdan önce eksik zorunlu ayarlar:',
+        missingLang: 'Adım 01 — En az 1 altyazı dili seçin',
+        missingProvider: 'Adım 02 — En az 1 altyazı kaynağı etkinleştirin',
+        goToLangs: 'Dillere git (Adım 01)',
+        goToProviders: 'Kaynaklara git (Adım 02)',
+        requiredZero: 'Zorunlu — 0'
       },
       ru: {
         topbarStar: '★ Оценить в Stremio Addons',
@@ -2142,7 +2232,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Опорный язык',
         openingStremio: 'Открываем Stremio — приятного просмотра с RosettaSubs!',
         openedStremioWeb: 'Открыто в Stremio Web — приятного просмотра с RosettaSubs!',
-        manifestCopied: 'URL манифеста скопирован — приятного просмотра с RosettaSubs!'
+        manifestCopied: 'URL манифеста скопирован — приятного просмотра с RosettaSubs!',
+        installNuvio: 'Установить в Nuvio',
+        openingNuvio: 'Открываем Nuvio — приятного просмотра с RosettaSubs!',
+        compatNote: 'Также работает с Cauce, OtterHub, Streamlah и другими Stremio-совместимыми приложениями — вставьте URL манифеста.',
+        advancedApiKeys: 'Дополнительно: личные API-ключи (необязательно)',
+        selectLangHint: 'Выберите ниже хотя бы 1 язык субтитров',
+        missingTitle: 'Перед установкой не хватает обязательных параметров:',
+        missingLang: 'Шаг 01 — Выберите хотя бы 1 язык субтитров',
+        missingProvider: 'Шаг 02 — Включите хотя бы 1 источник субтитров',
+        goToLangs: 'К выбору языков (Шаг 01)',
+        goToProviders: 'К источникам (Шаг 02)',
+        requiredZero: 'Обязательно — 0'
       },
       ar: {
         topbarStar: '★ قيّمنا على Stremio Addons',
@@ -2216,7 +2317,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'مرجع مزدوج',
         openingStremio: 'جارٍ فتح Stremio — استمتع بـ RosettaSubs!',
         openedStremioWeb: 'تم الفتح في Stremio Web — استمتع بـ RosettaSubs!',
-        manifestCopied: 'تم نسخ الرابط — استمتع بـ RosettaSubs!'
+        manifestCopied: 'تم نسخ الرابط — استمتع بـ RosettaSubs!',
+        installNuvio: 'تثبيت في Nuvio',
+        openingNuvio: 'جارٍ فتح Nuvio — استمتع بـ RosettaSubs!',
+        compatNote: 'يعمل أيضًا مع Cauce وOtterHub وStreamlah والتطبيقات المتوافقة مع Stremio — الصق رابط الإضافة.',
+        advancedApiKeys: 'متقدم: مفاتيح API الشخصية (اختياري)',
+        selectLangHint: 'اختر لغة ترجمة واحدة على الأقل أدناه',
+        missingTitle: 'توجد إعدادات مطلوبة مفقودة قبل التثبيت:',
+        missingLang: 'الخطوة 01 — اختر لغة ترجمة واحدة على الأقل',
+        missingProvider: 'الخطوة 02 — فعّل مصدر ترجمة واحد على الأقل',
+        goToLangs: 'الانتقال إلى اللغات (الخطوة 01)',
+        goToProviders: 'الانتقال إلى المصادر (الخطوة 02)',
+        requiredZero: 'مطلوب — 0'
       },
       id: {
         topbarStar: '★ Beri bintang di Stremio Addons',
@@ -2290,7 +2402,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Referensi ganda',
         openingStremio: 'Membuka Stremio — selamat menikmati RosettaSubs!',
         openedStremioWeb: 'Dibuka di Stremio Web — selamat menikmati RosettaSubs!',
-        manifestCopied: 'URL manifes disalin — selamat menikmati RosettaSubs!'
+        manifestCopied: 'URL manifes disalin — selamat menikmati RosettaSubs!',
+        installNuvio: 'Pasang di Nuvio',
+        openingNuvio: 'Membuka Nuvio — selamat menikmati RosettaSubs!',
+        compatNote: 'Juga berfungsi di Cauce, OtterHub, Streamlah & aplikasi lain yang kompatibel dengan Stremio — tempel URL manifes.',
+        advancedApiKeys: 'Lanjutan: kunci API pribadi (opsional)',
+        selectLangHint: 'Pilih minimal 1 bahasa subtitle di bawah',
+        missingTitle: 'Pengaturan wajib belum lengkap sebelum memasang:',
+        missingLang: 'Langkah 01 — Pilih minimal 1 bahasa subtitle',
+        missingProvider: 'Langkah 02 — Aktifkan minimal 1 sumber subtitle',
+        goToLangs: 'Ke pilihan bahasa (Langkah 01)',
+        goToProviders: 'Ke sumber (Langkah 02)',
+        requiredZero: 'Wajib — 0'
       },
       pl: {
         topbarStar: '★ Oceń na Stremio Addons',
@@ -2364,7 +2487,18 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         summaryDualRef: 'Język referencyjny',
         openingStremio: 'Otwieranie Stremio — miłego oglądania z RosettaSubs!',
         openedStremioWeb: 'Otwarto w Stremio Web — miłego oglądania z RosettaSubs!',
-        manifestCopied: 'Skopiowano URL manifestu — miłego oglądania z RosettaSubs!'
+        manifestCopied: 'Skopiowano URL manifestu — miłego oglądania z RosettaSubs!',
+        installNuvio: 'Zainstaluj w Nuvio',
+        openingNuvio: 'Otwieranie Nuvio — miłego oglądania z RosettaSubs!',
+        compatNote: 'Działa też w Cauce, OtterHub, Streamlah i innych aplikacjach zgodnych ze Stremio — wklej URL manifestu.',
+        advancedApiKeys: 'Zaawansowane: własne klucze API (opcjonalnie)',
+        selectLangHint: 'Wybierz poniżej co najmniej 1 język napisów',
+        missingTitle: 'Brakuje wymaganych ustawień przed instalacją:',
+        missingLang: 'Krok 01 — Wybierz co najmniej 1 język napisów',
+        missingProvider: 'Krok 02 — Włącz co najmniej 1 źródło napisów',
+        goToLangs: 'Przejdź do języków (Krok 01)',
+        goToProviders: 'Przejdź do źródeł (Krok 02)',
+        requiredZero: 'Wymagane — 0'
       }
     };
 
@@ -2470,7 +2604,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         const empty = document.createElement('span');
         empty.className = 'hint';
         empty.style.color = '#fbbf24';
-        empty.textContent = 'Select at least 1 subtitle language below';
+        empty.textContent = t('selectLangHint');
         selectedChips.appendChild(empty);
       }
       selectedLangs.forEach((code) => {
@@ -2563,10 +2697,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const providerKeysDrawer = document.getElementById('providerKeysDrawer');
     if (providerKeysDrawer && (osKey.value.trim() || subdlKey.value.trim())) {
       providerKeysDrawer.open = true;
-    }
-    const providerKeysSummary = document.getElementById('providerKeysSummary');
-    if (providerKeysSummary && currentUiLang === 'pt') {
-      providerKeysSummary.textContent = 'Avançado: chaves API pessoais (opcional)';
     }
     aiMode.value = INITIAL_CONFIG.aiMode || 'fallback';
     proxySubtitles.checked = INITIAL_CONFIG.proxySubtitles !== false;
@@ -2715,25 +2845,20 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
     function getMissingRequiredItems() {
       const missing = [];
-      const isPt = currentUiLang === 'pt';
       if (selectedLangs.size === 0) {
         missing.push({
           cardId: 'langCard',
           noteId: 'langRequiredNote',
-          label: isPt
-            ? 'Passo 01 — Escolha pelo menos 1 idioma de legenda'
-            : 'Step 01 — Select at least 1 subtitle language',
-          jumpLabel: isPt ? 'Ir para idiomas (Passo 01)' : 'Go to languages (Step 01)'
+          label: t('missingLang'),
+          jumpLabel: t('goToLangs')
         });
       }
       if (!provWyzie.checked && !provOs.checked && !provSubdl.checked) {
         missing.push({
           cardId: 'providersCard',
           noteId: 'providersRequiredNote',
-          label: isPt
-            ? 'Passo 02 — Ative pelo menos 1 fonte de legendas'
-            : 'Step 02 — Enable at least 1 subtitle source',
-          jumpLabel: isPt ? 'Ir para fontes (Passo 02)' : 'Go to sources (Step 02)'
+          label: t('missingProvider'),
+          jumpLabel: t('goToProviders')
         });
       }
       return missing;
@@ -2757,14 +2882,11 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     }
 
     function showMissingRequiredUI(missing) {
-      const isPt = currentUiLang === 'pt';
       const banner = document.getElementById('installValidationError');
       if (banner) {
         banner.innerHTML = '';
         const title = document.createElement('strong');
-        title.textContent = isPt
-          ? 'Faltam opções obrigatórias para instalar:'
-          : 'Missing required settings before installing:';
+        title.textContent = t('missingTitle');
         banner.appendChild(title);
 
         const list = document.createElement('ul');
@@ -2804,7 +2926,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
       if (selectedLangs.size === 0) {
         langCountBadge.classList.add('badge-count-error');
-        langCountBadge.textContent = isPt ? 'Obrigatório — 0' : 'Required — 0';
+        langCountBadge.textContent = t('requiredZero');
       }
 
       const firstCard = document.getElementById(missing[0].cardId);
@@ -2845,29 +2967,35 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
       const installBtn = document.getElementById('installBtn');
       const webInstallBtn = document.getElementById('webInstallBtn');
+      const nuvioInstallBtn = document.getElementById('nuvioInstallBtn');
       const copyBtn = document.getElementById('copyBtn');
       if (missing.length > 0) {
         document.getElementById('manifestUrlBox').textContent = missing.map((m) => m.label).join(' • ');
         installBtn.href = '#';
         webInstallBtn.href = '#';
+        if (nuvioInstallBtn) nuvioInstallBtn.href = '#';
         installBtn.style.opacity = '0.5';
         webInstallBtn.style.opacity = '0.5';
+        if (nuvioInstallBtn) nuvioInstallBtn.style.opacity = '0.5';
         copyBtn.style.opacity = '0.5';
         return;
       }
 
       installBtn.style.opacity = '';
       webInstallBtn.style.opacity = '';
+      if (nuvioInstallBtn) nuvioInstallBtn.style.opacity = '';
       copyBtn.style.opacity = '';
       const encoded = toBase64Url(JSON.stringify(cfg));
       const origin = window.location.origin || BASE_URL;
       const manifestUrl = origin + '/' + encoded + '/manifest.json';
       const stremioUrl = manifestUrl.replace(/^https?:\\/\\//i, 'stremio://');
+      const nuvioUrl = manifestUrl.replace(/^https?:\\/\\//i, 'nuvio://');
       const webUrl = 'https://web.stremio.com/#/addons?addon=' + encodeURIComponent(manifestUrl);
 
       document.getElementById('manifestUrlBox').textContent = manifestUrl;
       installBtn.href = stremioUrl;
       webInstallBtn.href = webUrl;
+      if (nuvioInstallBtn) nuvioInstallBtn.href = nuvioUrl;
     }
 
     function revealStarCallout(headlineText) {
@@ -2887,6 +3015,11 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     document.getElementById('webInstallBtn').addEventListener('click', (e) => {
       if (!requireSelectedLanguage(e)) return;
       revealStarCallout(t('openedStremioWeb'));
+    });
+
+    document.getElementById('nuvioInstallBtn')?.addEventListener('click', (e) => {
+      if (!requireSelectedLanguage(e)) return;
+      revealStarCallout(t('openingNuvio'));
     });
 
     document.getElementById('copyBtn').addEventListener('click', async (e) => {
