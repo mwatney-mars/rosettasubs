@@ -20,7 +20,11 @@ import {
 } from './providers/fetcher';
 import { translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
-import { inspectSubtitleSanity, inspectTranslationQuality } from './subtitleQa';
+import {
+  checkFpsDriftAgainstReference,
+  inspectSubtitleSanity,
+  inspectTranslationQuality
+} from './subtitleQa';
 import { searchCache, subtitleContentCache } from './cache';
 import {
   AccessLogContext,
@@ -841,7 +845,18 @@ export function createApp(options?: {
         expectedLang: payload.l,
         isMovie: Boolean(payload.id && payload.se === undefined && payload.ep === undefined)
       });
-      metrics.recordQualityCheck('sub', sanity.ok, sanity.issues);
+      const qaIssues = [...sanity.issues];
+      if (sanity.ok && payload.id) {
+        const titleKey = `${payload.id}:${payload.se ?? ''}:${payload.ep ?? ''}`;
+        const fpsDrift = checkFpsDriftAgainstReference(titleKey, payload.l, srt);
+        if (fpsDrift.drifted) {
+          qaIssues.push('fps_drift');
+          logEvent(
+            `[SUB-FPS-DRIFT] id=${titleKey} lang=${payload.l ?? '-'} ref=${fpsDrift.referenceLang ?? '-'} ratio=${fpsDrift.ratio}`
+          );
+        }
+      }
+      metrics.recordQualityCheck('sub', sanity.ok, qaIssues);
       logEvent(
         `[SUB-OK] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} bytes=${Buffer.byteLength(srt, 'utf8')} se=${payload.se ?? '-'} ep=${payload.ep ?? '-'}`
       );

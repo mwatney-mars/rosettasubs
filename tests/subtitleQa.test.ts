@@ -1,5 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { inspectSubtitleSanity, inspectTranslationQuality } from '../src/subtitleQa';
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+  checkFpsDriftAgainstReference,
+  clearTitleTimingRefs,
+  inspectSubtitleSanity,
+  inspectTranslationQuality
+} from '../src/subtitleQa';
 
 function buildSrt(lines: string[], startOffsetSec = 1, stepSec = 2): string {
   return lines
@@ -64,5 +69,67 @@ describe('subtitleQa', () => {
     const okQa = inspectTranslationQuality(src, goodTr, 'eng', 'spa');
     expect(okQa.ok).toBe(true);
     expect(okQa.issues).toEqual([]);
+  });
+
+  describe('checkFpsDriftAgainstReference', () => {
+    beforeEach(() => {
+      clearTitleTimingRefs();
+    });
+
+    function buildTimedSrt(cueCount: number, spanSec: number): string {
+      const step = spanSec / Math.max(1, cueCount - 1);
+      return Array.from({ length: cueCount }, (_, i) => {
+        const s = 60 + i * step;
+        const e = s + 2;
+        const fmt = (sec: number) => {
+          const totalMs = Math.round(sec * 1000);
+          const h = Math.floor(totalMs / 3_600_000);
+          const m = Math.floor((totalMs % 3_600_000) / 60_000);
+          const r = Math.floor((totalMs % 60_000) / 1000);
+          const ms = totalMs % 1000;
+          return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+        };
+        return `${i + 1}\n${fmt(s)} --> ${fmt(e)}\nDialogue cue ${i}`;
+      }).join('\n\n');
+    }
+
+    it('detects 23.976 vs 25 fps drift against cached reference', () => {
+      const ref23976 = buildTimedSrt(80, 5400);
+      const drifted25 = buildTimedSrt(80, Math.round(5400 * (23.976 / 25)));
+      const matched = buildTimedSrt(80, 5408);
+
+      const first = checkFpsDriftAgainstReference('tt1234567::', 'eng', ref23976);
+      expect(first.drifted).toBe(false);
+
+      const drift = checkFpsDriftAgainstReference('tt1234567::', 'por', drifted25);
+      expect(drift.drifted).toBe(true);
+      expect(drift.referenceLang).toBe('eng');
+      expect(drift.ratio).toBeCloseTo(23.976 / 25, 3);
+
+      const ok = checkFpsDriftAgainstReference('tt1234567::', 'spa', matched);
+      expect(ok.drifted).toBe(false);
+    });
+
+    it('ignores cut differences with large cue count mismatch', () => {
+      const ref = buildTimedSrt(100, 5400);
+      const shortCut = buildTimedSrt(60, Math.round(5400 * (23.976 / 25)));
+      checkFpsDriftAgainstReference('tt7654321::', 'eng', ref);
+      const res = checkFpsDriftAgainstReference('tt7654321::', 'por', shortCut);
+      expect(res.drifted).toBe(false);
+      expect(res.ratio).toBeNull();
+    });
+
+    it('upgrades non-English reference when English subtitle arrives', () => {
+      const nonEng = buildTimedSrt(80, 5400);
+      const eng = buildTimedSrt(80, 5400 * (23.976 / 25));
+      checkFpsDriftAgainstReference('tt9999999::', 'por', nonEng);
+      const engCheck = checkFpsDriftAgainstReference('tt9999999::', 'eng', eng);
+      expect(engCheck.drifted).toBe(true);
+      expect(engCheck.referenceLang).toBe('por');
+
+      const followUp = checkFpsDriftAgainstReference('tt9999999::', 'spa', eng);
+      expect(followUp.drifted).toBe(false);
+      expect(followUp.referenceLang).toBe('eng');
+    });
   });
 });
