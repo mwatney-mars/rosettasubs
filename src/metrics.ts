@@ -265,6 +265,15 @@ export function getSearchLatencyExperimentArm(
   return bucket < treatmentPercent ? 'budget' : 'control';
 }
 
+export interface QualityQaBucket {
+  checked: number;
+  passed: number;
+  failed: number;
+  issues: Record<string, number>;
+}
+
+export type QualityQaKind = 'sub' | 'translate';
+
 interface PersistedMetrics {
   startedAt: number;
   totalRequests: number;
@@ -286,6 +295,7 @@ interface PersistedMetrics {
   topLanguages: Array<[string, number]>;
   playedLanguages?: Array<[string, number]>;
   languageCoverage?: Array<[string, LanguageCoverageStat]>;
+  qualityQa?: Record<QualityQaKind, QualityQaBucket>;
   topMedia: Array<[string, { imdbId: string; type: string; count: number; lastSeen: number }]>;
   recentEvents?: RecentRequestEvent[];
   recentErrors?: RecentRequestEvent[];
@@ -577,6 +587,10 @@ export class MetricsCollector {
   private topLanguages = new Map<string, number>();
   private playedLanguages = new Map<string, number>();
   private languageCoverage = new Map<string, LanguageCoverageStat>();
+  private qualityQa: Record<QualityQaKind, QualityQaBucket> = {
+    sub: { checked: 0, passed: 0, failed: 0, issues: {} },
+    translate: { checked: 0, passed: 0, failed: 0, issues: {} }
+  };
   private topMedia = new Map<
     string,
     { imdbId: string; type: string; count: number; lastSeen: number }
@@ -733,6 +747,19 @@ export class MetricsCollector {
           )
         );
       }
+      if (data.qualityQa) {
+        for (const kind of ['sub', 'translate'] as const) {
+          const entry = data.qualityQa[kind];
+          if (entry && typeof entry === 'object') {
+            this.qualityQa[kind] = {
+              checked: entry.checked || 0,
+              passed: entry.passed || 0,
+              failed: entry.failed || 0,
+              issues: entry.issues && typeof entry.issues === 'object' ? { ...entry.issues } : {}
+            };
+          }
+        }
+      }
       if (Array.isArray(data.topMedia)) {
         const validMedia = data.topMedia.filter(
           (
@@ -822,6 +849,7 @@ export class MetricsCollector {
         topLanguages: Array.from(this.topLanguages.entries()),
         playedLanguages: Array.from(this.playedLanguages.entries()),
         languageCoverage: Array.from(this.languageCoverage.entries()),
+        qualityQa: this.qualityQa,
         topMedia: sortedMedia,
         recentEvents: this.recentEvents.slice(0, 120),
         recentErrors: this.recentErrors.slice(0, 200),
@@ -1127,6 +1155,18 @@ export class MetricsCollector {
     if (providerCount === 0) entry.providerEmpty++;
     if (aiOffered) entry.aiOffered++;
     this.languageCoverage.set(clean, entry);
+    this.dirty = true;
+  }
+
+  public recordQualityCheck(kind: QualityQaKind, ok: boolean, issues: string[]): void {
+    const bucket = this.qualityQa[kind];
+    if (!bucket) return;
+    bucket.checked++;
+    if (ok) bucket.passed++;
+    else bucket.failed++;
+    for (const issue of issues) {
+      bucket.issues[issue] = (bucket.issues[issue] || 0) + 1;
+    }
     this.dirty = true;
   }
 
@@ -1784,6 +1824,20 @@ export class MetricsCollector {
       `rosettasubs_sync_feedback_active_adjustments ${sf.activeAdjustments}`
     );
     lines.push(
+      '# HELP rosettasubs_subtitle_qa_total Subtitle and translation QA checks by kind and result.',
+      '# TYPE rosettasubs_subtitle_qa_total counter',
+      '# HELP rosettasubs_subtitle_qa_issues_total Detected subtitle QA issues by kind and issue.',
+      '# TYPE rosettasubs_subtitle_qa_issues_total counter'
+    );
+    for (const kind of ['sub', 'translate'] as const) {
+      const qa = this.qualityQa[kind];
+      lines.push(`rosettasubs_subtitle_qa_total{kind="${kind}",result="pass"} ${qa.passed}`);
+      lines.push(`rosettasubs_subtitle_qa_total{kind="${kind}",result="fail"} ${qa.failed}`);
+      for (const [issue, count] of Object.entries(qa.issues)) {
+        lines.push(`rosettasubs_subtitle_qa_issues_total{kind="${kind}",issue="${esc(issue)}"} ${count}`);
+      }
+    }
+    lines.push(
       '# HELP rosettasubs_users_by_country Unique active users by country code (top 15 plus OTHER rollup).',
       '# TYPE rosettasubs_users_by_country gauge'
     );
@@ -1923,6 +1977,7 @@ export class MetricsCollector {
       latencyDistributions: this.getLatencyDistributions(),
       wyzieQuota: getWyzieQuotaSnapshot(),
       syncFeedback: syncFeedback.snapshot(),
+      qualityQa: this.qualityQa,
       starClicks: {
         total:
           this.starClicksBySource.pre +

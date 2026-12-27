@@ -20,6 +20,7 @@ import {
 } from './providers/fetcher';
 import { translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
+import { inspectSubtitleSanity, inspectTranslationQuality } from './subtitleQa';
 import { searchCache, subtitleContentCache } from './cache';
 import {
   AccessLogContext,
@@ -447,7 +448,20 @@ export function createApp(options?: {
           });
 
           if (translatedSrt.trim()) {
-            subtitleContentCache.set(sharedKey, translatedSrt);
+            const qa = inspectTranslationQuality(
+              sourceSrt,
+              translatedSrt,
+              payload.fromLang,
+              payload.toLang
+            );
+            metrics.recordQualityCheck('translate', qa.ok, qa.issues);
+            if (qa.ok) {
+              subtitleContentCache.set(sharedKey, translatedSrt);
+            } else {
+              logEvent(
+                `[TRANSLATE-QA-SKIP] ${payload.fromLang}->${payload.toLang} issues=${qa.issues.join(',')} unchanged=${qa.unchangedRatio}`
+              );
+            }
           }
           return translatedSrt;
         })();
@@ -823,6 +837,11 @@ export function createApp(options?: {
     });
     try {
       const srt = await fetchAndNormalizeSubtitle(payload);
+      const sanity = inspectSubtitleSanity(srt, {
+        expectedLang: payload.l,
+        isMovie: Boolean(payload.id && payload.se === undefined && payload.ep === undefined)
+      });
+      metrics.recordQualityCheck('sub', sanity.ok, sanity.issues);
       logEvent(
         `[SUB-OK] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} bytes=${Buffer.byteLength(srt, 'utf8')} se=${payload.se ?? '-'} ep=${payload.ep ?? '-'}`
       );
