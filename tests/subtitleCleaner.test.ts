@@ -159,4 +159,31 @@ describe('cleanSubtitleAdsAndCredits', () => {
     expect(rawRes.status).toBe(200);
     expect(rawRes.text).toMatch(/Advertise your product/i);
   });
+
+  it('strips multilingual OpenSubtitles VIP ads, insubs.com, and Resync 720p credits', () => {
+    const lines = [
+      'Anuncie seu produto ou marca aqui',
+      'Contribua tornando-se um usuário VIP e remova todos os anúncios',
+      'www.insubs.com',
+      'Resync 720p: deathmetal',
+      'Anuncia tu producto o marca aquí',
+      'Annoncez votre produit ou marque ici',
+      'Werbe dein Produkt oder deine Marke hier',
+      'أعلن عن منتجك أو علامتك التجارية هنا',
+      'Рекламируйте ваш продукт или бренд здесь',
+      'Tradução: arthurjpb',
+      'www.SUBTITULOS.es',
+      '-=www.ydy.com/bbs=-',
+      'https://subtitrari-noi.ro/',
+      'Resync for WEB-DL by lost0ne',
+      '\u202bترجمة "علي بدر"\u202c',
+      'sincronización y corrección mediante f1nc0 resincronización por Metal Warrior | addic7ed.com'
+    ];
+    for (const line of lines) {
+      const srt = `1\n00:00:01,000 --> 00:00:04,000\n${line}\n\n2\n00:00:05,000 --> 00:00:08,000\nReal dialogue kept`;
+      const cleaned = cleanSubtitleAdsAndCredits(srt);
+      expect(cleaned).not.toContain(line);
+      expect(cleaned).toContain('Real dialogue kept');
+    }
+  });
 });
