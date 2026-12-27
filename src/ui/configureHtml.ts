@@ -1571,7 +1571,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Step 02 — Enable at least 1 subtitle source',
         goToLangs: 'Go to languages (Step 01)',
         goToProviders: 'Go to sources (Step 02)',
-        requiredZero: 'Required — 0',
+        requiredZero: 'Required (min. 1)',
         cleanAdsTitle: 'Remove ads & credits',
         cleanAdsSub: 'Strips subtitle site ads, social promos, and translation-team credits'
       },
@@ -1658,7 +1658,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Paso 02 — Activa al menos 1 fuente de subtítulos',
         goToLangs: 'Ir a idiomas (Paso 01)',
         goToProviders: 'Ir a fuentes (Paso 02)',
-        requiredZero: 'Obligatorio — 0',
+        requiredZero: 'Obligatorio (mín. 1)',
         cleanAdsTitle: 'Eliminar anuncios y créditos',
         cleanAdsSub: 'Quita anuncios de sitios, promos sociales y créditos de equipos de traducción'
       },
@@ -1745,7 +1745,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Passo 02 — Ative pelo menos 1 fonte de legendas',
         goToLangs: 'Ir para idiomas (Passo 01)',
         goToProviders: 'Ir para fontes (Passo 02)',
-        requiredZero: 'Obrigatório — 0',
+        requiredZero: 'Obrigatório (mín. 1)',
         cleanAdsTitle: 'Remover anúncios e créditos',
         cleanAdsSub: 'Remove propagandas de sites, promos sociais e créditos de equipes de tradução'
       },
@@ -1832,7 +1832,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Étape 02 — Activez au moins 1 source de sous-titres',
         goToLangs: 'Aller aux langues (Étape 01)',
         goToProviders: 'Aller aux sources (Étape 02)',
-        requiredZero: 'Obligatoire — 0',
+        requiredZero: 'Obligatoire (min. 1)',
         cleanAdsTitle: 'Supprimer pubs et crédits',
         cleanAdsSub: 'Retire les pubs de sites, promos sociales et crédits des équipes de traduction'
       },
@@ -1919,7 +1919,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Schritt 02 — Mindestens 1 Untertitelquelle aktivieren',
         goToLangs: 'Zu den Sprachen (Schritt 01)',
         goToProviders: 'Zu den Quellen (Schritt 02)',
-        requiredZero: 'Erforderlich — 0',
+        requiredZero: 'Erforderlich (mind. 1)',
         cleanAdsTitle: 'Werbung & Credits entfernen',
         cleanAdsSub: 'Entfernt Seitenwerbung, Social-Promos und Credits von Übersetzungsteams'
       },
@@ -2006,7 +2006,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Passaggio 02 — Attiva almeno 1 fonte di sottotitoli',
         goToLangs: 'Vai alle lingue (Passaggio 01)',
         goToProviders: 'Vai alle fonti (Passaggio 02)',
-        requiredZero: 'Obbligatorio — 0',
+        requiredZero: 'Obbligatorio (min. 1)',
         cleanAdsTitle: 'Rimuovi pubblicità e crediti',
         cleanAdsSub: 'Elimina annunci dei siti, promo social e crediti dei team di traduzione'
       },
@@ -2093,7 +2093,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Pasul 02 — Activează cel puțin 1 sursă de subtitrări',
         goToLangs: 'Mergi la limbi (Pasul 01)',
         goToProviders: 'Mergi la surse (Pasul 02)',
-        requiredZero: 'Obligatoriu — 0',
+        requiredZero: 'Obligatoriu (min. 1)',
         cleanAdsTitle: 'Elimină reclame și credite',
         cleanAdsSub: 'Elimină reclamele site-urilor, promoțiile sociale și creditele echipelor de traducere'
       },
@@ -2180,7 +2180,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Adım 02 — En az 1 altyazı kaynağı etkinleştirin',
         goToLangs: 'Dillere git (Adım 01)',
         goToProviders: 'Kaynaklara git (Adım 02)',
-        requiredZero: 'Zorunlu — 0',
+        requiredZero: 'Zorunlu (en az 1)',
         cleanAdsTitle: 'Reklam ve jenerikleri temizle',
         cleanAdsSub: 'Site reklamlarını, sosyal tanıtımları ve çeviri ekibi kredilerini kaldırır'
       },
@@ -2267,7 +2267,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Шаг 02 — Включите хотя бы 1 источник субтитров',
         goToLangs: 'К выбору языков (Шаг 01)',
         goToProviders: 'К источникам (Шаг 02)',
-        requiredZero: 'Обязательно — 0',
+        requiredZero: 'Обязательно (мин. 1)',
         cleanAdsTitle: 'Удалять рекламу и титры команд',
         cleanAdsSub: 'Убирает рекламу сайтов, промо в соцсетях и титры переводчиков'
       },
@@ -2354,7 +2354,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'الخطوة 02 — فعّل مصدر ترجمة واحد على الأقل',
         goToLangs: 'الانتقال إلى اللغات (الخطوة 01)',
         goToProviders: 'الانتقال إلى المصادر (الخطوة 02)',
-        requiredZero: 'مطلوب — 0',
+        requiredZero: 'مطلوب (1 على الأقل)',
         cleanAdsTitle: 'إزالة الإعلانات والاعتمادات',
         cleanAdsSub: 'يزيل إعلانات المواقع وترويجات التواصل واعتمادات فرق الترجمة'
       },
@@ -2441,7 +2441,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Langkah 02 — Aktifkan minimal 1 sumber subtitle',
         goToLangs: 'Ke pilihan bahasa (Langkah 01)',
         goToProviders: 'Ke sumber (Langkah 02)',
-        requiredZero: 'Wajib — 0',
+        requiredZero: 'Wajib (min. 1)',
         cleanAdsTitle: 'Hapus iklan & kredit',
         cleanAdsSub: 'Menghapus iklan situs, promo sosial, dan kredit tim penerjemah'
       },
@@ -2528,7 +2528,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Krok 02 — Włącz co najmniej 1 źródło napisów',
         goToLangs: 'Przejdź do języków (Krok 01)',
         goToProviders: 'Przejdź do źródeł (Krok 02)',
-        requiredZero: 'Wymagane — 0',
+        requiredZero: 'Wymagane (min. 1)',
         cleanAdsTitle: 'Usuwaj reklamy i napisy ekip',
         cleanAdsSub: 'Usuwa reklamy stron, promocje w sieciach i napisy zespołów tłumaczy'
       }
@@ -2633,11 +2633,14 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     function renderChips() {
       selectedChips.innerHTML = '';
       if (selectedLangs.size === 0) {
-        const empty = document.createElement('span');
-        empty.className = 'hint';
-        empty.style.color = '#fbbf24';
-        empty.textContent = t('selectLangHint');
-        selectedChips.appendChild(empty);
+        const noteVisible = document.getElementById('langRequiredNote')?.classList.contains('visible');
+        if (!noteVisible) {
+          const empty = document.createElement('span');
+          empty.className = 'hint';
+          empty.style.color = '#fbbf24';
+          empty.textContent = t('selectLangHint');
+          selectedChips.appendChild(empty);
+        }
       }
       selectedLangs.forEach((code) => {
         const entry = langByCode.get(code);
@@ -2950,6 +2953,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       if (selectedLangs.size === 0) {
         langCountBadge.classList.add('badge-count-error');
         langCountBadge.textContent = t('requiredZero');
+        renderChips();
       }
 
       const firstCard = document.getElementById(missing[0].cardId);
