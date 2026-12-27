@@ -2,7 +2,7 @@
   "title": "RosettaSubs Observability",
   "uid": "rosettasubs",
   "schemaVersion": 39,
-  "version": 32,
+  "version": 33,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -2189,13 +2189,146 @@
       "description": "Render redirects, offloaded bytes, egress, and star clicks."
     },
     {
+      "id": 116,
+      "type": "timeseries",
+      "title": "Download Conversion (%) Over Time",
+      "description": "Share of active users who actually downloaded a subtitle (/sub, /translate, or /dual) across 24h, 7d, and total rolling windows.",
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rosettasubs_downloader_conversion_percent{window=\"24h\"}",
+          "legendFormat": "24h",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "rosettasubs_downloader_conversion_percent{window=\"7d\"}",
+          "legendFormat": "7d",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "rosettasubs_downloader_conversion_percent{window=\"total\"}",
+          "legendFormat": "total",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 117,
+      "type": "timeseries",
+      "title": "Downloaders vs Search-Only (24h)",
+      "description": "Unique users who downloaded subtitles vs users who only searched (/subtitles) in the rolling 24h window.",
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rosettasubs_unique_downloaders{window=\"24h\"}",
+          "legendFormat": "Downloaders (24h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "rosettasubs_search_only_users{window=\"24h\"}",
+          "legendFormat": "Search-only (24h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 103,
       "type": "row",
       "title": "Audience, Providers & Languages",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 55,
         "w": 24,
         "h": 1
       },
@@ -2207,7 +2340,7 @@
       "title": "Subtitle Providers",
       "gridPos": {
         "x": 0,
-        "y": 49,
+        "y": 56,
         "w": 8,
         "h": 5
       },
@@ -2257,7 +2390,7 @@
       "title": "Provider Errors",
       "gridPos": {
         "x": 8,
-        "y": 49,
+        "y": 56,
         "w": 8,
         "h": 5
       },
@@ -2324,7 +2457,7 @@
       "title": "Status Classes",
       "gridPos": {
         "x": 16,
-        "y": 49,
+        "y": 56,
         "w": 8,
         "h": 5
       },
@@ -2419,7 +2552,7 @@
       "title": "Top Countries",
       "gridPos": {
         "x": 0,
-        "y": 54,
+        "y": 61,
         "w": 6,
         "h": 7
       },
@@ -2474,7 +2607,7 @@
       "title": "Searched Languages",
       "gridPos": {
         "x": 6,
-        "y": 54,
+        "y": 61,
         "w": 6,
         "h": 7
       },
@@ -2529,7 +2662,7 @@
       "title": "Served Languages",
       "gridPos": {
         "x": 12,
-        "y": 54,
+        "y": 61,
         "w": 6,
         "h": 7
       },
@@ -2589,7 +2722,7 @@
       "title": "Empty Rate (%)",
       "gridPos": {
         "x": 18,
-        "y": 54,
+        "y": 61,
         "w": 6,
         "h": 7
       },
@@ -2665,7 +2798,7 @@
       "title": "Top 15 Media (IMDb)",
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 68,
         "w": 24,
         "h": 8
       },
@@ -2757,7 +2890,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 69,
+        "y": 76,
         "w": 24,
         "h": 1
       },
@@ -2769,7 +2902,7 @@
       "title": "Translations / min",
       "gridPos": {
         "x": 0,
-        "y": 70,
+        "y": 77,
         "w": 8,
         "h": 7
       },
@@ -2817,7 +2950,7 @@
       "title": "User vs Prewarm (/min)",
       "gridPos": {
         "x": 8,
-        "y": 70,
+        "y": 77,
         "w": 8,
         "h": 7
       },
@@ -2868,7 +3001,7 @@
       "title": "AI Calls & Errors (/min)",
       "gridPos": {
         "x": 16,
-        "y": 70,
+        "y": 77,
         "w": 8,
         "h": 7
       },
@@ -2928,7 +3061,7 @@
       "title": "AI Tokens",
       "gridPos": {
         "x": 0,
-        "y": 77,
+        "y": 84,
         "w": 8,
         "h": 4
       },
@@ -2984,7 +3117,7 @@
       "title": "Wyzie Remaining",
       "gridPos": {
         "x": 8,
-        "y": 77,
+        "y": 84,
         "w": 4,
         "h": 4
       },
@@ -3053,7 +3186,7 @@
       "title": "Wyzie Key #1",
       "gridPos": {
         "x": 12,
-        "y": 77,
+        "y": 84,
         "w": 4,
         "h": 4
       },
@@ -3119,7 +3252,7 @@
       "title": "Wyzie Key #2",
       "gridPos": {
         "x": 16,
-        "y": 77,
+        "y": 84,
         "w": 4,
         "h": 4
       },
@@ -3189,7 +3322,7 @@
       "title": "Wyzie Burn",
       "gridPos": {
         "x": 20,
-        "y": 77,
+        "y": 84,
         "w": 4,
         "h": 4
       },
@@ -3302,7 +3435,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 81,
+        "y": 88,
         "w": 24,
         "h": 1
       },
@@ -3314,7 +3447,7 @@
       "title": "Disk Breakdown",
       "gridPos": {
         "x": 0,
-        "y": 82,
+        "y": 89,
         "w": 10,
         "h": 4
       },
@@ -3462,7 +3595,7 @@
       "title": "RAM Cache & Heap",
       "gridPos": {
         "x": 10,
-        "y": 82,
+        "y": 89,
         "w": 7,
         "h": 4
       },
@@ -3604,7 +3737,7 @@
       "title": "Cache Lookups",
       "gridPos": {
         "x": 17,
-        "y": 82,
+        "y": 89,
         "w": 7,
         "h": 4
       },
@@ -3723,7 +3856,7 @@
       "title": "Cache Disk Total",
       "gridPos": {
         "x": 0,
-        "y": 86,
+        "y": 93,
         "w": 12,
         "h": 4
       },
@@ -3807,7 +3940,7 @@
       "title": "Uptime & Memory",
       "gridPos": {
         "x": 12,
-        "y": 86,
+        "y": 93,
         "w": 12,
         "h": 4
       },
@@ -3923,7 +4056,7 @@
       "title": "Cache Hit % Over Time",
       "gridPos": {
         "x": 0,
-        "y": 90,
+        "y": 97,
         "w": 8,
         "h": 7
       },
@@ -4013,7 +4146,7 @@
       "title": "Disk Size Over Time",
       "gridPos": {
         "x": 8,
-        "y": 90,
+        "y": 97,
         "w": 8,
         "h": 7
       },
@@ -4118,7 +4251,7 @@
       "title": "Hits vs Misses (/min)",
       "gridPos": {
         "x": 16,
-        "y": 90,
+        "y": 97,
         "w": 8,
         "h": 7
       },
@@ -4263,7 +4396,7 @@
       "title": "Cache Files & RAM Entries",
       "gridPos": {
         "x": 0,
-        "y": 97,
+        "y": 104,
         "w": 24,
         "h": 6
       },
@@ -4425,7 +4558,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 103,
+        "y": 110,
         "w": 24,
         "h": 1
       },
@@ -4438,7 +4571,7 @@
       "description": "Percentage of /sub fetches passing hard sanity checks (empty, broken_timestamps, wrong_script). Warnings (truncated, fps_drift) stay non-blocking.",
       "gridPos": {
         "x": 0,
-        "y": 104,
+        "y": 111,
         "w": 6,
         "h": 4
       },
@@ -4504,7 +4637,7 @@
       "description": "Percentage of translations passing QA gate (empty, cue_count_mismatch, mostly_untranslated, wrong_script). Failures skip writing to shared cache.",
       "gridPos": {
         "x": 6,
-        "y": 104,
+        "y": 111,
         "w": 6,
         "h": 4
       },
@@ -4570,7 +4703,7 @@
       "description": "Total subtitle and translation QA issues recorded (includes warnings like truncated and fps_drift).",
       "gridPos": {
         "x": 12,
-        "y": 104,
+        "y": 111,
         "w": 6,
         "h": 4
       },
@@ -4636,7 +4769,7 @@
       "description": "Total subtitle switch events (2s-15m window) and active promoted/demoted adjustments (>=2 distinct users).",
       "gridPos": {
         "x": 18,
-        "y": 104,
+        "y": 111,
         "w": 6,
         "h": 4
       },
@@ -4695,7 +4828,7 @@
       "description": "Subtitle and translation QA check rates split by pass/fail.",
       "gridPos": {
         "x": 0,
-        "y": 108,
+        "y": 115,
         "w": 8,
         "h": 7
       },
@@ -4775,7 +4908,7 @@
       "description": "Rate of detected QA issues (empty, broken_timestamps, truncated, wrong_script, fps_drift, cue_count_mismatch, mostly_untranslated). Appears once any issue fires.",
       "gridPos": {
         "x": 8,
-        "y": 108,
+        "y": 115,
         "w": 8,
         "h": 7
       },
@@ -4828,7 +4961,7 @@
       "description": "Cumulative switch detections, tracked contexts, promoted/demoted subtitles, and active score adjustments.",
       "gridPos": {
         "x": 16,
-        "y": 108,
+        "y": 115,
         "w": 8,
         "h": 7
       },
@@ -4917,7 +5050,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 115,
+        "y": 122,
         "w": 24,
         "h": 1
       },
@@ -4929,7 +5062,7 @@
       "title": "Route Requests, Egress & Latency",
       "gridPos": {
         "x": 0,
-        "y": 116,
+        "y": 123,
         "w": 24,
         "h": 8
       },
@@ -5187,7 +5320,7 @@
       "title": "App Events & Errors (Loki)",
       "gridPos": {
         "x": 0,
-        "y": 124,
+        "y": 131,
         "w": 24,
         "h": 9
       },
