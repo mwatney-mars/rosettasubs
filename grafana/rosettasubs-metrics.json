@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Overview",
   "uid": "rosettasubs",
   "schemaVersion": 39,
-  "version": 36,
+  "version": 37,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -1038,7 +1038,16 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": 0
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794F2",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       }
