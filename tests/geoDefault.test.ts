@@ -76,6 +76,9 @@ describe('geo-default languages and intentional /configure selection', () => {
     expect(freshRes.text).toContain('0 selected');
     expect(freshRes.text).toContain('hasEncodedUrlToken && Array.isArray(INITIAL_CONFIG.languages)');
     expect(freshRes.text).not.toContain('detectBrowserSubLangs()');
+    expect(freshRes.text).toContain('id="installValidationError"');
+    expect(freshRes.text).toContain('id="langRequiredNote"');
+    expect(freshRes.text).toContain('id="providersRequiredNote"');
 
     const freshScript = freshRes.text.match(/<script>([\s\S]*?)<\/script>/);
     expect(freshScript).not.toBeNull();

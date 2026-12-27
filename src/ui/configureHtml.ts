@@ -1005,6 +1005,84 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       transition: border-color 120ms var(--ease), color 120ms var(--ease);
     }
 
+    .card-error {
+      border-color: rgba(248, 113, 113, 0.8);
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
+      animation: requiredPulse 360ms var(--ease);
+    }
+
+    @keyframes requiredPulse {
+      0% { transform: translateX(0); }
+      25% { transform: translateX(-4px); }
+      55% { transform: translateX(4px); }
+      100% { transform: translateX(0); }
+    }
+
+    .validation-banner {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 12px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(248, 113, 113, 0.55);
+      color: #fecaca;
+      font-size: 13px;
+      line-height: 19px;
+    }
+
+    .validation-banner.visible {
+      display: flex;
+    }
+
+    .validation-banner strong {
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .validation-banner ul {
+      margin: 0;
+      padding-left: 18px;
+    }
+
+    .validation-jump {
+      align-self: flex-start;
+      background: none;
+      border: none;
+      padding: 0;
+      color: #fca5a5;
+      font: inherit;
+      font-weight: 500;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+
+    .step-required-note {
+      display: none;
+      margin: 0 0 12px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      color: #fecaca;
+      font-size: 13px;
+      line-height: 18px;
+      font-weight: 500;
+    }
+
+    .step-required-note.visible {
+      display: block;
+    }
+
+    .badge-count-error {
+      background: rgba(239, 68, 68, 0.25);
+      border: 1px solid rgba(248, 113, 113, 0.5);
+      color: #fecaca;
+      border-radius: 6px;
+      padding: 2px 8px;
+    }
+
     .coffee-btn:hover {
       border-color: var(--hairline-strong);
       color: var(--text);
@@ -1182,7 +1260,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     <div class="workspace">
       <div class="steps-col">
         <!-- STEP 1: LANGUAGES -->
-        <div class="card">
+        <div id="langCard" class="card">
           <div class="card-header">
             <div>
               <h2 class="step-title"><span class="step-num">01</span> <span data-i18n="step1Title">Subtitle languages</span></h2>
@@ -1191,18 +1269,21 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
             <span id="langCountBadge" class="badge-count">0 selected</span>
           </div>
 
+          <p id="langRequiredNote" class="step-required-note" role="alert">Required: pick at least 1 subtitle language before installing.</p>
           <div id="selectedChips" class="selected-chips"></div>
           <div id="langGrid" class="lang-grid"></div>
         </div>
 
         <!-- STEP 2: PROVIDERS -->
-        <div class="card">
+        <div id="providersCard" class="card">
           <div class="card-header">
             <div>
               <h2 class="step-title"><span class="step-num">02</span> <span data-i18n="step2Title">Subtitle sources</span></h2>
               <p class="hint" data-i18n="step2Hint">Queried in parallel and ranked by video hash and release group</p>
             </div>
           </div>
+
+          <p id="providersRequiredNote" class="step-required-note" role="alert">Required: enable at least 1 subtitle source before installing.</p>
 
           <div class="provider-stack">
             <div id="cardWyzie" class="provider-card">
@@ -1333,6 +1414,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
         <div id="summaryBar" class="summary-bar"></div>
         <div id="manifestUrlBox" class="url-box"></div>
+
+        <div id="installValidationError" class="validation-banner" role="alert" aria-live="assertive"></div>
 
         <div class="actions">
           <a id="installBtn" class="btn btn-primary" href="#">
@@ -2612,12 +2695,112 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         dualSummary;
     }
 
+    function getMissingRequiredItems() {
+      const missing = [];
+      const isPt = currentUiLang === 'pt';
+      if (selectedLangs.size === 0) {
+        missing.push({
+          cardId: 'langCard',
+          noteId: 'langRequiredNote',
+          label: isPt
+            ? 'Passo 01 — Escolha pelo menos 1 idioma de legenda'
+            : 'Step 01 — Select at least 1 subtitle language',
+          jumpLabel: isPt ? 'Ir para idiomas (Passo 01)' : 'Go to languages (Step 01)'
+        });
+      }
+      if (!provWyzie.checked && !provOs.checked && !provSubdl.checked) {
+        missing.push({
+          cardId: 'providersCard',
+          noteId: 'providersRequiredNote',
+          label: isPt
+            ? 'Passo 02 — Ative pelo menos 1 fonte de legendas'
+            : 'Step 02 — Enable at least 1 subtitle source',
+          jumpLabel: isPt ? 'Ir para fontes (Passo 02)' : 'Go to sources (Step 02)'
+        });
+      }
+      return missing;
+    }
+
+    function clearValidationUI() {
+      const banner = document.getElementById('installValidationError');
+      if (banner) {
+        banner.classList.remove('visible');
+        banner.innerHTML = '';
+      }
+      ['langCard', 'providersCard'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove('card-error');
+      });
+      ['langRequiredNote', 'providersRequiredNote'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove('visible');
+      });
+      langCountBadge.classList.remove('badge-count-error');
+    }
+
+    function showMissingRequiredUI(missing) {
+      const isPt = currentUiLang === 'pt';
+      const banner = document.getElementById('installValidationError');
+      if (banner) {
+        banner.innerHTML = '';
+        const title = document.createElement('strong');
+        title.textContent = isPt
+          ? 'Faltam opções obrigatórias para instalar:'
+          : 'Missing required settings before installing:';
+        banner.appendChild(title);
+
+        const list = document.createElement('ul');
+        missing.forEach((item) => {
+          const li = document.createElement('li');
+          li.textContent = item.label;
+          list.appendChild(li);
+        });
+        banner.appendChild(list);
+
+        const first = missing[0];
+        const jumpBtn = document.createElement('button');
+        jumpBtn.type = 'button';
+        jumpBtn.className = 'validation-jump';
+        jumpBtn.textContent = first.jumpLabel;
+        jumpBtn.addEventListener('click', () => {
+          const targetCard = document.getElementById(first.cardId);
+          if (targetCard) targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        banner.appendChild(jumpBtn);
+        banner.classList.add('visible');
+      }
+
+      missing.forEach((item) => {
+        const card = document.getElementById(item.cardId);
+        if (card) {
+          card.classList.remove('card-error');
+          void card.offsetWidth;
+          card.classList.add('card-error');
+        }
+        const note = document.getElementById(item.noteId);
+        if (note) {
+          note.textContent = item.label;
+          note.classList.add('visible');
+        }
+      });
+
+      if (selectedLangs.size === 0) {
+        langCountBadge.classList.add('badge-count-error');
+        langCountBadge.textContent = isPt ? 'Obrigatório — 0' : 'Required — 0';
+      }
+
+      const firstCard = document.getElementById(missing[0].cardId);
+      if (firstCard) firstCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
     function requireSelectedLanguage(e) {
-      if (selectedLangs.size > 0) return true;
+      const missing = getMissingRequiredItems();
+      if (missing.length === 0) {
+        clearValidationUI();
+        return true;
+      }
       if (e && e.preventDefault) e.preventDefault();
-      langCountBadge.style.background = 'rgba(239, 68, 68, 0.25)';
-      langCountBadge.style.color = '#fca5a5';
-      langGrid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      showMissingRequiredUI(missing);
       return false;
     }
 
@@ -2626,16 +2809,27 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       const cfg = buildCurrentConfig();
       syncVisualStates(cfg);
 
-      const hasLang = selectedLangs.size > 0;
-      if (hasLang) {
-        langCountBadge.style.background = '';
-        langCountBadge.style.color = '';
+      const missing = getMissingRequiredItems();
+      if (missing.length === 0) {
+        clearValidationUI();
+      } else {
+        // Keep active field errors cleared individually when user fixes one item
+        if (selectedLangs.size > 0) {
+          document.getElementById('langCard')?.classList.remove('card-error');
+          document.getElementById('langRequiredNote')?.classList.remove('visible');
+          langCountBadge.classList.remove('badge-count-error');
+        }
+        if (provWyzie.checked || provOs.checked || provSubdl.checked) {
+          document.getElementById('providersCard')?.classList.remove('card-error');
+          document.getElementById('providersRequiredNote')?.classList.remove('visible');
+        }
       }
+
       const installBtn = document.getElementById('installBtn');
       const webInstallBtn = document.getElementById('webInstallBtn');
       const copyBtn = document.getElementById('copyBtn');
-      if (!hasLang) {
-        document.getElementById('manifestUrlBox').textContent = 'Select at least 1 subtitle language above to generate your install link';
+      if (missing.length > 0) {
+        document.getElementById('manifestUrlBox').textContent = missing.map((m) => m.label).join(' • ');
         installBtn.href = '#';
         webInstallBtn.href = '#';
         installBtn.style.opacity = '0.5';
