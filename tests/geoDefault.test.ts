@@ -87,5 +87,90 @@ describe('geo-default languages and intentional /configure selection', () => {
     const freshScript = freshRes.text.match(/<script>([\s\S]*?)<\/script>/);
     expect(freshScript).not.toBeNull();
     expect(() => new vm.Script(freshScript![1])).not.toThrow();
+    expect(freshScript![1]).not.toContain('browserSubLangs');
+
+    // Execute inline script against a lightweight fake DOM to catch runtime ReferenceErrors
+    const makeEl = (tag = 'div') => {
+      const listeners = new Map<string, Array<(e?: unknown) => void>>();
+      const classes = new Set<string>();
+      const attrs = new Map<string, string>();
+      const el: Record<string, unknown> = {
+        tagName: tag.toUpperCase(),
+        value: '',
+        checked: false,
+        type: 'text',
+        href: '#',
+        textContent: '',
+        innerHTML: '',
+        dataset: {} as Record<string, string>,
+        style: {} as Record<string, string>,
+        open: false,
+        classList: {
+          add: (c: string) => classes.add(c),
+          remove: (c: string) => classes.delete(c),
+          toggle: (c: string, force?: boolean) => {
+            if (force === undefined) classes.has(c) ? classes.delete(c) : classes.add(c);
+            else if (force) classes.add(c);
+            else classes.delete(c);
+          },
+          contains: (c: string) => classes.has(c)
+        },
+        setAttribute: (k: string, v: string) => attrs.set(k, v),
+        getAttribute: (k: string) => attrs.get(k) ?? null,
+        appendChild: () => {},
+        addEventListener: (ev: string, fn: (e?: unknown) => void) => {
+          const arr = listeners.get(ev) || [];
+          arr.push(fn);
+          listeners.set(ev, arr);
+        },
+        dispatchEvent: (ev: string) => {
+          (listeners.get(ev) || []).forEach((fn) => fn({ preventDefault: () => {} }));
+        },
+        scrollIntoView: () => {},
+        offsetWidth: 0
+      };
+      return el;
+    };
+
+    const elements = new Map<string, ReturnType<typeof makeEl>>();
+    const getEl = (id: string) => {
+      if (!elements.has(id)) elements.set(id, makeEl());
+      return elements.get(id)!;
+    };
+    const i18nNode = makeEl('span');
+    i18nNode.setAttribute('data-i18n', 'installNuvio');
+    const docEl = makeEl('html');
+    const sandbox = {
+      console,
+      window: {
+        location: { pathname: '/configure', origin: 'https://rosettasubs.mwatney.com' },
+        navigator: { languages: ['en-US'], language: 'en-US' }
+      },
+      navigator: {
+        languages: ['en-US'],
+        language: 'en-US',
+        clipboard: { writeText: async () => {} }
+      },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      document: {
+        documentElement: docEl,
+        getElementById: getEl,
+        createElement: makeEl,
+        createTextNode: (t: string) => ({ textContent: t }),
+        querySelectorAll: (sel: string) => (sel === '[data-i18n]' ? [i18nNode] : [])
+      },
+      TextEncoder,
+      btoa: (s: string) => Buffer.from(s, 'binary').toString('base64'),
+      setTimeout,
+      clearTimeout
+    };
+    vm.runInNewContext(freshScript![1], sandbox);
+    expect(i18nNode.textContent).toBe('Install in Nuvio');
+
+    const uiSelect = getEl('uiLangSelect');
+    uiSelect.value = 'pt';
+    (uiSelect.dispatchEvent as (ev: string) => void)('change');
+    expect(docEl.lang).toBe('pt');
+    expect(i18nNode.textContent).toBe('Instalar no Nuvio');
   });
 });

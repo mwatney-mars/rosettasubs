@@ -2702,9 +2702,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     proxySubtitles.checked = INITIAL_CONFIG.proxySubtitles !== false;
     includeHi.checked = INITIAL_CONFIG.includeHearingImpaired !== false;
     dualSubtitles.checked = Boolean(INITIAL_CONFIG.dualSubtitles);
-    const defaultNativeLang = (!hasEncodedUrlToken && browserSubLangs[0])
-      ? browserSubLangs[0]
-      : (INITIAL_CONFIG.dualSubtitlesNativeLang || 'eng');
+    const defaultNativeLang = INITIAL_CONFIG.dualSubtitlesNativeLang || 'eng';
     dualSubtitlesNativeLang.value = defaultNativeLang;
 
     function applyUiLanguage(langCode) {
