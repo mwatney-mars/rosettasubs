@@ -172,5 +172,8 @@ describe('geo-default languages and intentional /configure selection', () => {
     (uiSelect.dispatchEvent as (ev: string) => void)('change');
     expect(docEl.lang).toBe('pt');
     expect(i18nNode.textContent).toBe('Instalar no Nuvio');
+    // Switching UI language must NOT silently pre-select subtitle languages (e.g. por instead of pob)
+    expect(getEl('manifestUrlBox').textContent).toContain('Passo 01');
+    expect(getEl('installBtn').href).toBe('#');
   });
 });

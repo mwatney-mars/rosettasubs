@@ -2732,16 +2732,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         try {
           localStorage.setItem('rosettasubs_ui_lang', chosenUi);
         } catch (_e) {}
-        const mappedSub = BROWSER_TO_SUB_LANG[chosenUi];
-        if (mappedSub && langByCode.has(mappedSub)) {
-          selectedLangs.add(mappedSub);
-          const pillObj = pillElements.get(mappedSub);
-          if (pillObj) {
-            pillObj.cb.checked = true;
-            pillObj.lbl.classList.add('active');
-          }
-          dualSubtitlesNativeLang.value = mappedSub;
-        }
         applyUiLanguage(chosenUi);
       });
     }
