@@ -520,7 +520,6 @@ export async function getStremioSubtitles(
   const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
   const stremioSubs: StremioSubtitle[] = [];
   const serverAi = getServerAiConfig();
-  const hasAiKey = Boolean(serverAi.apiKey);
   const aiDisplayName = serverAi.aiProvider === 'openai' ? 'OpenAI' : 'Gemini';
 
   if (config.dualSubtitles) {
@@ -552,8 +551,7 @@ export async function getStremioSubtitles(
             secondaryFbs.slice(1)
           ),
           primaryLang: lang,
-          secondaryLang: nativeLang,
-          annotate: Boolean(config.dualSubtitlesAnnotate && hasAiKey)
+          secondaryLang: nativeLang
         });
         const relSummary = summarizeRelease(bestPrimary.releaseName);
         const label = [
@@ -582,8 +580,7 @@ export async function getStremioSubtitles(
               primaryFbs.slice(1)
             ),
             primaryLang: lang,
-            secondaryLang: nativeLang,
-            annotate: Boolean(config.dualSubtitlesAnnotate && hasAiKey)
+            secondaryLang: nativeLang
           });
           const label = `${formatLangShort(lang)}+${formatLangShort(nativeLang)} • Dual + AI (${aiDisplayName})`;
           stremioSubs.push({
@@ -604,8 +601,7 @@ export async function getStremioSubtitles(
               secondaryFbs.slice(1)
             ),
             primaryLang: lang,
-            secondaryLang: nativeLang,
-            annotate: Boolean(config.dualSubtitlesAnnotate && hasAiKey)
+            secondaryLang: nativeLang
           });
           const label = `${formatLangShort(lang)}+${formatLangShort(nativeLang)} • Dual + AI (${aiDisplayName})`;
           stremioSubs.push({
@@ -669,15 +665,36 @@ export async function getStremioSubtitles(
   const aiOfferedLangs = new Set<string>();
   // AI Fallback / Multimodal Translation tracks (works out-of-the-box via keyless translation, or upgraded with user's AI API key)
   if (config.aiMode !== 'off') {
+    const hashMatchedSource =
+      filtered.find((s) => s.hashMatch && s.lang === 'eng') ||
+      filtered.find((s) => s.hashMatch);
+
     const langsNeedingAi = config.languages.filter((targetLang) => {
-      const existingCount = (byLang.get(targetLang) || []).length;
-      return config.aiMode === 'always' || (config.aiMode === 'fallback' && existingCount === 0);
+      const targetMatches = byLang.get(targetLang) || [];
+      if (config.aiMode === 'always' || targetMatches.length === 0) {
+        return true;
+      }
+      // Synced AI upgrade: when target has no hash-matched track but another language
+      // already has a verified videoHash match, offer 1 sync-preserving translation.
+      return Boolean(
+        config.aiMode === 'fallback' &&
+          hashMatchedSource &&
+          hashMatchedSource.lang !== targetLang &&
+          !targetMatches.some((s) => s.hashMatch)
+      );
     });
 
     if (langsNeedingAi.length > 0) {
       let allSourcePool = filtered.filter((s) => !s.downloadUrl.startsWith('os://'));
-      let englishSource = allSourcePool.find((s) => s.lang === 'eng') || filtered.find((s) => s.lang === 'eng');
-      if (!englishSource && !requestedLangs.has('eng')) {
+      const missingAnyTarget = langsNeedingAi.some(
+        (targetLang) => config.aiMode === 'always' || (byLang.get(targetLang) || []).length === 0
+      );
+      let englishSource =
+        allSourcePool.find((s) => s.hashMatch && s.lang === 'eng') ||
+        allSourcePool.find((s) => s.lang === 'eng') ||
+        filtered.find((s) => s.hashMatch && s.lang === 'eng') ||
+        filtered.find((s) => s.lang === 'eng');
+      if (missingAnyTarget && !englishSource && !requestedLangs.has('eng')) {
         const remainingBudgetMs =
           options?.searchResponseBudgetMs !== undefined
             ? options.searchResponseBudgetMs - (Date.now() - searchStartedAt)
@@ -708,10 +725,14 @@ export async function getStremioSubtitles(
           ];
         }
       }
-      const bestSource = englishSource || allSourcePool[0] || filtered[0];
+      const bestSource = hashMatchedSource || englishSource || allSourcePool[0] || filtered[0];
 
       for (const targetLang of langsNeedingAi) {
         if (bestSource && bestSource.lang !== targetLang) {
+          const isHashSyncRescue =
+            config.aiMode === 'fallback' &&
+            Boolean(bestSource.hashMatch) &&
+            (byLang.get(targetLang) || []).length > 0;
           const sameLangDirect = allSourcePool.filter((s) => s.lang === bestSource.lang);
           const otherLangDirect = allSourcePool.filter(
             (s) => s.lang !== bestSource.lang && s.lang !== targetLang
@@ -732,9 +753,12 @@ export async function getStremioSubtitles(
             toLang: targetLang
           });
 
-          const label = `${formatLangShort(targetLang)} • AI • ${formatLangShort(bestSource.lang)}→${formatLangShort(targetLang)}`;
+          const baseLabel = `${formatLangShort(targetLang)} • AI • ${formatLangShort(bestSource.lang)}→${formatLangShort(targetLang)}`;
+          const label = isHashSyncRescue ? `${baseLabel} (hash sync)` : baseLabel;
           const url = `${cleanBaseUrl}/translate/${translateToken}.srt${viaSuffix}`;
-          const aiId = `ai-${serverAi.aiProvider}-${targetLang}-${bestSource.id}`;
+          const aiId = isHashSyncRescue
+            ? `ai-sync-${serverAi.aiProvider}-${targetLang}-${bestSource.id}`
+            : `ai-${serverAi.aiProvider}-${targetLang}-${bestSource.id}`;
 
           if (descriptiveLang && (byLang.get(targetLang) || []).length === 0) {
             stremioSubs.push({

@@ -1188,14 +1188,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
                 <div class="switch-sub" data-i18n="dualSub">Stacks target language on top with your reference language below</div>
               </div>
             </label>
-
-            <label class="switch-card">
-              <input type="checkbox" id="dualSubtitlesAnnotate" />
-              <div>
-                <div class="switch-title" data-i18n="idiomTitle">Inline B2/C1 idiom notes</div>
-                <div class="switch-sub" data-i18n="idiomSub">Appends brief bracketed meanings for non-literal slang on dual tracks</div>
-              </div>
-            </label>
           </div>
 
           <div id="dualDetails" class="field-grid ai-details">
@@ -2354,7 +2346,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const includeHi = document.getElementById('includeHi');
     const dualSubtitles = document.getElementById('dualSubtitles');
     const dualSubtitlesNativeLang = document.getElementById('dualSubtitlesNativeLang');
-    const dualSubtitlesAnnotate = document.getElementById('dualSubtitlesAnnotate');
 
     LANGUAGES.forEach((lang) => {
       const opt = document.createElement('option');
@@ -2376,7 +2367,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       ? browserSubLangs[0]
       : (INITIAL_CONFIG.dualSubtitlesNativeLang || 'eng');
     dualSubtitlesNativeLang.value = defaultNativeLang;
-    dualSubtitlesAnnotate.checked = Boolean(INITIAL_CONFIG.dualSubtitlesAnnotate);
 
     function applyUiLanguage(langCode) {
       currentUiLang = UI_TRANSLATIONS[langCode] ? langCode : 'en';
@@ -2438,7 +2428,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       });
     });
 
-    [provWyzie, provOs, provSubdl, osKey, subdlKey, aiMode, proxySubtitles, includeHi, dualSubtitles, dualSubtitlesNativeLang, dualSubtitlesAnnotate].forEach((el) => {
+    [provWyzie, provOs, provSubdl, osKey, subdlKey, aiMode, proxySubtitles, includeHi, dualSubtitles, dualSubtitlesNativeLang].forEach((el) => {
       el.addEventListener('input', updateLinks);
       el.addEventListener('change', updateLinks);
     });
@@ -2464,8 +2454,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         proxySubtitles: proxySubtitles.checked,
         includeHearingImpaired: includeHi.checked,
         dualSubtitles: dualSubtitles.checked,
-        dualSubtitlesNativeLang: dualSubtitlesNativeLang.value || 'eng',
-        dualSubtitlesAnnotate: dualSubtitlesAnnotate.checked
+        dualSubtitlesNativeLang: dualSubtitlesNativeLang.value || 'eng'
       };
       if (osKey.value.trim()) cfg.openSubtitlesApiKey = osKey.value.trim();
       if (subdlKey.value.trim()) cfg.subdlApiKey = subdlKey.value.trim();
@@ -2487,8 +2476,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       const refSample = SAMPLE_LINES[nativeCode] || SAMPLE_LINES.eng;
       document.getElementById('previewPrimaryText').textContent = sample.text;
       const idiomEl = document.getElementById('previewIdiomNote');
-      idiomEl.textContent = sample.note;
-      idiomEl.style.display = cfg.dualSubtitles && cfg.dualSubtitlesAnnotate ? 'inline' : 'none';
+      if (idiomEl) idiomEl.style.display = 'none';
       const secEl = document.getElementById('previewSecondaryText');
       secEl.textContent = refSample.text;
       secEl.style.display = cfg.dualSubtitles ? 'block' : 'none';
@@ -2503,12 +2491,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       const aiSummary =
         cfg.aiMode === 'off'
           ? t('aiModeOff')
-          : (cfg.aiApiKey
-              ? t('summaryBuiltIn') + ' + ' + (cfg.aiProvider === 'openai' ? 'OpenAI' : 'Gemini')
-              : t('summaryBuiltIn')) +
-            ' (' +
-            cfg.aiMode +
-            ')';
+          : t('summaryBuiltIn') + ' (' + cfg.aiMode + ')';
       const dualSummary = cfg.dualSubtitles
         ? '<div class="summary-item"><span>' + t('summaryDualRef') + '</span><strong>' + (langByCode.get(cfg.dualSubtitlesNativeLang) ? langByCode.get(cfg.dualSubtitlesNativeLang).name : cfg.dualSubtitlesNativeLang) + '</strong></div>'
         : '';

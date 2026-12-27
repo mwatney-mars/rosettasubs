@@ -42,8 +42,7 @@ export function getDefaultConfig(): AddonConfig {
     proxySubtitles: true,
     includeHearingImpaired: true,
     dualSubtitles: false,
-    dualSubtitlesNativeLang: 'eng',
-    dualSubtitlesAnnotate: false
+    dualSubtitlesNativeLang: 'eng'
   };
 }
 
@@ -97,11 +96,7 @@ export function decodeConfig(encoded?: string): AddonConfig {
           : defaults.dualSubtitles,
       dualSubtitlesNativeLang: parsed.dualSubtitlesNativeLang
         ? toIso639_2(String(parsed.dualSubtitlesNativeLang))
-        : defaults.dualSubtitlesNativeLang,
-      dualSubtitlesAnnotate:
-        typeof parsed.dualSubtitlesAnnotate === 'boolean'
-          ? parsed.dualSubtitlesAnnotate
-          : defaults.dualSubtitlesAnnotate
+        : defaults.dualSubtitlesNativeLang
     };
   } catch {
     return defaults;

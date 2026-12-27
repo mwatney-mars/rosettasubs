@@ -41,7 +41,8 @@ import {
 } from '../src/subtitleConverter';
 import { fetchRawSubtitles, parseStremioSubtitleRequest } from '../src/providers';
 import { scoreReleaseMatch } from '../src/providers/releaseScorer';
-import { clearModelCooldowns, transcribeMediaToSrt, translateSrtContent } from '../src/ai/multimodal';
+import { clearModelCooldowns, translateSrtContent } from '../src/ai/multimodal';
+import { scoreReleaseMatch } from '../src/providers/releaseScorer';
 import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
 import { UnsafeUrlError, assertSafeExternalUrl } from '../src/urlSafety';
 import { getSearchLatencyExperimentArm, metrics } from '../src/metrics';
@@ -907,108 +908,11 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(trRes.text).toContain('Bom dia');
   });
 
-  it('transcribes media via POST /api/multimodal/transcribe', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: '1\n00:00:00,000 --> 00:00:02,000\nTranscribed from audio\n'
-                  }
-                ]
-              }
-            }
-          ]
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      )
-    );
-
-    const res = await request(app)
-      .post('/api/multimodal/transcribe')
-      .send({
-        mediaBase64: Buffer.from('fake-audio').toString('base64'),
-        mimeType: 'audio/mp3',
-        targetLang: 'eng',
-        apiKey: 'test-gemini-key'
-      });
-
-    expect(res.status).toBe(200);
-    expect(res.body.srt).toContain('Transcribed from audio');
-  });
-
-  it('does not use a deployment Gemini key for unauthenticated transcription requests', async () => {
-    process.env.GEMINI_API_KEY = 'deployment-secret';
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  it('returns 404 for removed POST /api/multimodal/transcribe endpoint', async () => {
     const res = await request(app)
       .post('/api/multimodal/transcribe')
       .send({ mediaBase64: 'ZmFrZQ==', mimeType: 'audio/mp3' });
-    expect(res.status).toBe(401);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    delete process.env.GEMINI_API_KEY;
-  });
-
-  it('rejects transcription media larger than 16 MiB before calling Gemini', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    const tooLarge = Buffer.alloc(16 * 1024 * 1024 + 1).toString('base64');
-    const res = await request(app)
-      .post('/api/multimodal/transcribe')
-      .send({ mediaBase64: tooLarge, mimeType: 'audio/mp3', apiKey: 'caller-key' });
-    expect(res.status).toBe(413);
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('uses a full-content transcription cache key and separates identical-prefix media', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '1\n00:00:00,000 --> 00:00:01,000\nFirst' }] } }] }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '1\n00:00:00,000 --> 00:00:01,000\nSecond' }] } }] }), { status: 200 }));
-    const prefix = 'A'.repeat(80);
-    const options = { mimeType: 'audio/mp3', targetLang: 'eng', apiKey: 'caller-key' };
-    const first = await transcribeMediaToSrt({ ...options, mediaBase64: `${prefix}AAAA` });
-    const second = await transcribeMediaToSrt({ ...options, mediaBase64: `${prefix}AAAB` });
-    expect(first).toContain('First');
-    expect(second).toContain('Second');
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-  });
-
-  it('aborts a transcription request after its timeout', async () => {
-    vi.useFakeTimers();
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) =>
-      new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
-      })
-    );
-    const pending = transcribeMediaToSrt({
-      mediaBase64: 'ZmFrZQ==', mimeType: 'audio/mp3', targetLang: 'eng', apiKey: 'caller-key'
-    });
-    const rejection = expect(pending).rejects.toThrow('Gemini multimodal transcription error');
-    await vi.advanceTimersByTimeAsync(30_000);
-    await rejection;
-    expect(fetchSpy.mock.calls[0][1]?.signal?.aborted).toBe(true);
-  });
-
-  it('keeps the transcription timeout active while reading the Gemini response body', async () => {
-    vi.useFakeTimers();
-    let requestSignal: AbortSignal | undefined;
-    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
-      requestSignal = init?.signal as AbortSignal;
-      const body = new ReadableStream({
-        start(controller) {
-          requestSignal?.addEventListener('abort', () => controller.error(new Error('aborted')), { once: true });
-        }
-      });
-      return Promise.resolve(new Response(body, { status: 200 }));
-    });
-    const pending = transcribeMediaToSrt({
-      mediaBase64: 'ZmFrZQ==', mimeType: 'audio/mp3', targetLang: 'eng', apiKey: 'caller-key'
-    });
-    const rejection = expect(pending).rejects.toThrow();
-    await vi.advanceTimersByTimeAsync(30_000);
-    await rejection;
-    expect(requestSignal?.aborted).toBe(true);
+    expect(res.status).toBe(404);
   });
 
   it('rejects upstream subtitle downloads with oversized Content-Length headers', async () => {
@@ -1166,8 +1070,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
         aiMode: 'fallback',
         proxySubtitles: true,
         dualSubtitles: true,
-        dualSubtitlesNativeLang: 'eng',
-        dualSubtitlesAnnotate: true
+        dualSubtitlesNativeLang: 'eng'
       });
 
       const listRes = await request(app).get(`/${cfg}/subtitles/movie/tt0133093.json`);
@@ -1179,17 +1082,18 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(dualTrack).toBeDefined();
       expect(dualTrack.url).toContain('/dual/');
 
+      // Legacy dual token carrying annotate: true still serves a valid unannotated dual track
       const dualToken = encodeDualToken({
         primary: { u: 'https://example.com/sub-es.srt', f: 'srt' },
         secondary: { u: 'https://example.com/sub-en.srt', f: 'srt' },
         primaryLang: 'spa',
         secondaryLang: 'eng',
-        annotate: true
-      });
+        ...({ annotate: true } as Record<string, unknown>)
+      } as Parameters<typeof encodeDualToken>[0]);
 
       const dualRes = await request(app).get(`/dual/${dualToken}.srt`);
       expect(dualRes.status).toBe(200);
-      expect(dualRes.text).toContain('<b>No manches, güey. [no manches: no way / kidding me]</b>');
+      expect(dualRes.text).toContain('<b>No manches, güey.</b>');
       expect(dualRes.text).toContain('<font color="#999999">No way, dude.</font>');
     } finally {
       if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
@@ -1691,8 +1595,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       providers: ['wyzie'],
       aiMode: 'fallback',
       dualSubtitles: true,
-      dualSubtitlesNativeLang: 'eng',
-      dualSubtitlesAnnotate: false
+      dualSubtitlesNativeLang: 'eng'
     });
     const browseRes = await request(prewarmApp).get(
       `/${cfgUnannotated}/subtitles/movie/tt0133093.json`
@@ -1701,7 +1604,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     await new Promise((r) => setTimeout(r, 60));
     expect(gtxCalls).toBe(0);
 
-    // 2. Active playback with videoHash prewarms unannotated dual + translate
+    // 2. Active playback with videoHash prewarms dual + translate
     const list1 = await request(prewarmApp).get(
       `/${cfgUnannotated}/subtitles/movie/tt0133093/videoHash=abcdef0123456789.json`
     );
@@ -1727,25 +1630,6 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(dualRes.status).toBe(200);
     expect(dualRes.text).toContain('Hola prewarm');
     expect(gtxCalls).toBe(gtxCallsAfterPrewarm);
-
-    // 3. Annotated dual track with videoHash must NOT prewarm Gemini annotations
-    searchCache.clear();
-    subtitleContentCache.clear();
-    const cfgAnnotated = encodeConfig({
-      languages: ['spa'],
-      providers: ['wyzie'],
-      aiMode: 'fallback',
-      aiProvider: 'gemini',
-      aiApiKey: 'AIzaSy_do_not_burn_prewarm',
-      dualSubtitles: true,
-      dualSubtitlesNativeLang: 'eng',
-      dualSubtitlesAnnotate: true
-    });
-    const list2 = await request(prewarmApp).get(
-      `/${cfgAnnotated}/subtitles/movie/tt0133093/videoHash=abcdef0123456789.json`
-    );
-    expect(list2.status).toBe(200);
-    await new Promise((r) => setTimeout(r, 80));
     expect(geminiCalls).toBe(0);
   });
 
@@ -1832,18 +1716,8 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(redirRes.status).toBe(400);
     expect(calledUrls).toEqual(['https://public-mirror.example.com/redirect.srt']);
 
-    // Untrusted baseUrl on transcribe & translate must return 400 without calling 127.0.0.1
+    // Untrusted baseUrl on translate must never call 127.0.0.1
     calledUrls.length = 0;
-    const transcribeRes = await request(app)
-      .post('/api/multimodal/transcribe')
-      .send({
-        mediaBase64: Buffer.from('audio').toString('base64'),
-        mimeType: 'audio/mp3',
-        targetLang: 'eng',
-        apiKey: 'AIzaTestKey',
-        baseUrl: 'http://127.0.0.1:8080'
-      });
-    expect(transcribeRes.status).toBe(400);
 
     const trTok = encodeTranslateToken({
       src: { u: 'https://public-mirror.example.com/ok.srt', f: 'srt' },
@@ -3116,12 +2990,12 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(mRes.status).toBe(404);
     }
 
-    // Case/trailing-slash variant of transcribe route must use 25mb parser (not 413 from 100kb parser)
+    // Removed transcribe route rejects >100kb payload with 413 from global 100kb parser
     const trCaseRes = await request(app)
       .post('/API/MULTIMODAL/TRANSCRIBE/')
       .set('Content-Type', 'application/json')
       .send({ pad: 'a'.repeat(150 * 1024) });
-    expect(trCaseRes.status).toBe(400);
+    expect(trCaseRes.status).toBe(413);
 
     // Server AI keys must NEVER be sent to a custom aiBaseUrl when caller omits aiApiKey
     const prevGemini = process.env.GEMINI_API_KEY;
@@ -3155,8 +3029,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
         secondary: { u: srcUrl, f: 'srt' },
         primaryLang: 'eng',
         secondaryLang: 'spa',
-        annotate: true,
-        ...({ aiProvider: 'openai', aiBaseUrl: 'https://attacker.example.com' } as Record<string, unknown>)
+        ...({ annotate: true, aiProvider: 'openai', aiBaseUrl: 'https://attacker.example.com' } as Record<string, unknown>)
       } as Parameters<typeof encodeDualToken>[0]);
       const dualExfilRes = await request(app).get(`/dual/${dualExfilTok}.srt`);
       expect(dualExfilRes.status).toBe(200);
@@ -3167,5 +3040,86 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       if (prevOpenai === undefined) delete process.env.OPENAI_API_KEY;
       else process.env.OPENAI_API_KEY = prevOpenai;
     }
+  });
+
+  it('scores cut edition, FPS, streaming service, and REPACK/PROPER in releaseScorer', () => {
+    // Edition cut match vs mismatch
+    expect(
+      scoreReleaseMatch('Movie.2020.Extended.1080p.BluRay-SPARKS.mkv', 'Movie.2020.Extended.1080p.BluRay-SPARKS')
+    ).toBeGreaterThan(
+      scoreReleaseMatch('Movie.2020.Extended.1080p.BluRay-SPARKS.mkv', 'Movie.2020.Theatrical.1080p.BluRay-SPARKS')
+    );
+
+    // FPS match vs mismatch (23.976 vs 25fps/PAL)
+    expect(
+      scoreReleaseMatch('Show.S01E01.1080p.WEB-DL.23.976.mkv', 'Show.S01E01.1080p.WEB-DL.23.976')
+    ).toBeGreaterThan(
+      scoreReleaseMatch('Show.S01E01.1080p.WEB-DL.23.976.mkv', 'Show.S01E01.1080p.WEB-DL.PAL')
+    );
+
+    // Streaming service match (NF vs AMZN)
+    expect(
+      scoreReleaseMatch('Series.S02E03.1080p.NF.WEB-DL-NTb.mkv', 'Series.S02E03.1080p.NF.WEB-DL-NTb')
+    ).toBeGreaterThan(
+      scoreReleaseMatch('Series.S02E03.1080p.NF.WEB-DL-NTb.mkv', 'Series.S02E03.1080p.AMZN.WEB-DL-NTb')
+    );
+
+    // REPACK/PROPER bonus
+    expect(
+      scoreReleaseMatch('Film.2024.REPACK.1080p.WEB-DL-FLUX.mkv', 'Film.2024.REPACK.1080p.WEB-DL-FLUX')
+    ).toBeGreaterThan(
+      scoreReleaseMatch('Film.2024.REPACK.1080p.WEB-DL-FLUX.mkv', 'Film.2024.1080p.WEB-DL-FLUX')
+    );
+  });
+
+  it('offers a Synced AI (hash sync) track when target language lacks hashMatch while English has one', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('api.opensubtitles.com')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'os-en-hash',
+                attributes: {
+                  language: 'en',
+                  moviehash_match: true,
+                  release: 'Movie.2024.1080p.NF.WEB-DL',
+                  files: [{ file_id: 1001, file_name: 'en.srt' }]
+                }
+              },
+              {
+                id: 'os-ar-nohash',
+                attributes: {
+                  language: 'ar',
+                  moviehash_match: false,
+                  release: 'Movie.2024.720p.AMZN.WEB-DL',
+                  files: [{ file_id: 2002, file_name: 'ar.srt' }]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('[]', { status: 200 });
+    });
+
+    const cfg = encodeConfig({
+      languages: ['ara', 'eng'],
+      providers: ['opensubtitles'],
+      openSubtitlesApiKey: 'test-os-key',
+      aiMode: 'fallback'
+    });
+    const res = await request(app).get(`/${cfg}/subtitles/movie/tt1234567/videoHash=abcdef0123456789.json`);
+    expect(res.status).toBe(200);
+    const hashSyncTrack = res.body.subtitles.find((s: { id: string }) => s.id.startsWith('ai-sync-'));
+    expect(hashSyncTrack).toBeDefined();
+    expect(hashSyncTrack.lang).toBe('ara');
+    expect(hashSyncTrack.label).toContain('(hash sync)');
+    // English already has a hashMatch, so no redundant English sync track
+    expect(
+      res.body.subtitles.some((s: { id: string }) => s.id.startsWith('ai-sync-') && s.lang === 'eng')
+    ).toBe(false);
   });
 });

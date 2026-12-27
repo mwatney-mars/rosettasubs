@@ -1,4 +1,15 @@
 type SourceFamily = 'web' | 'bluray' | 'hdtv' | 'dvd' | 'screener';
+type CutEdition =
+  | 'extended'
+  | 'unrated'
+  | 'directors'
+  | 'theatrical'
+  | 'imax'
+  | 'remastered'
+  | 'openmatte'
+  | 'special';
+type StreamingService = 'amzn' | 'nf' | 'dsnp' | 'atvp' | 'hmax' | 'pcok' | 'hulu' | 'stan';
+type FpsTag = '23976' | '25' | '2997' | '24';
 
 const SCREENER_RE = /\b(dvdscr|screener|scr|cam|camrip|hdcam|hdts|telesync|telecine|workprint)\b/i;
 const WEB_RE = /\b(web[-_.]?dl|webrip|web|amzn|nf|netflix|dsnp|atvp|hmax|pcok|webios)\b/i;
@@ -125,6 +136,41 @@ function extractResolution(raw: string): string | undefined {
   return undefined;
 }
 
+function detectCutEdition(raw: string): CutEdition | undefined {
+  const lower = raw.toLowerCase();
+  if (/\b(director'?s?[-_. ]?cut|\bdc\b)\b/i.test(lower)) return 'directors';
+  if (/\bextended\b/i.test(lower)) return 'extended';
+  if (/\bunrated\b/i.test(lower)) return 'unrated';
+  if (/\btheatrical\b/i.test(lower)) return 'theatrical';
+  if (/\bimax\b/i.test(lower)) return 'imax';
+  if (/\bopen[-_. ]?matte\b/i.test(lower)) return 'openmatte';
+  if (/\bremastered\b/i.test(lower)) return 'remastered';
+  if (/\b(special[-_. ]?edition|\bse\b)\b/i.test(lower)) return 'special';
+  return undefined;
+}
+
+function detectStreamingService(raw: string): StreamingService | undefined {
+  const lower = raw.toLowerCase();
+  if (/\b(amzn|amazon)\b/i.test(lower)) return 'amzn';
+  if (/\b(nf|netflix)\b/i.test(lower)) return 'nf';
+  if (/\b(dsnp|disney\+?)\b/i.test(lower)) return 'dsnp';
+  if (/\b(atvp|appletv\+?)\b/i.test(lower)) return 'atvp';
+  if (/\b(hmax|hbomax)\b/i.test(lower)) return 'hmax';
+  if (/\b(pcok|peacock)\b/i.test(lower)) return 'pcok';
+  if (/\bhulu\b/i.test(lower)) return 'hulu';
+  if (/\bstan\b/i.test(lower)) return 'stan';
+  return undefined;
+}
+
+function detectFps(raw: string): FpsTag | undefined {
+  const lower = raw.toLowerCase();
+  if (/\b(23[._]976|23976)\b/i.test(lower)) return '23976';
+  if (/\b(29[._]97|2997|ntsc)\b/i.test(lower)) return '2997';
+  if (/\b(25(?:\.0+)?\s*fps|\bpal\b)\b/i.test(lower)) return '25';
+  if (/\b24(?:\.0+)?\s*fps\b/i.test(lower)) return '24';
+  return undefined;
+}
+
 export function scoreReleaseMatch(
   filename?: string,
   releaseName?: string,
@@ -166,6 +212,29 @@ export function scoreReleaseMatch(
 
   const hdrRe = /\b(hdr|hdr10|dovi|dv)\b/i;
   if (hdrRe.test(filename) && hdrRe.test(relText)) {
+    delta += 5;
+  }
+
+  const fileCut = detectCutEdition(filename);
+  const relCut = detectCutEdition(relText);
+  if (fileCut && relCut) {
+    delta += fileCut === relCut ? 18 : -28;
+  }
+
+  const fileFps = detectFps(filename);
+  const relFps = detectFps(relText);
+  if (fileFps && relFps) {
+    delta += fileFps === relFps ? 12 : -25;
+  }
+
+  const fileSvc = detectStreamingService(filename);
+  const relSvc = detectStreamingService(relText);
+  if (fileSvc && relSvc) {
+    delta += fileSvc === relSvc ? 12 : -10;
+  }
+
+  const repackRe = /\b(repack|proper)\b/i;
+  if (repackRe.test(filename) && repackRe.test(relText)) {
     delta += 5;
   }
 

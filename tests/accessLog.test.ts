@@ -350,7 +350,7 @@ describe('AccessLogger', () => {
         mimeType: 'audio/mp3',
         targetLang: 'por'
       })
-      .expect(401);
+      .expect(404);
 
     logger.flushSync();
     logger.dispose();
@@ -386,12 +386,6 @@ describe('AccessLogger', () => {
     expect(subRec.error.code).toBe('invalid_token');
 
     expect(transcribeRec.request.route).toBe('transcribe');
-    expect(transcribeRec.response.status).toBe(401);
-    expect(transcribeRec.transcribe).toMatchObject({
-      targetLang: 'por',
-      mimeType: 'audio/mp3',
-      hasByokAi: false
-    });
-    expect(transcribeRec.error.code).toBe('missing_api_key');
+    expect(transcribeRec.response.status).toBe(404);
   });
 });

@@ -18,7 +18,7 @@ import {
   fetchAndNormalizeSubtitle,
   isPermanentSubtitleUnavailableError
 } from './providers/fetcher';
-import { annotateSrtIdioms, transcribeMediaToSrt, translateSrtContent } from './ai/multimodal';
+import { translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
 import { searchCache, subtitleContentCache } from './cache';
 import {
@@ -95,15 +95,7 @@ export function createApp(options?: {
   app.set('trust proxy', true);
   app.use(setSecurityHeaders);
   app.use(cors());
-  const defaultJson = express.json({ limit: '100kb' });
-  const transcribeJson = express.json({ limit: '25mb' });
-  app.use((req: Request, res: Response, next) => {
-    if (req.method === 'POST' && normalizePath(req.path) === '/api/multimodal/transcribe') {
-      next();
-      return;
-    }
-    defaultJson(req, res, next);
-  });
+  app.use(express.json({ limit: '100kb' }));
 
   app.use(async (req: Request, res: Response, next) => {
     const normPath = normalizePath(req.path);
@@ -476,9 +468,6 @@ export function createApp(options?: {
       canonicalSubtitleCacheUrl(payload.secondary?.u ?? ''),
       payload.primaryLang,
       payload.secondaryLang,
-      payload.annotate ? 'ann1' : 'ann0',
-      payload.annotate ? serverAi.aiProvider : '',
-      payload.annotate ? (serverAi.model ?? '') : '',
       payload.primary?.se ?? payload.secondary?.se ?? '',
       payload.primary?.ep ?? payload.secondary?.ep ?? ''
     ].join(':');
@@ -535,29 +524,6 @@ export function createApp(options?: {
             });
           }
 
-          if (payload.annotate) {
-            try {
-              primarySrt = await annotateSrtIdioms({
-                srtContent: primarySrt,
-                fromLang: payload.primaryLang,
-                toLang: payload.secondaryLang,
-                aiProvider: serverAi.aiProvider,
-                apiKey: serverAi.apiKey,
-                model: serverAi.model,
-                baseUrl: serverAi.baseUrl,
-                origin
-              });
-            } catch (annErr) {
-              if (annErr instanceof UnsafeUrlError) {
-                throw annErr;
-              }
-              const annMsg = annErr instanceof Error ? annErr.message : String(annErr);
-              logEvent(
-                `[DUAL-WARN] annotate failed (${payload.primaryLang}->${payload.secondaryLang}), serving unannotated dual track: "${annMsg.replace(/\s+/g, ' ').slice(0, 200)}"`
-              );
-            }
-          }
-
           const merged = mergeDualSrt(primarySrt, secondarySrt);
           if (merged.trim()) {
             subtitleContentCache.set(cacheKey, merged);
@@ -601,7 +567,7 @@ export function createApp(options?: {
       metrics.recordConfigFlags(req, {
         configHash,
         dualSubtitles: config.dualSubtitles,
-        dualSubtitlesAnnotate: Boolean(config.dualSubtitlesAnnotate),
+        dualSubtitlesAnnotate: false,
         aiMode: config.aiMode,
         hasByokAi: false,
         hasOsKey: Boolean(config.openSubtitlesApiKey),
@@ -665,8 +631,7 @@ export function createApp(options?: {
         const prewarmDualPayload = dualTokenMatch ? decodeDualToken(dualTokenMatch[1]) : null;
         if (
           prewarmDualPayload &&
-          (prewarmDualPayload.primary || prewarmDualPayload.secondary) &&
-          !prewarmDualPayload.annotate
+          (prewarmDualPayload.primary || prewarmDualPayload.secondary)
         ) {
           const { cached, jobKey, getOrStartJob } = prepareDualJob(prewarmDualPayload, 'prewarm');
           if (!cached && !inFlightJobs.has(jobKey) && activePrewarms < MAX_CONCURRENT_PREWARMS) {
@@ -947,7 +912,7 @@ export function createApp(options?: {
       secondaryLang: payload.secondaryLang,
       hasPrimary: Boolean(payload.primary),
       hasSecondary: Boolean(payload.secondary),
-      annotate: Boolean(payload.annotate),
+      annotate: false,
       aiProvider: serverAi.aiProvider,
       hasByokAi: false,
       cacheHit: Boolean(cached),
@@ -981,68 +946,6 @@ export function createApp(options?: {
         `[DUAL-ERR] ${payload.primaryLang}+${payload.secondaryLang} u=${sanitizeUpstreamUrlForLog(payload.primary?.u || payload.secondary?.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
       );
       res.status(status).send(msg);
-    }
-  });
-
-  app.post('/api/multimodal/transcribe', transcribeJson, async (req: Request, res: Response) => {
-    const { mediaBase64, mimeType, targetLang, apiKey, model, baseUrl } = req.body || {};
-    const logCtx = getAccessLogContext(res);
-    logCtx.transcribe = {
-      targetLang: String(targetLang || 'eng'),
-      mimeType: typeof mimeType === 'string' ? mimeType.slice(0, 64) : 'unknown',
-      model: typeof model === 'string' && model.trim() ? model.trim().slice(0, 64) : null,
-      hasByokAi: typeof apiKey === 'string' && Boolean(apiKey.trim()),
-      mediaBytes: null
-    };
-    if (!mediaBase64 || !mimeType) {
-      logCtx.error = { code: 'missing_media', message: 'mediaBase64 and mimeType are required' };
-      res.status(400).json({ error: 'mediaBase64 and mimeType are required' });
-      return;
-    }
-    // This route is public, so only accept caller-owned keys; never spend the
-    // deployment's shared Gemini quota on an unauthenticated request.
-    if (typeof apiKey !== 'string' || !apiKey.trim()) {
-      logCtx.error = { code: 'missing_api_key', message: 'apiKey is required for transcription' };
-      res.status(401).json({ error: 'apiKey is required for transcription' });
-      return;
-    }
-    const encodedMedia = String(mediaBase64);
-    const maxEncodedBytes = 4 * Math.ceil((16 * 1024 * 1024) / 3);
-    if (Buffer.byteLength(encodedMedia, 'utf8') > maxEncodedBytes) {
-      logCtx.error = { code: 'payload_too_large', message: 'Media exceeds the 16 MiB limit' };
-      res.status(413).json({ error: 'Media exceeds the 16 MiB limit' });
-      return;
-    }
-    const decodedMedia = Buffer.from(encodedMedia, 'base64');
-    if (decodedMedia.toString('base64') !== encodedMedia) {
-      logCtx.error = { code: 'invalid_base64', message: 'mediaBase64 must be valid base64' };
-      res.status(400).json({ error: 'mediaBase64 must be valid base64' });
-      return;
-    }
-    if (decodedMedia.length > 16 * 1024 * 1024) {
-      logCtx.error = { code: 'payload_too_large', message: 'Media exceeds the 16 MiB limit' };
-      res.status(413).json({ error: 'Media exceeds the 16 MiB limit' });
-      return;
-    }
-    logCtx.transcribe.mediaBytes = decodedMedia.length;
-
-    metrics.recordPlaybackEvent(req, 'transcribe', { lang: String(targetLang || 'eng') });
-    try {
-      const srt = await transcribeMediaToSrt({
-        mediaBase64: encodedMedia,
-        mimeType: String(mimeType),
-        targetLang: String(targetLang || 'eng'),
-        apiKey: apiKey ? String(apiKey) : undefined,
-        model: model ? String(model) : undefined,
-        baseUrl: baseUrl ? String(baseUrl) : undefined
-      });
-      res.json({ srt });
-    } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : 'Multimodal transcription failed';
-      const msg = sanitizeErrorMessageForLog(rawMsg);
-      const status = err instanceof UnsafeUrlError ? 400 : 502;
-      logCtx.error = { code: `http_${status}`, message: msg };
-      res.status(status).json({ error: msg });
     }
   });
 

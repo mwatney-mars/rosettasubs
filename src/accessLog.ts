@@ -233,7 +233,7 @@ export function buildAccessLogConfig(
     aiProvider: getServerAiConfig().aiProvider,
     dualSubtitles: config.dualSubtitles,
     dualNativeLang: config.dualSubtitlesNativeLang,
-    dualAnnotate: Boolean(config.dualSubtitlesAnnotate),
+    dualAnnotate: false,
     includeHearingImpaired: config.includeHearingImpaired,
     proxySubtitles: config.proxySubtitles,
     hasByokAi: false,

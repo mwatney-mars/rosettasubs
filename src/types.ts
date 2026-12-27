@@ -14,7 +14,6 @@ export interface AddonConfig {
   includeHearingImpaired: boolean;
   dualSubtitles: boolean;
   dualSubtitlesNativeLang: string;
-  dualSubtitlesAnnotate?: boolean;
 }
 
 export interface StremioSubtitle {
@@ -89,5 +88,4 @@ export interface DualTokenPayload {
   secondary?: ProxyTokenPayload;
   primaryLang: string;
   secondaryLang: string;
-  annotate?: boolean;
 }

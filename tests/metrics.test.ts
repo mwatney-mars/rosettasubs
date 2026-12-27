@@ -12,7 +12,6 @@ import {
   extractClientHashAndCountry,
   isPrivateLanRequest
 } from '../src/metrics';
-import { annotateSrtIdioms } from '../src/ai/multimodal';
 
 function makeReq(ip: string, reqPath = '/manifest.json'): Request {
   return {
@@ -667,43 +666,5 @@ describe('MetricsCollector persistence and eviction', () => {
     expect(prom).toContain('rosettasubs_downloader_requests_quantile{scope="daily",quantile="max"} 3');
     expect(prom).toContain('rosettasubs_feature_users{window="7d",feature="users_with_translate_cache_hit"} 1');
     expect(prom).toContain('rosettasubs_feature_users{window="7d",feature="users_with_translate_miss"} 1');
-  });
-
-  it('keeps succeeded annotateSrtIdioms batches on partial failure and skips non-letter cues', async () => {
-    let calls = 0;
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
-      calls++;
-      if (calls === 1) {
-        return new Response(
-          JSON.stringify({
-            choices: [{ message: { content: JSON.stringify([{ i: 1, t: 'Break a leg [idiom: good luck]' }]) } }],
-            usage: { prompt_tokens: 100, completion_tokens: 20 }
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      return new Response('rate limit', { status: 429 });
-    });
-    try {
-      const srt = [
-        '1\n00:00:01,000 --> 00:00:02,000\nBreak a leg',
-        '2\n00:00:02,000 --> 00:00:03,000\n♪ ♪ ♪',
-        '3\n00:00:03,000 --> 00:00:04,000\nSecond cue'
-      ].join('\n\n');
-      const result = await annotateSrtIdioms({
-        srtContent: srt,
-        fromLang: 'eng',
-        toLang: 'spa',
-        aiProvider: 'openai',
-        apiKey: 'sk-partial-ok-test',
-        batchSize: 1
-      });
-      // Non-letter cue #2 must be skipped (only 2 API calls for cues 1 and 3)
-      expect(calls).toBe(2);
-      expect(result).toContain('Break a leg [idiom: good luck]');
-      expect(result).toContain('Second cue');
-    } finally {
-      fetchSpy.mockRestore();
-    }
   });
 });
