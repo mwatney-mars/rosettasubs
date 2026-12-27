@@ -14,7 +14,8 @@ import {
   encodeTranslateToken,
   getServerAiConfig
 } from '../config';
-import { isDeadSubtitleUrl } from './fetcher';
+import { canonicalSubtitleCacheUrl, isDeadSubtitleUrl } from './fetcher';
+import { buildSyncContextKey, syncFeedback } from './syncFeedback';
 import { hasActiveWyzieKey, searchWyzie } from './wyzie';
 import { searchOpenSubtitles } from './opensubtitles';
 import { isSubdlDownloadRateLimited, searchSubdl } from './subdl';
@@ -503,12 +504,18 @@ export async function getStremioSubtitles(
         continue;
       }
     }
+    const feedbackDelta = query.videoHash
+      ? syncFeedback.getScoreAdjustment(
+          buildSyncContextKey(query.imdbId, query.season, query.episode, targetLang, query.videoHash),
+          canonicalSubtitleCacheUrl(sub.downloadUrl)
+        )
+      : 0;
     const list = byLang.get(targetLang) || [];
     list.push({
       ...sub,
       originalLang: sub.originalLang || sub.lang,
       lang: targetLang,
-      score: sub.score - langPenalty
+      score: sub.score - langPenalty + feedbackDelta
     });
     byLang.set(targetLang, list);
   }

@@ -7,6 +7,7 @@ import { getDefaultConfig } from './config';
 import { searchCache, subtitleContentCache } from './cache';
 import { accessLogger } from './accessLog';
 import { metrics } from './metrics';
+import { syncFeedback } from './providers/syncFeedback';
 import { fetchRawSubtitles, parseStremioSubtitleRequest } from './providers';
 import { syncAllWyzieKeysUsage } from './providers/wyzie';
 
@@ -63,6 +64,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     accessLogger.flushSync();
     accessLogger.dispose();
     metrics.flushToDisk();
+    syncFeedback.flushToDisk();
     searchCache.flushToDisk(true);
     searchCache.dispose();
     subtitleContentCache.flushToDisk(true);

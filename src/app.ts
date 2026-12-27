@@ -34,12 +34,14 @@ import { RateLimitOptions, RateLimiter } from './rateLimit';
 import {
   JobOrigin,
   compactRequestPathForLog,
+  extractClientHashAndCountry,
   getSearchLatencyExperimentArm,
   isPrivateLanRequest,
   metrics,
   sanitizeErrorMessageForLog,
   sanitizeUpstreamUrlForLog
 } from './metrics';
+import { syncFeedback } from './providers/syncFeedback';
 import { DualTokenPayload, TranslateTokenPayload } from './types';
 import { UnsafeUrlError } from './urlSafety';
 
@@ -588,6 +590,16 @@ export function createApp(options?: {
             : 1000
           : undefined;
       res.locals.searchExperiment = searchExperimentArm;
+      if (query.videoHash) {
+        const { clientHash } = extractClientHashAndCountry(req);
+        syncFeedback.rememberVideoHash(
+          clientHash,
+          query.imdbId,
+          query.season,
+          query.episode,
+          query.videoHash
+        );
+      }
       const subtitles = await getStremioSubtitles(query, config, baseUrl, {
         descriptiveLang,
         viaRender,
@@ -800,6 +812,15 @@ export function createApp(options?: {
       validToken: true
     };
     metrics.recordPlaybackEvent(req, 'subFetch', { lang: payload.l });
+    const { clientHash: subClientHash } = extractClientHashAndCountry(req);
+    syncFeedback.recordSubtitlePick({
+      clientHash: subClientHash,
+      imdbId: payload.id,
+      season: payload.se,
+      episode: payload.ep,
+      lang: payload.l,
+      canonicalUrl: canonicalSubtitleCacheUrl(payload.u)
+    });
     try {
       const srt = await fetchAndNormalizeSubtitle(payload);
       logEvent(

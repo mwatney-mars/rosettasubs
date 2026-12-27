@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { Request } from 'express';
 import { searchCache, subtitleContentCache } from './cache';
 import { getWyzieQuotaSnapshot } from './providers/wyzie';
+import { syncFeedback } from './providers/syncFeedback';
 
 export type RouteCategory =
   | 'manifest'
@@ -1770,6 +1771,18 @@ export class MetricsCollector {
         lines.push(`rosettasubs_users_by_country{window="${windowLabel}",country="OTHER"} ${otherCount}`);
       }
     };
+    const sf = syncFeedback.snapshot();
+    lines.push(
+      '# HELP rosettasubs_sync_feedback_switches_total Detected subtitle switches (2s-15m window, same videoHash & language).',
+      '# TYPE rosettasubs_sync_feedback_switches_total counter',
+      `rosettasubs_sync_feedback_switches_total ${sf.switchesDetected}`,
+      '# HELP rosettasubs_sync_feedback_contexts Tracked videoHash+language sync-feedback contexts.',
+      '# TYPE rosettasubs_sync_feedback_contexts gauge',
+      `rosettasubs_sync_feedback_contexts ${sf.trackedContexts}`,
+      '# HELP rosettasubs_sync_feedback_active_adjustments Subtitle entries currently adjusted (>=2 distinct users).',
+      '# TYPE rosettasubs_sync_feedback_active_adjustments gauge',
+      `rosettasubs_sync_feedback_active_adjustments ${sf.activeAdjustments}`
+    );
     lines.push(
       '# HELP rosettasubs_users_by_country Unique active users by country code (top 15 plus OTHER rollup).',
       '# TYPE rosettasubs_users_by_country gauge'
@@ -1909,6 +1922,7 @@ export class MetricsCollector {
       providers: this.providerStats,
       latencyDistributions: this.getLatencyDistributions(),
       wyzieQuota: getWyzieQuotaSnapshot(),
+      syncFeedback: syncFeedback.snapshot(),
       starClicks: {
         total:
           this.starClicksBySource.pre +
