@@ -2,7 +2,7 @@
   "title": "RosettaSubs Observability",
   "uid": "rosettasubs",
   "schemaVersion": 39,
-  "version": 33,
+  "version": 34,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -1025,12 +1025,358 @@
       "description": "Outbound bandwidth served per route."
     },
     {
+      "id": 118,
+      "type": "timeseries",
+      "title": "Render vs Direct Users (24h)",
+      "description": "Rolling 24h unique users split by direct (mwatney.com) vs legacy Render proxy (?via=render), plus total active 24h users.",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_min(rosettasubs_users{window=\"active24h\"} - ignoring(window) rosettasubs_render_legacy_users_24h, 0)",
+          "legendFormat": "Direct (24h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "rosettasubs_render_legacy_users_24h",
+          "legendFormat": "Via Render (24h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "rosettasubs_users{window=\"active24h\"}",
+          "legendFormat": "Total Active (24h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Direct (24h)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Via Render (24h)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#EAB839"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total Active (24h)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6E9FFF"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    4
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 119,
+      "type": "timeseries",
+      "title": "Render vs Direct Share (%)",
+      "description": "Percentage share of direct vs legacy Render proxy for rolling 24h unique users (solid) and 5m request rate (dashed).",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * clamp_min(rosettasubs_users{window=\"active24h\"} - ignoring(window) rosettasubs_render_legacy_users_24h, 0) / ignoring(window) clamp_min(rosettasubs_users{window=\"active24h\"}, 1)",
+          "legendFormat": "Direct Users % (24h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "100 * rosettasubs_render_legacy_users_24h / ignoring(window) clamp_min(rosettasubs_users{window=\"active24h\"}, 1)",
+          "legendFormat": "Render Users % (24h)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "100 * clamp_min(rate(rosettasubs_requests_total[5m]) - rate(rosettasubs_render_redirect_requests_total[5m]), 0) / clamp_min(rate(rosettasubs_requests_total[5m]), 1e-9)",
+          "legendFormat": "Direct Req % (5m)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "100 * rate(rosettasubs_render_redirect_requests_total[5m]) / clamp_min(rate(rosettasubs_requests_total[5m]), 1e-9)",
+          "legendFormat": "Render Req % (5m)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "max": 100,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Direct Users % (24h)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 8
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Render Users % (24h)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#EAB839"
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 8
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Direct Req % (5m)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#56A64B"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    4
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Render Req % (5m)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    4
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": 9,
       "type": "timeseries",
       "title": "Latency (Avg & p95)",
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 29,
         "w": 8,
         "h": 7
       },
@@ -1115,7 +1461,7 @@
       "title": "Provider Latency (p95)",
       "gridPos": {
         "x": 8,
-        "y": 22,
+        "y": 29,
         "w": 8,
         "h": 7
       },
@@ -1168,7 +1514,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 22,
+        "y": 29,
         "w": 8,
         "h": 7
       },
@@ -1270,7 +1616,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 36,
         "w": 24,
         "h": 1
       },
@@ -1282,7 +1628,7 @@
       "title": "Unique Downloaders",
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 37,
         "w": 5,
         "h": 4
       },
@@ -1340,7 +1686,7 @@
       "title": "Downloader Mix (7d)",
       "gridPos": {
         "x": 5,
-        "y": 30,
+        "y": 37,
         "w": 5,
         "h": 4
       },
@@ -1484,7 +1830,7 @@
       "title": "Fetch / Search %",
       "gridPos": {
         "x": 10,
-        "y": 30,
+        "y": 37,
         "w": 4,
         "h": 4
       },
@@ -1557,7 +1903,7 @@
       "title": "Active Today",
       "gridPos": {
         "x": 14,
-        "y": 30,
+        "y": 37,
         "w": 4,
         "h": 4
       },
@@ -1614,7 +1960,7 @@
       "title": "Rolling Retention",
       "gridPos": {
         "x": 18,
-        "y": 30,
+        "y": 37,
         "w": 6,
         "h": 4
       },
@@ -1687,7 +2033,7 @@
       "title": "Playback vs Search & Prewarm (/min)",
       "gridPos": {
         "x": 0,
-        "y": 34,
+        "y": 41,
         "w": 12,
         "h": 7
       },
@@ -1738,7 +2084,7 @@
       "title": "Feature Adoption (7d)",
       "gridPos": {
         "x": 12,
-        "y": 34,
+        "y": 41,
         "w": 12,
         "h": 7
       },
@@ -2001,7 +2347,7 @@
       "title": "Per-User Request Quantiles",
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 48,
         "w": 12,
         "h": 7
       },
@@ -2052,7 +2398,7 @@
       "title": "Offload & Engagement",
       "gridPos": {
         "x": 12,
-        "y": 41,
+        "y": 48,
         "w": 12,
         "h": 7
       },
@@ -2195,7 +2541,7 @@
       "description": "Share of active users who actually downloaded a subtitle (/sub, /translate, or /dual) across 24h, 7d, and total rolling windows.",
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 55,
         "w": 12,
         "h": 7
       },
@@ -2266,7 +2612,7 @@
       "description": "Unique users who downloaded subtitles vs users who only searched (/subtitles) in the rolling 24h window.",
       "gridPos": {
         "x": 12,
-        "y": 48,
+        "y": 55,
         "w": 12,
         "h": 7
       },
@@ -2328,7 +2674,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 55,
+        "y": 62,
         "w": 24,
         "h": 1
       },
@@ -2340,7 +2686,7 @@
       "title": "Subtitle Providers",
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 63,
         "w": 8,
         "h": 5
       },
@@ -2390,7 +2736,7 @@
       "title": "Provider Errors",
       "gridPos": {
         "x": 8,
-        "y": 56,
+        "y": 63,
         "w": 8,
         "h": 5
       },
@@ -2457,7 +2803,7 @@
       "title": "Status Classes",
       "gridPos": {
         "x": 16,
-        "y": 56,
+        "y": 63,
         "w": 8,
         "h": 5
       },
@@ -2552,7 +2898,7 @@
       "title": "Top Countries",
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 68,
         "w": 6,
         "h": 7
       },
@@ -2607,7 +2953,7 @@
       "title": "Searched Languages",
       "gridPos": {
         "x": 6,
-        "y": 61,
+        "y": 68,
         "w": 6,
         "h": 7
       },
@@ -2662,7 +3008,7 @@
       "title": "Served Languages",
       "gridPos": {
         "x": 12,
-        "y": 61,
+        "y": 68,
         "w": 6,
         "h": 7
       },
@@ -2722,7 +3068,7 @@
       "title": "Empty Rate (%)",
       "gridPos": {
         "x": 18,
-        "y": 61,
+        "y": 68,
         "w": 6,
         "h": 7
       },
@@ -2798,7 +3144,7 @@
       "title": "Top 15 Media (IMDb)",
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 75,
         "w": 24,
         "h": 8
       },
@@ -2890,7 +3236,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 76,
+        "y": 83,
         "w": 24,
         "h": 1
       },
@@ -2902,7 +3248,7 @@
       "title": "Translations / min",
       "gridPos": {
         "x": 0,
-        "y": 77,
+        "y": 84,
         "w": 8,
         "h": 7
       },
@@ -2950,7 +3296,7 @@
       "title": "User vs Prewarm (/min)",
       "gridPos": {
         "x": 8,
-        "y": 77,
+        "y": 84,
         "w": 8,
         "h": 7
       },
@@ -3001,7 +3347,7 @@
       "title": "AI Calls & Errors (/min)",
       "gridPos": {
         "x": 16,
-        "y": 77,
+        "y": 84,
         "w": 8,
         "h": 7
       },
@@ -3061,7 +3407,7 @@
       "title": "AI Tokens",
       "gridPos": {
         "x": 0,
-        "y": 84,
+        "y": 91,
         "w": 8,
         "h": 4
       },
@@ -3117,7 +3463,7 @@
       "title": "Wyzie Remaining",
       "gridPos": {
         "x": 8,
-        "y": 84,
+        "y": 91,
         "w": 4,
         "h": 4
       },
@@ -3186,7 +3532,7 @@
       "title": "Wyzie Key #1",
       "gridPos": {
         "x": 12,
-        "y": 84,
+        "y": 91,
         "w": 4,
         "h": 4
       },
@@ -3252,7 +3598,7 @@
       "title": "Wyzie Key #2",
       "gridPos": {
         "x": 16,
-        "y": 84,
+        "y": 91,
         "w": 4,
         "h": 4
       },
@@ -3322,7 +3668,7 @@
       "title": "Wyzie Burn",
       "gridPos": {
         "x": 20,
-        "y": 84,
+        "y": 91,
         "w": 4,
         "h": 4
       },
@@ -3435,7 +3781,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 88,
+        "y": 95,
         "w": 24,
         "h": 1
       },
@@ -3447,7 +3793,7 @@
       "title": "Disk Breakdown",
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 96,
         "w": 10,
         "h": 4
       },
@@ -3595,7 +3941,7 @@
       "title": "RAM Cache & Heap",
       "gridPos": {
         "x": 10,
-        "y": 89,
+        "y": 96,
         "w": 7,
         "h": 4
       },
@@ -3737,7 +4083,7 @@
       "title": "Cache Lookups",
       "gridPos": {
         "x": 17,
-        "y": 89,
+        "y": 96,
         "w": 7,
         "h": 4
       },
@@ -3856,7 +4202,7 @@
       "title": "Cache Disk Total",
       "gridPos": {
         "x": 0,
-        "y": 93,
+        "y": 100,
         "w": 12,
         "h": 4
       },
@@ -3940,7 +4286,7 @@
       "title": "Uptime & Memory",
       "gridPos": {
         "x": 12,
-        "y": 93,
+        "y": 100,
         "w": 12,
         "h": 4
       },
@@ -4056,7 +4402,7 @@
       "title": "Cache Hit % Over Time",
       "gridPos": {
         "x": 0,
-        "y": 97,
+        "y": 104,
         "w": 8,
         "h": 7
       },
@@ -4146,7 +4492,7 @@
       "title": "Disk Size Over Time",
       "gridPos": {
         "x": 8,
-        "y": 97,
+        "y": 104,
         "w": 8,
         "h": 7
       },
@@ -4251,7 +4597,7 @@
       "title": "Hits vs Misses (/min)",
       "gridPos": {
         "x": 16,
-        "y": 97,
+        "y": 104,
         "w": 8,
         "h": 7
       },
@@ -4396,7 +4742,7 @@
       "title": "Cache Files & RAM Entries",
       "gridPos": {
         "x": 0,
-        "y": 104,
+        "y": 111,
         "w": 24,
         "h": 6
       },
@@ -4558,7 +4904,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 110,
+        "y": 117,
         "w": 24,
         "h": 1
       },
@@ -4571,7 +4917,7 @@
       "description": "Percentage of /sub fetches passing hard sanity checks (empty, broken_timestamps, wrong_script). Warnings (truncated, fps_drift) stay non-blocking.",
       "gridPos": {
         "x": 0,
-        "y": 111,
+        "y": 118,
         "w": 6,
         "h": 4
       },
@@ -4637,7 +4983,7 @@
       "description": "Percentage of translations passing QA gate (empty, cue_count_mismatch, mostly_untranslated, wrong_script). Failures skip writing to shared cache.",
       "gridPos": {
         "x": 6,
-        "y": 111,
+        "y": 118,
         "w": 6,
         "h": 4
       },
@@ -4703,7 +5049,7 @@
       "description": "Total subtitle and translation QA issues recorded (includes warnings like truncated and fps_drift).",
       "gridPos": {
         "x": 12,
-        "y": 111,
+        "y": 118,
         "w": 6,
         "h": 4
       },
@@ -4769,7 +5115,7 @@
       "description": "Total subtitle switch events (2s-15m window) and active promoted/demoted adjustments (>=2 distinct users).",
       "gridPos": {
         "x": 18,
-        "y": 111,
+        "y": 118,
         "w": 6,
         "h": 4
       },
@@ -4828,7 +5174,7 @@
       "description": "Subtitle and translation QA check rates split by pass/fail.",
       "gridPos": {
         "x": 0,
-        "y": 115,
+        "y": 122,
         "w": 8,
         "h": 7
       },
@@ -4908,7 +5254,7 @@
       "description": "Rate of detected QA issues (empty, broken_timestamps, truncated, wrong_script, fps_drift, cue_count_mismatch, mostly_untranslated). Appears once any issue fires.",
       "gridPos": {
         "x": 8,
-        "y": 115,
+        "y": 122,
         "w": 8,
         "h": 7
       },
@@ -4961,7 +5307,7 @@
       "description": "Cumulative switch detections, tracked contexts, promoted/demoted subtitles, and active score adjustments.",
       "gridPos": {
         "x": 16,
-        "y": 115,
+        "y": 122,
         "w": 8,
         "h": 7
       },
@@ -5050,7 +5396,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 122,
+        "y": 129,
         "w": 24,
         "h": 1
       },
@@ -5062,7 +5408,7 @@
       "title": "Route Requests, Egress & Latency",
       "gridPos": {
         "x": 0,
-        "y": 123,
+        "y": 130,
         "w": 24,
         "h": 8
       },
@@ -5320,7 +5666,7 @@
       "title": "App Events & Errors (Loki)",
       "gridPos": {
         "x": 0,
-        "y": 131,
+        "y": 138,
         "w": 24,
         "h": 9
       },
