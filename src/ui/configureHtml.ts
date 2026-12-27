@@ -54,10 +54,13 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
     /* Top Bar */
     .topbar {
-      height: 64px;
+      min-height: 64px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 0;
       border-bottom: 1px solid var(--hairline);
       margin-bottom: 48px;
     }
@@ -87,11 +90,16 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     .topbar-meta {
       display: flex;
       align-items: center;
-      gap: 16px;
+      flex-wrap: wrap;
+      gap: 12px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
       line-height: 16px;
       color: var(--muted);
+    }
+
+    .topbar-version {
+      white-space: nowrap;
     }
 
     .topbar-link {
@@ -215,6 +223,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 12px;
       margin-bottom: 12px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
@@ -301,6 +311,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       display: flex;
       flex-direction: column;
       gap: 20px;
+      min-width: 0;
     }
 
     /* Section Cards */
@@ -309,6 +320,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       border: 1px solid var(--hairline);
       border-radius: 16px;
       padding: 24px;
+      min-width: 0;
       transition: border-color 150ms var(--ease);
     }
 
@@ -782,12 +794,14 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       font-size: 13px;
       line-height: 20px;
       color: var(--text-secondary);
+      flex-wrap: wrap;
     }
 
     .summary-item strong {
       color: var(--text);
       font-weight: 500;
       text-align: right;
+      word-break: break-word;
     }
 
     .url-box {
@@ -995,6 +1009,115 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       border-color: var(--hairline-strong);
       color: var(--text);
     }
+
+    @media (max-width: 920px) {
+      .install-card {
+        position: static;
+      }
+    }
+
+    @media (max-width: 640px) {
+      body {
+        padding: 0 14px 48px;
+      }
+
+      .topbar {
+        margin-bottom: 28px;
+        gap: 10px;
+      }
+
+      .topbar-version {
+        display: none;
+      }
+
+      .topbar-meta {
+        gap: 8px;
+        width: 100%;
+        justify-content: space-between;
+      }
+
+      .topbar-star-pill {
+        white-space: nowrap;
+        font-size: 11px;
+        padding: 0 8px;
+      }
+
+      header.hero {
+        gap: 24px;
+        margin-bottom: 32px;
+      }
+
+      .hero-copy h1 {
+        font-size: 28px;
+        line-height: 33px;
+      }
+
+      .hero-copy p.subtitle {
+        font-size: 15px;
+        line-height: 22px;
+      }
+
+      .cinema-stage {
+        padding: 12px;
+      }
+
+      .cinema-screen {
+        height: 176px;
+        padding: 14px;
+      }
+
+      .cinema-scene-meta {
+        top: 10px;
+        left: 12px;
+        right: 12px;
+        font-size: 11px;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .cinema-cue-box {
+        padding: 10px 14px;
+      }
+
+      .card {
+        padding: 16px;
+        border-radius: 14px;
+      }
+
+      .lang-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        max-height: 320px;
+      }
+
+      .pill {
+        height: 40px;
+        padding: 0 9px;
+        font-size: 12px;
+      }
+
+      .pill-code {
+        display: none;
+      }
+
+      input[type="text"],
+      input[type="password"],
+      select {
+        font-size: 16px;
+        height: 40px;
+      }
+
+      select.ui-lang-select {
+        height: 34px;
+        font-size: 16px;
+      }
+
+      .star-sub-links,
+      .pre-install-star {
+        flex-wrap: wrap;
+        gap: 6px 12px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -1005,7 +1128,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         <span class="brand-name">RosettaSubs</span>
       </div>
       <div class="topbar-meta">
-        <span>org.stremio.rosettasubs • v1.1.8</span>
+        <span class="topbar-version">org.stremio.rosettasubs • v1.1.8</span>
         <select id="uiLangSelect" class="ui-lang-select" aria-label="Interface language">
           <option value="en">EN</option>
           <option value="es">ES</option>
