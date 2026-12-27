@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Quality & Learning",
   "uid": "rosettasubs-quality",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -440,7 +440,7 @@
         "x": 0,
         "y": 12,
         "w": 12,
-        "h": 6
+        "h": 5
       },
       "datasource": {
         "type": "prometheus",
@@ -459,21 +459,30 @@
         }
       ],
       "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "minVizHeight": 12,
         "reduceOptions": {
-          "values": false,
           "calcs": [
             "lastNotNull"
           ],
-          "fields": ""
-        },
-        "orientation": "horizontal",
-        "displayMode": "gradient",
-        "showUnfilled": true
+          "fields": "",
+          "values": false
+        }
       },
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": 0
+          "decimals": 0,
+          "min": 0,
+          "noValue": "0",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F2CC0C"
+          }
         },
         "overrides": []
       }
@@ -487,7 +496,7 @@
         "x": 12,
         "y": 12,
         "w": 12,
-        "h": 6
+        "h": 5
       },
       "datasource": {
         "type": "prometheus",
@@ -506,21 +515,30 @@
         }
       ],
       "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "minVizHeight": 12,
         "reduceOptions": {
-          "values": false,
           "calcs": [
             "lastNotNull"
           ],
-          "fields": ""
-        },
-        "orientation": "horizontal",
-        "displayMode": "gradient",
-        "showUnfilled": true
+          "fields": "",
+          "values": false
+        }
       },
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": 0
+          "decimals": 0,
+          "min": 0,
+          "noValue": "0",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FF780A"
+          }
         },
         "overrides": []
       }
