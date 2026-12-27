@@ -524,7 +524,7 @@ export class AccessLogger {
   }
 
   private async listLogFilesAsync(): Promise<
-    Array<{ file: string; fullPath: string; dateMs: number; size: number }>
+    Array<{ file: string; fullPath: string; dateMs: number; size: number }> | null
   > {
     try {
       const files = await fs.promises.readdir(this.logDir);
@@ -535,13 +535,21 @@ export class AccessLogger {
         const dateMs = Date.parse(`${match[1]}T00:00:00.000Z`);
         if (!Number.isFinite(dateMs)) continue;
         const fullPath = path.join(this.logDir, file);
-        const st = await fs.promises.stat(fullPath);
-        entries.push({ file, fullPath, dateMs, size: st.size });
+        try {
+          const st = await fs.promises.stat(fullPath);
+          entries.push({ file, fullPath, dateMs, size: st.size });
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+            this.reportWriteError(err);
+            return null;
+          }
+        }
       }
       entries.sort((a, b) => a.dateMs - b.dateMs);
       return entries;
-    } catch {
-      return [];
+    } catch (err) {
+      this.reportWriteError(err);
+      return null;
     }
   }
 
@@ -567,22 +575,32 @@ export class AccessLogger {
       return true;
     }
 
-    let entries = await this.listLogFilesAsync();
+    const listed = await this.listLogFilesAsync();
+    if (listed === null) {
+      return false;
+    }
+    let entries = listed;
     if (shouldCheckRetention) {
-      this.lastPrunedDateKey = todayKey;
       const cutoffMs = Date.parse(`${todayKey}T00:00:00.000Z`) - this.retentionDays * DAY_MS;
       const kept: typeof entries = [];
+      let allExpiredDeleted = true;
       for (const entry of entries) {
         if (entry.dateMs < cutoffMs) {
           try {
             await fs.promises.unlink(entry.fullPath);
           } catch (err) {
-            this.reportWriteError(err);
-            kept.push(entry);
+            if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+              allExpiredDeleted = false;
+              this.reportWriteError(err);
+              kept.push(entry);
+            }
           }
         } else {
           kept.push(entry);
         }
+      }
+      if (allExpiredDeleted) {
+        this.lastPrunedDateKey = todayKey;
       }
       entries = kept;
     }
