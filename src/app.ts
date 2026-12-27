@@ -5,7 +5,8 @@ import {
   decodeConfig,
   decodeDualToken,
   decodeProxyToken,
-  decodeTranslateToken
+  decodeTranslateToken,
+  getServerAiConfig
 } from './config';
 import { buildManifest } from './manifest';
 import { renderConfigurePage } from './ui/configureHtml';
@@ -58,13 +59,6 @@ function setSecurityHeaders(_req: Request, res: Response, next: () => void): voi
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   next();
-}
-
-function hasCustomAiBaseUrl(aiBaseUrl?: string): boolean {
-  const clean = (aiBaseUrl || '').trim().replace(/\/+$/, '');
-  if (!clean) return false;
-  const defaultBase = (process.env.AI_BASE_URL || '').trim().replace(/\/+$/, '');
-  return clean !== defaultBase;
 }
 
 function normalizePath(reqPath: string): string {
@@ -429,17 +423,11 @@ export function createApp(options?: {
   const prewarmEnvEnabled = process.env.PREWARM_ENABLED !== 'false';
 
   const prepareTranslationJob = (payload: TranslateTokenPayload, origin: JobOrigin = 'user') => {
+    const serverAi = getServerAiConfig();
     const canonSrc = canonicalSubtitleCacheUrl(payload.src.u);
-    const customBaseUrl = hasCustomAiBaseUrl(payload.aiBaseUrl);
-    const baseUrlKey = customBaseUrl
-      ? crypto.createHash('sha256').update(payload.aiBaseUrl!.trim()).digest('hex').slice(0, 12)
-      : '';
-    const cacheKey = `tr:${payload.aiProvider}:${payload.aiModel ?? ''}:${baseUrlKey}:${payload.fromLang}:${payload.toLang}:${canonSrc}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
     const sharedKey = `tr:shared:${payload.fromLang}:${payload.toLang}:${canonSrc}:${payload.src.se ?? ''}:${payload.src.ep ?? ''}`;
-    const cached = customBaseUrl
-      ? subtitleContentCache.get(cacheKey)
-      : subtitleContentCache.get(sharedKey) || subtitleContentCache.get(cacheKey);
-    const jobKey = payload.aiApiKey || customBaseUrl ? cacheKey : sharedKey;
+    const cached = subtitleContentCache.get(sharedKey);
+    const jobKey = sharedKey;
 
     const getOrStartJob = (): Promise<string> => {
       let job = inFlightJobs.get(jobKey);
@@ -457,20 +445,15 @@ export function createApp(options?: {
             srtContent: sourceSrt,
             fromLang: payload.fromLang,
             toLang: payload.toLang,
-            aiProvider: payload.aiProvider,
-            apiKey: payload.aiApiKey,
-            model: payload.aiModel,
-            baseUrl: payload.aiBaseUrl,
+            aiProvider: serverAi.aiProvider,
+            apiKey: serverAi.apiKey,
+            model: serverAi.model,
+            baseUrl: serverAi.baseUrl,
             origin
           });
 
           if (translatedSrt.trim()) {
-            if (!customBaseUrl && !payload.aiApiKey) {
-              subtitleContentCache.set(sharedKey, translatedSrt);
-            }
-            if (payload.aiApiKey || customBaseUrl) {
-              subtitleContentCache.set(cacheKey, translatedSrt);
-            }
+            subtitleContentCache.set(sharedKey, translatedSrt);
           }
           return translatedSrt;
         })();
@@ -486,11 +469,7 @@ export function createApp(options?: {
   };
 
   const prepareDualJob = (payload: DualTokenPayload, origin: JobOrigin = 'user') => {
-    const customBaseUrl = hasCustomAiBaseUrl(payload.aiBaseUrl);
-    const baseUrlKey = customBaseUrl
-      ? crypto.createHash('sha256').update(payload.aiBaseUrl!.trim()).digest('hex').slice(0, 12)
-      : '';
-    const usesAi = !payload.primary || !payload.secondary || Boolean(payload.annotate);
+    const serverAi = getServerAiConfig();
     const cacheKey = [
       'dual',
       canonicalSubtitleCacheUrl(payload.primary?.u ?? ''),
@@ -498,23 +477,18 @@ export function createApp(options?: {
       payload.primaryLang,
       payload.secondaryLang,
       payload.annotate ? 'ann1' : 'ann0',
-      payload.annotate ? (payload.aiProvider ?? '') : '',
-      payload.annotate ? (payload.aiModel ?? '') : '',
-      usesAi ? baseUrlKey : '',
+      payload.annotate ? serverAi.aiProvider : '',
+      payload.annotate ? (serverAi.model ?? '') : '',
       payload.primary?.se ?? payload.secondary?.se ?? '',
       payload.primary?.ep ?? payload.secondary?.ep ?? ''
     ].join(':');
     const cached = subtitleContentCache.get(cacheKey);
-    const jobKey =
-      (payload.aiApiKey && payload.annotate) || (usesAi && customBaseUrl)
-        ? `${cacheKey}:${(payload.aiApiKey || '').slice(-8)}`
-        : cacheKey;
+    const jobKey = cacheKey;
 
     const getOrStartJob = (): Promise<string> => {
       let job = inFlightJobs.get(jobKey);
       if (!job) {
         job = (async () => {
-          const aiProvider = payload.aiProvider || 'gemini';
           let primarySrt = '';
           let secondarySrt = '';
 
@@ -538,10 +512,10 @@ export function createApp(options?: {
               srtContent: primarySrt,
               fromLang: payload.primaryLang,
               toLang: payload.secondaryLang,
-              aiProvider,
-              apiKey: payload.aiApiKey,
-              model: payload.aiModel,
-              baseUrl: payload.aiBaseUrl,
+              aiProvider: serverAi.aiProvider,
+              apiKey: serverAi.apiKey,
+              model: serverAi.model,
+              baseUrl: serverAi.baseUrl,
               origin
             });
           } else if (payload.secondary) {
@@ -553,10 +527,10 @@ export function createApp(options?: {
               srtContent: secondarySrt,
               fromLang: payload.secondaryLang,
               toLang: payload.primaryLang,
-              aiProvider,
-              apiKey: payload.aiApiKey,
-              model: payload.aiModel,
-              baseUrl: payload.aiBaseUrl,
+              aiProvider: serverAi.aiProvider,
+              apiKey: serverAi.apiKey,
+              model: serverAi.model,
+              baseUrl: serverAi.baseUrl,
               origin
             });
           }
@@ -567,10 +541,10 @@ export function createApp(options?: {
                 srtContent: primarySrt,
                 fromLang: payload.primaryLang,
                 toLang: payload.secondaryLang,
-                aiProvider,
-                apiKey: payload.aiApiKey,
-                model: payload.aiModel,
-                baseUrl: payload.aiBaseUrl,
+                aiProvider: serverAi.aiProvider,
+                apiKey: serverAi.apiKey,
+                model: serverAi.model,
+                baseUrl: serverAi.baseUrl,
                 origin
               });
             } catch (annErr) {
@@ -629,7 +603,7 @@ export function createApp(options?: {
         dualSubtitles: config.dualSubtitles,
         dualSubtitlesAnnotate: Boolean(config.dualSubtitlesAnnotate),
         aiMode: config.aiMode,
-        hasByokAi: Boolean(config.aiApiKey),
+        hasByokAi: false,
         hasOsKey: Boolean(config.openSubtitlesApiKey),
         hasSubdlKey: Boolean(config.subdlApiKey),
         proxySubtitles: config.proxySubtitles,
@@ -692,8 +666,7 @@ export function createApp(options?: {
         if (
           prewarmDualPayload &&
           (prewarmDualPayload.primary || prewarmDualPayload.secondary) &&
-          !prewarmDualPayload.annotate &&
-          !prewarmDualPayload.aiApiKey
+          !prewarmDualPayload.annotate
         ) {
           const { cached, jobKey, getOrStartJob } = prepareDualJob(prewarmDualPayload, 'prewarm');
           if (!cached && !inFlightJobs.has(jobKey) && activePrewarms < MAX_CONCURRENT_PREWARMS) {
@@ -716,8 +689,7 @@ export function createApp(options?: {
           shouldPrewarmTranslate &&
           prewarmPayload &&
           prewarmPayload.src &&
-          prewarmPayload.toLang &&
-          !prewarmPayload.aiApiKey
+          prewarmPayload.toLang
         ) {
           const { cached, jobKey, getOrStartJob } = prepareTranslationJob(prewarmPayload, 'prewarm');
           if (!cached && !inFlightJobs.has(jobKey) && activePrewarms < MAX_CONCURRENT_PREWARMS) {
@@ -900,13 +872,14 @@ export function createApp(options?: {
       return;
     }
 
+    const serverAi = getServerAiConfig();
     const { cached, getOrStartJob } = prepareTranslationJob(payload, 'user');
     logCtx.translation = {
       fromLang: payload.fromLang ?? null,
       toLang: payload.toLang,
-      aiProvider: payload.aiProvider ?? null,
-      aiModel: payload.aiModel ?? null,
-      hasByokAi: Boolean(payload.aiApiKey),
+      aiProvider: serverAi.aiProvider,
+      aiModel: serverAi.model ?? null,
+      hasByokAi: false,
       cacheHit: Boolean(cached),
       upstreamHost: extractUpstreamHost(payload.src.u),
       validToken: true
@@ -926,7 +899,7 @@ export function createApp(options?: {
       const translatedSrt = await getOrStartJob();
 
       logEvent(
-        `[TRANSLATE-OK] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} bytes=${Buffer.byteLength(translatedSrt, 'utf8')}`
+        `[TRANSLATE-OK] provider=${serverAi.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} bytes=${Buffer.byteLength(translatedSrt, 'utf8')}`
       );
       sendSubtitleResponse(req, res, translatedSrt, 'public, max-age=86400');
     } catch (err) {
@@ -935,7 +908,7 @@ export function createApp(options?: {
       const status = resolveSubtitleErrorStatus(err);
       logCtx.error = { code: `http_${status}`, message: msg };
       logEvent(
-        `[TRANSLATE-ERR] provider=${payload.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
+        `[TRANSLATE-ERR] provider=${serverAi.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
       );
       res.status(status).send(msg);
     }
@@ -967,6 +940,7 @@ export function createApp(options?: {
       return;
     }
 
+    const serverAi = getServerAiConfig();
     const { cached, getOrStartJob } = prepareDualJob(payload, 'user');
     logCtx.dual = {
       primaryLang: payload.primaryLang,
@@ -974,8 +948,8 @@ export function createApp(options?: {
       hasPrimary: Boolean(payload.primary),
       hasSecondary: Boolean(payload.secondary),
       annotate: Boolean(payload.annotate),
-      aiProvider: payload.aiProvider ?? null,
-      hasByokAi: Boolean(payload.aiApiKey),
+      aiProvider: serverAi.aiProvider,
+      hasByokAi: false,
       cacheHit: Boolean(cached),
       upstreamHost: extractUpstreamHost(payload.primary?.u || payload.secondary?.u),
       validToken: true

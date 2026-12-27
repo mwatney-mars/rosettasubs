@@ -98,23 +98,23 @@ describe('Language Utilities', () => {
 });
 
 describe('Config & Token Encoding', () => {
-  it('round-trips AddonConfig via base64url', () => {
+  it('round-trips AddonConfig via base64url and ignores legacy AI BYOK fields', () => {
     const encoded = encodeConfig({
       languages: ['eng', 'jpn'],
       providers: ['wyzie', 'opensubtitles'],
       openSubtitlesApiKey: 'os-secret',
-      aiProvider: 'gemini',
-      aiApiKey: 'gem-secret',
       aiMode: 'always',
       proxySubtitles: true,
-      includeHearingImpaired: false
-    });
+      includeHearingImpaired: false,
+      ...({ aiApiKey: 'gem-secret', aiBaseUrl: 'https://evil.example.com' } as Record<string, unknown>)
+    } as Parameters<typeof encodeConfig>[0]);
 
-    const decoded = decodeConfig(encoded);
+    const decoded = decodeConfig(encoded) as unknown as Record<string, unknown>;
     expect(decoded.languages).toEqual(['eng', 'jpn']);
     expect(decoded.providers).toEqual(['wyzie', 'opensubtitles']);
     expect(decoded.openSubtitlesApiKey).toBe('os-secret');
-    expect(decoded.aiApiKey).toBe('gem-secret');
+    expect(decoded.aiApiKey).toBeUndefined();
+    expect(decoded.aiBaseUrl).toBeUndefined();
     expect(decoded.aiMode).toBe('always');
     expect(decoded.includeHearingImpaired).toBe(false);
   });
@@ -513,14 +513,14 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.text).toContain('RosettaSubs');
-    expect(res.text).toMatch(/<details id="byokDrawer"[^>]*>/);
-    expect(res.text).not.toMatch(/<details id="byokDrawer"[^>]*\bopen\b/);
+    expect(res.text).not.toContain('id="byokDrawer"');
+    expect(res.text).not.toContain('id="aiApiKey"');
 
     const scriptMatch = res.text.match(/<script>([\s\S]*?)<\/script>/);
     expect(scriptMatch).not.toBeNull();
     expect(() => new vm.Script(scriptMatch![1])).not.toThrow();
 
-    const cfg = encodeConfig({ languages: ['spa'], aiApiKey: 'AIzaTestKey123' });
+    const cfg = encodeConfig({ languages: ['spa'] });
     const cfgRes = await request(app).get(`/${cfg}/configure`);
     expect(cfgRes.status).toBe(200);
     const cfgScriptMatch = cfgRes.text.match(/<script>([\s\S]*?)<\/script>/);
@@ -665,21 +665,26 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       return new Response('', { status: 404 });
     });
 
-    const token = encodeTranslateToken({
-      src: { u: 'https://example.com/source.srt', f: 'srt' },
-      fromLang: 'eng',
-      toLang: 'spa',
-      aiProvider: 'gemini',
-      aiApiKey: 'test-key'
-    });
+    const prevGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'test-key';
+    try {
+      const token = encodeTranslateToken({
+        src: { u: 'https://example.com/source.srt', f: 'srt' },
+        fromLang: 'eng',
+        toLang: 'spa'
+      });
 
-    const res = await request(app).get(`/translate/${token}.srt`);
-    expect(res.status).toBe(200);
-    expect(res.text).toContain('00:00:01,000 --> 00:00:03,000');
-    expect(res.text).toContain('Despierta, Neo.');
+      const res = await request(app).get(`/translate/${token}.srt`);
+      expect(res.status).toBe(200);
+      expect(res.text).toContain('00:00:01,000 --> 00:00:03,000');
+      expect(res.text).toContain('Despierta, Neo.');
+    } finally {
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+    }
   });
 
-  it('auto-upgrades retired gemini-2.0-flash, strips models/ prefix, and routes AQ. keys to Gemini even if openai is selected', async () => {
+  it('auto-upgrades retired gemini-2.0-flash, strips models/ prefix, and routes server AQ. keys to Gemini', async () => {
     const calledUrls: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
@@ -714,23 +719,31 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       return new Response('', { status: 404 });
     });
 
-    const token = encodeTranslateToken({
-      src: { u: 'https://example.com/source.srt', f: 'srt' },
-      fromLang: 'eng',
-      toLang: 'ara',
-      aiProvider: 'openai',
-      aiApiKey: 'AQ.Ab8RN_test_google_key',
-      aiModel: 'models/gemini-2.0-flash'
-    });
+    const prevGemini = process.env.GEMINI_API_KEY;
+    const prevModel = process.env.AI_MODEL;
+    process.env.GEMINI_API_KEY = 'AQ.Ab8RN_test_google_key';
+    process.env.AI_MODEL = 'models/gemini-2.0-flash';
+    try {
+      const token = encodeTranslateToken({
+        src: { u: 'https://example.com/source.srt', f: 'srt' },
+        fromLang: 'eng',
+        toLang: 'ara'
+      });
 
-    const res = await request(app).get(`/translate/${token}.srt`);
-    expect(res.status).toBe(200);
-    expect(res.text).toContain('استيقظ يا نيو.');
-    expect(calledUrls.some((u) => u.includes('models%2F'))).toBe(false);
-    expect(calledUrls.some((u) => u.includes('api.openai.com'))).toBe(false);
+      const res = await request(app).get(`/translate/${token}.srt`);
+      expect(res.status).toBe(200);
+      expect(res.text).toContain('استيقظ يا نيو.');
+      expect(calledUrls.some((u) => u.includes('models%2F'))).toBe(false);
+      expect(calledUrls.some((u) => u.includes('api.openai.com'))).toBe(false);
+    } finally {
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+      if (prevModel === undefined) delete process.env.AI_MODEL;
+      else process.env.AI_MODEL = prevModel;
+    }
   });
 
-  it('uses Google Free first even with BYOK key, shares cache, and rescues Google 429 via Gemini cooldowns and quotaFallback', async () => {
+  it('uses Google Free first with server AI key, shares cache, and rescues Google 429 via Gemini cooldowns and quotaFallback', async () => {
     let geminiCalls = 0;
     let gtxCalls = 0;
     let gtxStatus = 200;
@@ -764,94 +777,85 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       return new Response('', { status: 404 });
     });
 
-    // 1. Even with aiApiKey set, Google Free runs first and populates sharedKey for keyless users
-    const byokToken = encodeTranslateToken({
-      src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
-      fromLang: 'eng',
-      toLang: 'ron',
-      aiProvider: 'gemini',
-      aiApiKey: 'AIzaSy_valid_byok_key'
-    });
-    const keylessToken = encodeTranslateToken({
-      src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
-      fromLang: 'eng',
-      toLang: 'ron',
-      aiProvider: 'gemini'
-    });
+    const prevGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'AIzaSy_server_quota_key';
+    try {
+      // 1. Even with server key set, Google Free runs first and populates sharedKey
+      const tok1 = encodeTranslateToken({
+        src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
+        fromLang: 'eng',
+        toLang: 'ron'
+      });
+      const tok2 = encodeTranslateToken({
+        src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
+        fromLang: 'eng',
+        toLang: 'ron'
+      });
 
-    const [byokRes, keylessRes] = await Promise.all([
-      request(app).get(`/translate/${byokToken}.srt`),
-      request(app).get(`/translate/${keylessToken}.srt`)
-    ]);
-    expect(byokRes.status).toBe(200);
-    expect(keylessRes.status).toBe(200);
-    expect(byokRes.text).toContain('Salut Lume');
-    expect(keylessRes.text).toContain('Salut Lume');
-    expect(gtxCalls).toBe(1);
-    expect(geminiCalls).toBe(0);
+      const [res1, res2] = await Promise.all([
+        request(app).get(`/translate/${tok1}.srt`),
+        request(app).get(`/translate/${tok2}.srt`)
+      ]);
+      expect(res1.status).toBe(200);
+      expect(res2.status).toBe(200);
+      expect(res1.text).toContain('Salut Lume');
+      expect(res2.text).toContain('Salut Lume');
+      expect(gtxCalls).toBe(1);
+      expect(geminiCalls).toBe(0);
 
-    // 2a. When Google Free returns 429 and all Gemini models fail with 429, sets cooldowns and returns 502
-    subtitleContentCache.clear();
-    vi.restoreAllMocks();
-    geminiCalls = 0;
-    gtxCalls = 0;
-    let googleRecovered = false;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = String(input);
-      if (url === 'https://example.com/quota-test.srt') {
-        return new Response('1\n00:00:01,000 --> 00:00:03,000\nHello world\n', {
-          status: 200
-        });
-      }
-      if (url.includes('clients5.google.com/translate_a/t')) {
-        gtxCalls++;
-        if (!googleRecovered) {
-          return new Response('Rate limited', { status: 429 });
+      // 2a. When Google Free returns 429 and all Gemini models fail with 429, sets cooldowns and returns 502
+      subtitleContentCache.clear();
+      vi.restoreAllMocks();
+      geminiCalls = 0;
+      gtxCalls = 0;
+      let googleRecovered = false;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url === 'https://example.com/quota-test.srt') {
+          return new Response('1\n00:00:01,000 --> 00:00:03,000\nHello world\n', {
+            status: 200
+          });
         }
-        return new Response(JSON.stringify(['Salut Lume 2']), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        });
-      }
-      if (url.includes('generativelanguage.googleapis.com')) {
-        geminiCalls++;
-        return new Response(
-          JSON.stringify({
-            error: { code: 429, message: 'You exceeded your current quota' }
-          }),
-          { status: 429, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      return new Response('', { status: 404 });
-    });
+        if (url.includes('clients5.google.com/translate_a/t')) {
+          gtxCalls++;
+          if (!googleRecovered) {
+            return new Response('Rate limited', { status: 429 });
+          }
+          return new Response(JSON.stringify(['Salut Lume 2']), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        if (url.includes('generativelanguage.googleapis.com')) {
+          geminiCalls++;
+          return new Response(
+            JSON.stringify({
+              error: { code: 429, message: 'You exceeded your current quota' }
+            }),
+            { status: 429, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('', { status: 404 });
+      });
 
-    const rescueToken1 = encodeTranslateToken({
-      src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
-      fromLang: 'eng',
-      toLang: 'ron',
-      aiProvider: 'gemini',
-      aiApiKey: 'AIzaSy_exhausted_quota_key_1'
-    });
-    const rescueRes1 = await request(app).get(`/translate/${rescueToken1}.srt`);
-    expect(rescueRes1.status).toBe(502);
-    expect(gtxCalls).toBe(1);
-    expect(geminiCalls).toBeGreaterThan(1);
+      const rescueRes1 = await request(app).get(`/translate/${tok1}.srt`);
+      expect(rescueRes1.status).toBe(502);
+      expect(gtxCalls).toBe(1);
+      expect(geminiCalls).toBeGreaterThan(1);
 
-    // 2b. When Google Free starts on cooldown and all Gemini models fail with 429, one quotaFallback rescues
-    googleRecovered = true;
-    const geminiBefore2b = geminiCalls;
-    const rescueToken2 = encodeTranslateToken({
-      src: { u: 'https://example.com/quota-test.srt', f: 'srt' },
-      fromLang: 'eng',
-      toLang: 'ron',
-      aiProvider: 'gemini',
-      aiApiKey: 'AIzaSy_exhausted_quota_key_2'
-    });
-    const rescueRes2 = await request(app).get(`/translate/${rescueToken2}.srt`);
-    expect(rescueRes2.status).toBe(200);
-    expect(rescueRes2.text).toContain('Salut Lume 2');
-    expect(geminiCalls - geminiBefore2b).toBeGreaterThan(1);
-    expect(gtxCalls).toBe(2);
+      // 2b. When Google Free starts on cooldown and server Gemini models are already cooled down,
+      // skips Gemini immediately and one quotaFallback rescues
+      googleRecovered = true;
+      const geminiBefore2b = geminiCalls;
+      const rescueRes2 = await request(app).get(`/translate/${tok2}.srt`);
+      expect(rescueRes2.status).toBe(200);
+      expect(rescueRes2.text).toContain('Salut Lume 2');
+      expect(geminiCalls - geminiBefore2b).toBe(0);
+      expect(gtxCalls).toBe(2);
+    } finally {
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+    }
   });
 
   it('emits and translates fallback tracks via translateBatchViaGoogleFree even when the user does not provide an AI API key', async () => {
@@ -1153,41 +1157,44 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       return new Response('[]', { status: 200 });
     });
 
-    const cfg = encodeConfig({
-      languages: ['spa', 'eng'],
-      providers: ['wyzie'],
-      aiProvider: 'gemini',
-      aiApiKey: 'test-gemini-key',
-      aiMode: 'fallback',
-      proxySubtitles: true,
-      dualSubtitles: true,
-      dualSubtitlesNativeLang: 'eng',
-      dualSubtitlesAnnotate: true
-    });
+    const prevGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    try {
+      const cfg = encodeConfig({
+        languages: ['spa', 'eng'],
+        providers: ['wyzie'],
+        aiMode: 'fallback',
+        proxySubtitles: true,
+        dualSubtitles: true,
+        dualSubtitlesNativeLang: 'eng',
+        dualSubtitlesAnnotate: true
+      });
 
-    const listRes = await request(app).get(`/${cfg}/subtitles/movie/tt0133093.json`);
-    expect(listRes.status).toBe(200);
+      const listRes = await request(app).get(`/${cfg}/subtitles/movie/tt0133093.json`);
+      expect(listRes.status).toBe(200);
 
-    const dualTrack = listRes.body.subtitles.find((s: { id: string }) =>
-      s.id.startsWith('dual-spa-eng-')
-    );
-    expect(dualTrack).toBeDefined();
-    expect(dualTrack.url).toContain('/dual/');
+      const dualTrack = listRes.body.subtitles.find((s: { id: string }) =>
+        s.id.startsWith('dual-spa-eng-')
+      );
+      expect(dualTrack).toBeDefined();
+      expect(dualTrack.url).toContain('/dual/');
 
-    const dualToken = encodeDualToken({
-      primary: { u: 'https://example.com/sub-es.srt', f: 'srt' },
-      secondary: { u: 'https://example.com/sub-en.srt', f: 'srt' },
-      primaryLang: 'spa',
-      secondaryLang: 'eng',
-      annotate: true,
-      aiProvider: 'gemini',
-      aiApiKey: 'test-gemini-key'
-    });
+      const dualToken = encodeDualToken({
+        primary: { u: 'https://example.com/sub-es.srt', f: 'srt' },
+        secondary: { u: 'https://example.com/sub-en.srt', f: 'srt' },
+        primaryLang: 'spa',
+        secondaryLang: 'eng',
+        annotate: true
+      });
 
-    const dualRes = await request(app).get(`/dual/${dualToken}.srt`);
-    expect(dualRes.status).toBe(200);
-    expect(dualRes.text).toContain('<b>No manches, güey. [no manches: no way / kidding me]</b>');
-    expect(dualRes.text).toContain('<font color="#999999">No way, dude.</font>');
+      const dualRes = await request(app).get(`/dual/${dualToken}.srt`);
+      expect(dualRes.status).toBe(200);
+      expect(dualRes.text).toContain('<b>No manches, güey. [no manches: no way / kidding me]</b>');
+      expect(dualRes.text).toContain('<font color="#999999">No way, dude.</font>');
+    } finally {
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+    }
   });
 
   it('serves private observability dashboard on LAN and hides it from public Cloudflare requests', async () => {
@@ -1449,32 +1456,35 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(directCues[2].text).toBe('...');
     expect(directCues[3].text).toBe('Olá.');
 
-    // First request hits Google 429, puts gemini-2.5-flash on cooldown, and succeeds via fallback Gemini model
-    const token1 = encodeTranslateToken({
-      src: { u: 'https://example.com/cooldown-src.srt', f: 'srt' },
-      fromLang: 'eng',
-      toLang: 'spa',
-      aiProvider: 'gemini',
-      aiApiKey: 'AIzaSy_cooldown_fast_skip_test'
-    });
-    const res1 = await request(app).get(`/translate/${token1}.srt`);
-    expect(res1.status).toBe(200);
-    expect(res1.text).toContain('Hola.');
-    const geminiCallsAfterFirst = geminiCalls;
-    expect(geminiCallsAfterFirst).toBe(2);
+    const prevGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'AIzaSy_cooldown_fast_skip_test';
+    try {
+      // First request hits Google 429, puts gemini-2.5-flash on cooldown, and succeeds via fallback Gemini model
+      const token1 = encodeTranslateToken({
+        src: { u: 'https://example.com/cooldown-src.srt', f: 'srt' },
+        fromLang: 'eng',
+        toLang: 'spa'
+      });
+      const res1 = await request(app).get(`/translate/${token1}.srt`);
+      expect(res1.status).toBe(200);
+      expect(res1.text).toContain('Hola.');
+      const geminiCallsAfterFirst = geminiCalls;
+      expect(geminiCallsAfterFirst).toBe(2);
 
-    // Second request skips cooled-down Google Free and cooled-down gemini-2.5-flash immediately (1 Gemini call)
-    const token2 = encodeTranslateToken({
-      src: { u: 'https://example.com/cooldown-src.srt', f: 'srt' },
-      fromLang: 'eng',
-      toLang: 'fre',
-      aiProvider: 'gemini',
-      aiApiKey: 'AIzaSy_cooldown_fast_skip_test'
-    });
-    const res2 = await request(app).get(`/translate/${token2}.srt`);
-    expect(res2.status).toBe(200);
-    expect(geminiCalls - geminiCallsAfterFirst).toBe(1);
-    expect(gtxCalls).toBe(2);
+      // Second request skips cooled-down Google Free and cooled-down gemini-2.5-flash immediately (1 Gemini call)
+      const token2 = encodeTranslateToken({
+        src: { u: 'https://example.com/cooldown-src.srt', f: 'srt' },
+        fromLang: 'eng',
+        toLang: 'fre'
+      });
+      const res2 = await request(app).get(`/translate/${token2}.srt`);
+      expect(res2.status).toBe(200);
+      expect(geminiCalls - geminiCallsAfterFirst).toBe(1);
+      expect(gtxCalls).toBe(2);
+    } finally {
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+    }
   });
 
   it('splits Google Free into 50-cue chunks and fires a 1500ms straggler hedge that aborts the slow attempt', async () => {
@@ -1839,10 +1849,8 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       src: { u: 'https://public-mirror.example.com/ok.srt', f: 'srt' },
       fromLang: 'eng',
       toLang: 'spa',
-      aiProvider: 'gemini',
-      aiApiKey: 'AIzaTestKey',
-      aiBaseUrl: 'http://127.0.0.1:8080'
-    });
+      ...({ aiApiKey: 'AIzaTestKey', aiBaseUrl: 'http://127.0.0.1:8080' } as Record<string, unknown>)
+    } as Parameters<typeof encodeTranslateToken>[0]);
     vi.restoreAllMocks();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
@@ -1856,7 +1864,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       return new Response('', { status: 404 });
     });
     const trSsrfRes = await request(app).get(`/translate/${trTok}.srt`);
-    expect(trSsrfRes.status).toBe(400);
+    expect(trSsrfRes.status).toBe(502);
     expect(calledUrls.some((u) => u.includes('127.0.0.1'))).toBe(false);
 
     // DNS rebinding checks via lookupFn
@@ -3047,30 +3055,29 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       .send({ pad: 'a'.repeat(150 * 1024) });
     expect(bigRes.status).toBe(413);
 
-    // Custom aiBaseUrl translation must NOT poison tr:shared:* for other users
+    // Legacy token with aiApiKey/aiBaseUrl is completely ignored and never contacts evil.example.com
     const srcUrl = 'https://public-mirror.example.com/cache-poison-test.srt';
     const customTok = encodeTranslateToken({
       src: { u: srcUrl, f: 'srt' },
       fromLang: 'eng',
       toLang: 'spa',
-      aiProvider: 'openai',
-      aiApiKey: 'sk-attacker',
-      aiBaseUrl: 'https://evil.example.com'
-    });
+      ...({ aiProvider: 'openai', aiApiKey: 'sk-attacker', aiBaseUrl: 'https://evil.example.com' } as Record<string, unknown>)
+    } as Parameters<typeof encodeTranslateToken>[0]);
     const normalTok = encodeTranslateToken({
       src: { u: srcUrl, f: 'srt' },
       fromLang: 'eng',
-      toLang: 'spa',
-      aiProvider: 'gemini'
+      toLang: 'spa'
     });
 
     let allowGoogleFree = false;
+    let evilCalled = false;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
       if (url === srcUrl) {
         return new Response('1\n00:00:01,000 --> 00:00:02,000\nHello world\n', { status: 200 });
       }
       if (url.startsWith('https://evil.example.com/')) {
+        evilCalled = true;
         return new Response(
           JSON.stringify({
             choices: [{ message: { content: JSON.stringify([{ i: 1, t: 'POISONED TEXT' }]) } }]
@@ -3091,8 +3098,8 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     });
 
     const poisonedRes = await request(app).get(`/translate/${customTok}.srt`);
-    expect(poisonedRes.status).toBe(200);
-    expect(poisonedRes.text).toContain('POISONED TEXT');
+    expect(poisonedRes.status).toBe(502);
+    expect(evilCalled).toBe(false);
 
     allowGoogleFree = true;
     const cleanRes = await request(app).get(`/translate/${normalTok}.srt`);
@@ -3138,11 +3145,10 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
         src: { u: srcUrl, f: 'srt' },
         fromLang: 'eng',
         toLang: 'spa',
-        aiProvider: 'gemini',
-        aiBaseUrl: 'https://attacker.example.com'
-      });
+        ...({ aiProvider: 'gemini', aiBaseUrl: 'https://attacker.example.com' } as Record<string, unknown>)
+      } as Parameters<typeof encodeTranslateToken>[0]);
       const trExfilRes = await request(app).get(`/translate/${trExfilTok}.srt`);
-      expect(trExfilRes.status).toBe(400);
+      expect(trExfilRes.status).toBe(200);
 
       const dualExfilTok = encodeDualToken({
         primary: { u: srcUrl, f: 'srt' },
@@ -3150,11 +3156,10 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
         primaryLang: 'eng',
         secondaryLang: 'spa',
         annotate: true,
-        aiProvider: 'openai',
-        aiBaseUrl: 'https://attacker.example.com'
-      });
+        ...({ aiProvider: 'openai', aiBaseUrl: 'https://attacker.example.com' } as Record<string, unknown>)
+      } as Parameters<typeof encodeDualToken>[0]);
       const dualExfilRes = await request(app).get(`/dual/${dualExfilTok}.srt`);
-      expect(dualExfilRes.status).toBe(400);
+      expect(dualExfilRes.status).toBe(200);
       expect(exfilHits).toEqual([]);
     } finally {
       if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;

@@ -8,7 +8,12 @@ import {
 } from '../types';
 import type { SearchLatencyExperimentArm } from '../metrics';
 import { searchCache } from '../cache';
-import { encodeDualToken, encodeProxyToken, encodeTranslateToken } from '../config';
+import {
+  encodeDualToken,
+  encodeProxyToken,
+  encodeTranslateToken,
+  getServerAiConfig
+} from '../config';
 import { isDeadSubtitleUrl } from './fetcher';
 import { hasActiveWyzieKey, searchWyzie } from './wyzie';
 import { searchOpenSubtitles } from './opensubtitles';
@@ -514,13 +519,9 @@ export async function getStremioSubtitles(
 
   const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
   const stremioSubs: StremioSubtitle[] = [];
-  const hasAiKey = Boolean(
-    config.aiApiKey ||
-      (config.aiProvider === 'openai'
-        ? process.env.OPENAI_API_KEY
-        : process.env.GEMINI_API_KEY)
-  );
-  const aiDisplayName = config.aiProvider === 'openai' ? 'OpenAI' : 'Gemini';
+  const serverAi = getServerAiConfig();
+  const hasAiKey = Boolean(serverAi.apiKey);
+  const aiDisplayName = serverAi.aiProvider === 'openai' ? 'OpenAI' : 'Gemini';
 
   if (config.dualSubtitles) {
     const secondaryCandidates = byLang.get(nativeLang) || [];
@@ -552,11 +553,7 @@ export async function getStremioSubtitles(
           ),
           primaryLang: lang,
           secondaryLang: nativeLang,
-          annotate: Boolean(config.dualSubtitlesAnnotate && hasAiKey),
-          aiProvider: config.aiProvider,
-          aiApiKey: config.aiApiKey,
-          aiModel: config.aiModel,
-          aiBaseUrl: config.aiBaseUrl
+          annotate: Boolean(config.dualSubtitlesAnnotate && hasAiKey)
         });
         const relSummary = summarizeRelease(bestPrimary.releaseName);
         const label = [
@@ -586,11 +583,7 @@ export async function getStremioSubtitles(
             ),
             primaryLang: lang,
             secondaryLang: nativeLang,
-            annotate: Boolean(config.dualSubtitlesAnnotate && hasAiKey),
-            aiProvider: config.aiProvider,
-            aiApiKey: config.aiApiKey,
-            aiModel: config.aiModel,
-            aiBaseUrl: config.aiBaseUrl
+            annotate: Boolean(config.dualSubtitlesAnnotate && hasAiKey)
           });
           const label = `${formatLangShort(lang)}+${formatLangShort(nativeLang)} • Dual + AI (${aiDisplayName})`;
           stremioSubs.push({
@@ -612,11 +605,7 @@ export async function getStremioSubtitles(
             ),
             primaryLang: lang,
             secondaryLang: nativeLang,
-            annotate: Boolean(config.dualSubtitlesAnnotate && hasAiKey),
-            aiProvider: config.aiProvider,
-            aiApiKey: config.aiApiKey,
-            aiModel: config.aiModel,
-            aiBaseUrl: config.aiBaseUrl
+            annotate: Boolean(config.dualSubtitlesAnnotate && hasAiKey)
           });
           const label = `${formatLangShort(lang)}+${formatLangShort(nativeLang)} • Dual + AI (${aiDisplayName})`;
           stremioSubs.push({
@@ -740,16 +729,12 @@ export async function getStremioSubtitles(
           const translateToken = encodeTranslateToken({
             src: srcPayload,
             fromLang: bestSource.lang,
-            toLang: targetLang,
-            aiProvider: config.aiProvider,
-            aiApiKey: config.aiApiKey,
-            aiModel: config.aiModel,
-            aiBaseUrl: config.aiBaseUrl
+            toLang: targetLang
           });
 
           const label = `${formatLangShort(targetLang)} • AI • ${formatLangShort(bestSource.lang)}→${formatLangShort(targetLang)}`;
           const url = `${cleanBaseUrl}/translate/${translateToken}.srt${viaSuffix}`;
-          const aiId = `ai-${config.aiProvider}-${targetLang}-${bestSource.id}`;
+          const aiId = `ai-${serverAi.aiProvider}-${targetLang}-${bestSource.id}`;
 
           if (descriptiveLang && (byLang.get(targetLang) || []).length === 0) {
             stremioSubs.push({

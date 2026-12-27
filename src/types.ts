@@ -9,10 +9,6 @@ export interface AddonConfig {
   providers: ProviderName[];
   openSubtitlesApiKey?: string;
   subdlApiKey?: string;
-  aiProvider: AIProviderName;
-  aiApiKey?: string;
-  aiModel?: string;
-  aiBaseUrl?: string;
   aiMode: AIMode;
   proxySubtitles: boolean;
   includeHearingImpaired: boolean;
@@ -86,10 +82,6 @@ export interface TranslateTokenPayload {
   src: ProxyTokenPayload;
   fromLang: string;
   toLang: string;
-  aiProvider: AIProviderName;
-  aiApiKey?: string;
-  aiModel?: string;
-  aiBaseUrl?: string;
 }
 
 export interface DualTokenPayload {
@@ -98,8 +90,4 @@ export interface DualTokenPayload {
   primaryLang: string;
   secondaryLang: string;
   annotate?: boolean;
-  aiProvider?: AIProviderName;
-  aiApiKey?: string;
-  aiModel?: string;
-  aiBaseUrl?: string;
 }

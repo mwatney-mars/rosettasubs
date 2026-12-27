@@ -1,5 +1,31 @@
-import { AddonConfig, DualTokenPayload, ProxyTokenPayload, TranslateTokenPayload } from './types';
+import {
+  AIProviderName,
+  AddonConfig,
+  DualTokenPayload,
+  ProxyTokenPayload,
+  TranslateTokenPayload
+} from './types';
 import { toIso639_2 } from './languages';
+
+export interface ServerAiConfig {
+  aiProvider: AIProviderName;
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+}
+
+export function getServerAiConfig(): ServerAiConfig {
+  const openaiKey = process.env.OPENAI_API_KEY?.trim() || '';
+  const geminiKey = process.env.GEMINI_API_KEY?.trim() || '';
+  const aiProvider: AIProviderName = geminiKey ? 'gemini' : openaiKey ? 'openai' : 'gemini';
+  const apiKey = aiProvider === 'openai' ? openaiKey : geminiKey;
+  return {
+    aiProvider,
+    apiKey: apiKey || undefined,
+    model: process.env.AI_MODEL?.trim() || undefined,
+    baseUrl: process.env.AI_BASE_URL?.trim() || undefined
+  };
+}
 
 export function getDefaultConfig(): AddonConfig {
   const defaultLangs = (process.env.DEFAULT_LANGUAGES || 'eng,spa,fre')
@@ -7,18 +33,11 @@ export function getDefaultConfig(): AddonConfig {
     .map((l) => toIso639_2(l))
     .filter(Boolean);
 
-  const openaiKey = process.env.OPENAI_API_KEY || '';
-  const geminiKey = process.env.GEMINI_API_KEY || '';
-
   return {
     languages: defaultLangs.length > 0 ? Array.from(new Set(defaultLangs)) : ['eng'],
     providers: ['wyzie', 'opensubtitles', 'subdl'],
     openSubtitlesApiKey: undefined,
     subdlApiKey: undefined,
-    aiProvider: geminiKey ? 'gemini' : openaiKey ? 'openai' : 'gemini',
-    aiApiKey: undefined,
-    aiModel: process.env.AI_MODEL || undefined,
-    aiBaseUrl: process.env.AI_BASE_URL || undefined,
     aiMode: 'fallback',
     proxySubtitles: true,
     includeHearingImpaired: true,
@@ -60,10 +79,6 @@ export function decodeConfig(encoded?: string): AddonConfig {
       providers: providers.length > 0 ? providers : defaults.providers,
       openSubtitlesApiKey: parsed.openSubtitlesApiKey?.trim() || defaults.openSubtitlesApiKey,
       subdlApiKey: parsed.subdlApiKey?.trim() || defaults.subdlApiKey,
-      aiProvider: parsed.aiProvider === 'openai' ? 'openai' : 'gemini',
-      aiApiKey: parsed.aiApiKey?.trim() || defaults.aiApiKey,
-      aiModel: parsed.aiModel?.trim() || defaults.aiModel,
-      aiBaseUrl: parsed.aiBaseUrl?.trim() || defaults.aiBaseUrl,
       aiMode:
         parsed.aiMode === 'always' || parsed.aiMode === 'off' || parsed.aiMode === 'fallback'
           ? parsed.aiMode

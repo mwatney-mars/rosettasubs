@@ -10,7 +10,8 @@ import {
   sanitizeErrorMessageForLog,
   shouldTrustForwardedRealHeaders
 } from './metrics';
-import { AddonConfig } from './types';
+import { AIProviderName, AddonConfig } from './types';
+import { getServerAiConfig } from './config';
 
 export interface AccessLogClient {
   anonId: string;
@@ -48,7 +49,7 @@ export interface AccessLogConfig {
   languages: string[];
   providers: string[];
   aiMode: AddonConfig['aiMode'];
-  aiProvider: AddonConfig['aiProvider'];
+  aiProvider: AIProviderName;
   dualSubtitles: boolean;
   dualNativeLang: string;
   dualAnnotate: boolean;
@@ -229,13 +230,13 @@ export function buildAccessLogConfig(
     languages: [...config.languages],
     providers: [...config.providers],
     aiMode: config.aiMode,
-    aiProvider: config.aiProvider,
+    aiProvider: getServerAiConfig().aiProvider,
     dualSubtitles: config.dualSubtitles,
     dualNativeLang: config.dualSubtitlesNativeLang,
     dualAnnotate: Boolean(config.dualSubtitlesAnnotate),
     includeHearingImpaired: config.includeHearingImpaired,
     proxySubtitles: config.proxySubtitles,
-    hasByokAi: Boolean(config.aiApiKey),
+    hasByokAi: false,
     hasOsKey: Boolean(config.openSubtitlesApiKey),
     hasSubdlKey: Boolean(config.subdlApiKey)
   };

@@ -1153,39 +1153,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
               <option value="off" data-i18n="aiModeOff">Off</option>
             </select>
           </label>
-
-          <details id="byokDrawer" class="byok-drawer">
-            <summary class="byok-summary">
-              <span data-i18n="advancedByokToggle">Optional: Bring Your Own AI Key (B2/C1 idiom notes &amp; rate-limit backup)</span>
-            </summary>
-            <div id="aiDetails" class="byok-body ai-details">
-              <div class="field-grid">
-                <label class="field">
-                  <span data-i18n="aiProviderLabel">AI provider (optional upgrade)</span>
-                  <select id="aiProvider">
-                    <option value="gemini">Google Gemini</option>
-                    <option value="openai">OpenAI compatible</option>
-                  </select>
-                </label>
-
-                <label class="field">
-                  <div class="field-label-row">
-                    <span data-i18n="aiKeyLabel">Provider API key (optional)</span>
-                    <a id="aiKeyHelpLink" class="ext-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get Gemini key &nearr;</a>
-                  </div>
-                  <div class="input-with-toggle">
-                    <input type="password" id="aiApiKey" placeholder="Optional — leave blank for built-in translation" data-i18n-placeholder="aiKeyPlaceholder" autocomplete="off" />
-                    <button type="button" class="eye-btn" data-target="aiApiKey">Show</button>
-                  </div>
-                </label>
-
-                <label class="field">
-                  <span data-i18n="modelOverrideLabel">Model override</span>
-                  <input type="text" id="aiModel" placeholder="gemini-2.5-flash" />
-                </label>
-              </div>
-            </div>
-          </details>
         </div>
 
         <!-- STEP 4: PLAYBACK & FORMATTING -->
@@ -2383,10 +2350,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     const osKey = document.getElementById('osKey');
     const subdlKey = document.getElementById('subdlKey');
     const aiMode = document.getElementById('aiMode');
-    const byokDrawer = document.getElementById('byokDrawer');
-    const aiProvider = document.getElementById('aiProvider');
-    const aiApiKey = document.getElementById('aiApiKey');
-    const aiModel = document.getElementById('aiModel');
     const proxySubtitles = document.getElementById('proxySubtitles');
     const includeHi = document.getElementById('includeHi');
     const dualSubtitles = document.getElementById('dualSubtitles');
@@ -2406,12 +2369,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     osKey.value = INITIAL_CONFIG.openSubtitlesApiKey || '';
     subdlKey.value = INITIAL_CONFIG.subdlApiKey || '';
     aiMode.value = INITIAL_CONFIG.aiMode || 'fallback';
-    aiProvider.value = INITIAL_CONFIG.aiProvider || 'gemini';
-    aiApiKey.value = INITIAL_CONFIG.aiApiKey || '';
-    aiModel.value = INITIAL_CONFIG.aiModel || '';
-    if (byokDrawer && (INITIAL_CONFIG.aiApiKey || INITIAL_CONFIG.aiModel)) {
-      byokDrawer.open = true;
-    }
     proxySubtitles.checked = INITIAL_CONFIG.proxySubtitles !== false;
     includeHi.checked = INITIAL_CONFIG.includeHearingImpaired !== false;
     dualSubtitles.checked = Boolean(INITIAL_CONFIG.dualSubtitles);
@@ -2481,13 +2438,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       });
     });
 
-    dualSubtitlesAnnotate.addEventListener('change', () => {
-      if (dualSubtitlesAnnotate.checked && !aiApiKey.value.trim() && byokDrawer) {
-        byokDrawer.open = true;
-      }
-    });
-
-    [provWyzie, provOs, provSubdl, osKey, subdlKey, aiMode, aiProvider, aiApiKey, aiModel, proxySubtitles, includeHi, dualSubtitles, dualSubtitlesNativeLang, dualSubtitlesAnnotate].forEach((el) => {
+    [provWyzie, provOs, provSubdl, osKey, subdlKey, aiMode, proxySubtitles, includeHi, dualSubtitles, dualSubtitlesNativeLang, dualSubtitlesAnnotate].forEach((el) => {
       el.addEventListener('input', updateLinks);
       el.addEventListener('change', updateLinks);
     });
@@ -2509,7 +2460,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       const cfg = {
         languages: Array.from(selectedLangs),
         providers,
-        aiProvider: aiProvider.value,
         aiMode: aiMode.value,
         proxySubtitles: proxySubtitles.checked,
         includeHearingImpaired: includeHi.checked,
@@ -2519,8 +2469,6 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       };
       if (osKey.value.trim()) cfg.openSubtitlesApiKey = osKey.value.trim();
       if (subdlKey.value.trim()) cfg.subdlApiKey = subdlKey.value.trim();
-      if (aiApiKey.value.trim()) cfg.aiApiKey = aiApiKey.value.trim();
-      if (aiModel.value.trim()) cfg.aiModel = aiModel.value.trim();
       return cfg;
     }
 
@@ -2529,24 +2477,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
       document.getElementById('cardOs').classList.toggle('active', provOs.checked);
       document.getElementById('cardSubdl').classList.toggle('active', provSubdl.checked);
 
-      const aiInactive = cfg.aiMode === 'off' && !(cfg.dualSubtitles && cfg.dualSubtitlesAnnotate);
-      const aiDetails = document.getElementById('aiDetails');
-      if (aiDetails) aiDetails.classList.toggle('disabled', aiInactive);
-      if (byokDrawer) byokDrawer.classList.toggle('disabled', aiInactive);
-
       const dualDetails = document.getElementById('dualDetails');
       dualDetails.classList.toggle('disabled', !cfg.dualSubtitles);
-
-      const aiKeyHelpLink = document.getElementById('aiKeyHelpLink');
-      if (cfg.aiProvider === 'openai') {
-        aiKeyHelpLink.href = 'https://platform.openai.com/api-keys';
-        aiKeyHelpLink.textContent = t('getOpenAiKey');
-        aiModel.placeholder = 'gpt-4o-mini';
-      } else {
-        aiKeyHelpLink.href = 'https://aistudio.google.com/apikey';
-        aiKeyHelpLink.textContent = t('getGeminiKey');
-        aiModel.placeholder = 'gemini-2.5-flash';
-      }
 
       // Update live cinema preview
       const nativeCode = cfg.dualSubtitlesNativeLang || 'eng';

@@ -312,8 +312,6 @@ describe('AccessLogger', () => {
     const cfgToken = encodeConfig({
       languages: ['por', 'eng'],
       providers: ['wyzie'],
-      aiProvider: 'gemini',
-      aiApiKey: 'sk-secret-user-key-999',
       aiMode: 'fallback',
       proxySubtitles: true,
       includeHearingImpaired: true,
@@ -379,7 +377,7 @@ describe('AccessLogger', () => {
       languages: ['por', 'eng'],
       dualSubtitles: true,
       dualNativeLang: 'por',
-      hasByokAi: true
+      hasByokAi: false
     });
 
     expect(subRec.request.route).toBe('subProxy');
