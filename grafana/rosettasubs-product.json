@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Product & Growth",
   "uid": "rosettasubs-product",
   "schemaVersion": 39,
-  "version": 4,
+  "version": 5,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -1063,7 +1063,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Star Clicks"
+              "options": "Marketplace Star Clicks"
             },
             "properties": [
               {
@@ -1105,8 +1105,8 @@
           "refId": "C"
         },
         {
-          "expr": "increase(rosettasubs_star_clicks_total[$__range])",
-          "legendFormat": "Star Clicks",
+          "expr": "increase(rosettasubs_star_clicks_marketplace_total[$__range])",
+          "legendFormat": "Marketplace Star Clicks",
           "instant": true,
           "refId": "D"
         }
@@ -1129,7 +1129,221 @@
           "valueSize": 22
         }
       },
-      "description": "Render redirects, offloaded bytes, egress, and star clicks."
+      "description": "Render redirects, offloaded bytes, egress, and marketplace star clicks (excludes GitHub)."
+    },
+    {
+      "id": 118,
+      "type": "row",
+      "title": "Star & Configure Funnel",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 119,
+      "type": "bargauge",
+      "title": "Configure \u2192 Install \u2192 Star Funnel",
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 8,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "0",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#EAB839"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#EAB839",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "showUnfilled": true,
+        "minVizHeight": 14,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(rosettasubs_configure_views_total[$__range]))",
+          "legendFormat": "Configure Views",
+          "instant": true,
+          "refId": "A"
+        },
+        {
+          "expr": "sum(increase(rosettasubs_install_clicks_total[$__range]))",
+          "legendFormat": "Install Clicks",
+          "instant": true,
+          "refId": "B"
+        },
+        {
+          "expr": "increase(rosettasubs_star_clicks_marketplace_total[$__range])",
+          "legendFormat": "Marketplace Star Clicks",
+          "instant": true,
+          "refId": "C"
+        },
+        {
+          "expr": "increase(rosettasubs_star_clicks_total[$__range])",
+          "legendFormat": "All Star Clicks (incl. GH)",
+          "instant": true,
+          "refId": "D"
+        }
+      ],
+      "description": "Funnel from /configure views to install clicks to outbound star clicks."
+    },
+    {
+      "id": 120,
+      "type": "bargauge",
+      "title": "Star Clicks by Source",
+      "gridPos": {
+        "x": 8,
+        "y": 27,
+        "w": 8,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "0",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#6E9FFF"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#6E9FFF",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "showUnfilled": true,
+        "minVizHeight": 14,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "expr": "sort_desc(sum by (source) (increase(rosettasubs_star_clicks_by_source_total[$__range])))",
+          "legendFormat": "{{source}}",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Outbound /go/star clicks broken down by placement (returning, post, topbar, pre, github)."
+    },
+    {
+      "id": 121,
+      "type": "bargauge",
+      "title": "Install Clicks by Method",
+      "gridPos": {
+        "x": 16,
+        "y": 27,
+        "w": 8,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "0",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#73BF69"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "top",
+        "showUnfilled": true,
+        "minVizHeight": 14,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "targets": [
+        {
+          "expr": "sort_desc(sum by (method) (increase(rosettasubs_install_clicks_total[$__range])))",
+          "legendFormat": "{{method}}",
+          "instant": true,
+          "refId": "A"
+        }
+      ],
+      "description": "Install/copy button clicks recorded via POST /go/install on /configure."
     },
     {
       "id": 103,
@@ -1138,7 +1352,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 33,
         "w": 24,
         "h": 1
       },
@@ -1150,7 +1364,7 @@
       "title": "Subtitle Providers",
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 34,
         "w": 8,
         "h": 5
       },
@@ -1200,7 +1414,7 @@
       "title": "Provider Errors",
       "gridPos": {
         "x": 8,
-        "y": 27,
+        "y": 34,
         "w": 8,
         "h": 5
       },
@@ -1267,7 +1481,7 @@
       "title": "Status Classes",
       "gridPos": {
         "x": 16,
-        "y": 27,
+        "y": 34,
         "w": 8,
         "h": 5
       },
@@ -1362,7 +1576,7 @@
       "title": "Top Countries",
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 39,
         "w": 6,
         "h": 7
       },
@@ -1417,7 +1631,7 @@
       "title": "Searched Languages",
       "gridPos": {
         "x": 6,
-        "y": 32,
+        "y": 39,
         "w": 6,
         "h": 7
       },
@@ -1472,7 +1686,7 @@
       "title": "Served Languages",
       "gridPos": {
         "x": 12,
-        "y": 32,
+        "y": 39,
         "w": 6,
         "h": 7
       },
@@ -1532,7 +1746,7 @@
       "title": "Empty Rate (%)",
       "gridPos": {
         "x": 18,
-        "y": 32,
+        "y": 39,
         "w": 6,
         "h": 7
       },
@@ -1608,7 +1822,7 @@
       "title": "Top 15 Media (IMDb)",
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 46,
         "w": 24,
         "h": 8
       },
@@ -1692,6 +1906,61 @@
         ]
       },
       "description": "Most requested movie/series IMDb IDs in window."
+    },
+    {
+      "id": 122,
+      "type": "timeseries",
+      "title": "Provider Errors by Reason (/min)",
+      "gridPos": {
+        "x": 0,
+        "y": 54,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 1,
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max",
+            "mean"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (provider, reason) (rate(rosettasubs_provider_errors_by_reason_total[$__rate_interval]) * 60)",
+          "legendFormat": "{{provider}} \u2014 {{reason}}",
+          "refId": "A"
+        }
+      ],
+      "description": "Upstream provider errors per minute grouped by provider and reason (watch osv3 \u2014 rate_limit after 429 cooldown deploy)."
     }
   ],
   "graphTooltip": 1,
