@@ -850,14 +850,6 @@ export function createApp(options?: {
     };
     metrics.recordPlaybackEvent(req, 'subFetch', { lang: payload.l });
     const { clientHash: subClientHash } = extractClientHashAndCountry(req);
-    syncFeedback.recordSubtitlePick({
-      clientHash: subClientHash,
-      imdbId: payload.id,
-      season: payload.se,
-      episode: payload.ep,
-      lang: payload.l,
-      canonicalUrl: canonicalSubtitleCacheUrl(payload.u)
-    });
     try {
       const srt = await fetchAndNormalizeSubtitle(payload);
       const sanity = inspectSubtitleSanity(srt, {
@@ -876,6 +868,16 @@ export function createApp(options?: {
         }
       }
       metrics.recordQualityCheck('sub', sanity.ok, qaIssues);
+      if (sanity.ok) {
+        syncFeedback.recordSubtitlePick({
+          clientHash: subClientHash,
+          imdbId: payload.id,
+          season: payload.se,
+          episode: payload.ep,
+          lang: payload.l,
+          canonicalUrl: canonicalSubtitleCacheUrl(payload.u)
+        });
+      }
       logEvent(
         `[SUB-OK] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} bytes=${Buffer.byteLength(srt, 'utf8')} se=${payload.se ?? '-'} ep=${payload.ep ?? '-'}`
       );

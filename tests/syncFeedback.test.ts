@@ -1,11 +1,16 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import request from 'supertest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { createApp } from '../src/app';
+import { encodeProxyToken } from '../src/config';
+import { subtitleContentCache } from '../src/cache';
 import {
   SyncFeedbackStore,
   buildSyncContextKey,
-  normalizeSyncSubIdentity
+  normalizeSyncSubIdentity,
+  syncFeedback
 } from '../src/providers/syncFeedback';
 
 describe('SyncFeedbackStore smart learning', () => {
@@ -237,5 +242,67 @@ describe('SyncFeedbackStore smart learning', () => {
     expect(store.getScoreAdjustment(ctx, wyzieUrl, t0 + 55_000)).toBe(-16);
     expect(store.getScoreAdjustment(ctx, stremioUrl, t0 + 55_000)).toBe(-16);
     expect(store.getScoreAdjustment(ctx, otherUrl, t0 + 55_000)).toBe(12);
+  });
+
+  it('does not record /sub picks when upstream fetch fails or sanity check fails', async () => {
+    syncFeedback.clearForTests();
+    subtitleContentCache.clear();
+    const nowSpy = vi.spyOn(Date, 'now');
+    const base = 1_800_000_000_000;
+    nowSpy.mockReturnValue(base);
+
+    const goodArabic = Array.from(
+      { length: 12 },
+      (_, i) => `${i + 1}\n00:00:${String(i + 10).padStart(2, '0')},000 --> 00:00:${String(i + 11).padStart(2, '0')},000\nهذا نص تجريبي باللغة العربية لاختبار جودة الترجمة ${i}`
+    ).join('\n\n');
+    const badScriptEnglish = Array.from(
+      { length: 12 },
+      (_, i) => `${i + 1}\n00:00:${String(i + 10).padStart(2, '0')},000 --> 00:00:${String(i + 11).padStart(2, '0')},000\nThis is English dialogue line number ${i} for testing`
+    ).join('\n\n');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('fail-502')) {
+        return new Response('boom', { status: 502 });
+      }
+      if (url.includes('bad-script')) {
+        return new Response(badScriptEnglish, { status: 200 });
+      }
+      return new Response(goodArabic, { status: 200 });
+    });
+
+    const app = createApp({ enablePrewarm: false });
+    const reqIp = '203.0.113.42';
+    // Seed videoHash context via /subtitles/
+    await request(app)
+      .get('/subtitles/movie/tt0133093/videoHash=abcdef0123456789.json')
+      .set('CF-Connecting-IP', reqIp);
+
+    const tokA = encodeProxyToken({ u: 'https://example.com/a.srt', id: 'tt0133093', l: 'ara' });
+    const tokFail = encodeProxyToken({ u: 'https://example.com/fail-502.srt', id: 'tt0133093', l: 'ara' });
+    const tokBad = encodeProxyToken({ u: 'https://example.com/bad-script.srt', id: 'tt0133093', l: 'ara' });
+    const tokC = encodeProxyToken({ u: 'https://example.com/c.srt', id: 'tt0133093', l: 'ara' });
+
+    nowSpy.mockReturnValue(base + 1_000);
+    expect((await request(app).get(`/sub/${tokA}.srt`).set('CF-Connecting-IP', reqIp)).status).toBe(200);
+
+    // 502 fetch -> ignored (no switch)
+    nowSpy.mockReturnValue(base + 10_000);
+    expect((await request(app).get(`/sub/${tokFail}.srt`).set('CF-Connecting-IP', reqIp)).status).toBe(502);
+    expect(syncFeedback.snapshot().switchesDetected).toBe(0);
+
+    // Bad sanity (wrong_script) -> ignored (no switch)
+    nowSpy.mockReturnValue(base + 20_000);
+    expect((await request(app).get(`/sub/${tokBad}.srt`).set('CF-Connecting-IP', reqIp)).status).toBe(200);
+    expect(syncFeedback.snapshot().switchesDetected).toBe(0);
+
+    // Valid C -> records clean A -> C switch
+    nowSpy.mockReturnValue(base + 30_000);
+    expect((await request(app).get(`/sub/${tokC}.srt`).set('CF-Connecting-IP', reqIp)).status).toBe(200);
+    expect(syncFeedback.snapshot().switchesDetected).toBe(1);
+
+    vi.restoreAllMocks();
+    syncFeedback.clearForTests();
+    subtitleContentCache.clear();
   });
 });
