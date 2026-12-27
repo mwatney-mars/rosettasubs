@@ -3122,4 +3122,28 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       res.body.subtitles.some((s: { id: string }) => s.id.startsWith('ai-sync-') && s.lang === 'eng')
     ).toBe(false);
   });
+
+  it('returns HTTP 429 with Retry-After instead of 502 when dl.subdl.com hits download quota', async () => {
+    const app = createApp();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://dl.subdl.com/')) {
+        return new Response('Too Many Requests', {
+          status: 429,
+          headers: { 'x-ratelimit-remaining': '0', 'retry-after': '600' }
+        });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const tok = encodeTranslateToken({
+      src: { u: 'https://dl.subdl.com/subtitle/999999-quota.zip', f: 'zip' },
+      fromLang: 'eng',
+      toLang: 'pob'
+    });
+    const res = await request(app).get(`/translate/${tok}.srt`);
+    expect(res.status).toBe(429);
+    expect(res.headers['retry-after']).toBe('300');
+    expect(res.text).toContain('SubDL download quota active');
+  });
 });

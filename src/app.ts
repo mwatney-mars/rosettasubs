@@ -16,7 +16,8 @@ import { getStremioSubtitles, parseStremioSubtitleRequest } from './providers';
 import {
   canonicalSubtitleCacheUrl,
   fetchAndNormalizeSubtitle,
-  isPermanentSubtitleUnavailableError
+  isPermanentSubtitleUnavailableError,
+  isSubdlDownloadRateLimitError
 } from './providers/fetcher';
 import { translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
@@ -795,7 +796,9 @@ export function createApp(options?: {
       ? 400
       : isPermanentSubtitleUnavailableError(err)
         ? 404
-        : 502;
+        : isSubdlDownloadRateLimitError(err)
+          ? 429
+          : 502;
 
   app.get('/sub/:token', async (req: Request, res: Response) => {
     const payload = decodeProxyToken(req.params.token);
@@ -865,6 +868,7 @@ export function createApp(options?: {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle fetch failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
       const status = resolveSubtitleErrorStatus(err);
+      if (status === 429) res.setHeader('Retry-After', '300');
       logCtx.error = { code: `http_${status}`, message: msg };
       logEvent(
         `[SUB-ERR] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} err="${msg}"`
@@ -926,6 +930,7 @@ export function createApp(options?: {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle translation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
       const status = resolveSubtitleErrorStatus(err);
+      if (status === 429) res.setHeader('Retry-After', '300');
       logCtx.error = { code: `http_${status}`, message: msg };
       logEvent(
         `[TRANSLATE-ERR] provider=${serverAi.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`
@@ -996,6 +1001,7 @@ export function createApp(options?: {
       const rawMsg = err instanceof Error ? err.message : 'Dual subtitle generation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
       const status = resolveSubtitleErrorStatus(err);
+      if (status === 429) res.setHeader('Retry-After', '300');
       logCtx.error = { code: `http_${status}`, message: msg };
       logEvent(
         `[DUAL-ERR] ${payload.primaryLang}+${payload.secondaryLang} u=${sanitizeUpstreamUrlForLog(payload.primary?.u || payload.secondary?.u)} err="${msg.replace(/\s+/g, ' ').slice(0, 500)}"`

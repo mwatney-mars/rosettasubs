@@ -721,7 +721,11 @@ export async function getStremioSubtitles(
               responseBudgetMs: remainingBudgetMs
             }
           );
-          const engLive = engRaw.filter((r) => !isDeadSubtitleUrl(r.downloadUrl));
+          const engLive = engRaw.filter(
+            (r) =>
+              !isDeadSubtitleUrl(r.downloadUrl) &&
+              (!isSubdlDownloadRateLimited() || !r.downloadUrl.includes('dl.subdl.com'))
+          );
           const engFiltered = config.includeHearingImpaired
             ? engLive
             : engLive.filter((r) => !r.hearingImpaired);

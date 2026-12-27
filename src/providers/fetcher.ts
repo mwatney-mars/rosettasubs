@@ -87,6 +87,11 @@ function markDeadSubtitleUrl(rawUrl: string): void {
   }
 }
 
+export function isSubdlDownloadRateLimitError(err: unknown): boolean {
+  const text = err instanceof Error ? err.message : String(err);
+  return text.includes('Upstream subtitle fetch failed with HTTP 429 (SubDL download quota active)');
+}
+
 export function isPermanentSubtitleUnavailableError(err: unknown): boolean {
   const text = err instanceof Error ? err.message : String(err);
   return (
@@ -358,7 +363,9 @@ async function downloadAndDecodeSingleUrl(
           const remaining = res.headers?.get?.('x-ratelimit-remaining');
           if (remaining === '0' || retryAfter > 60) {
             markSubdlDownloadRateLimited(retryAfter || 3600);
-            throw new Error('Upstream subtitle fetch failed with HTTP 429');
+            throw new Error(
+              'Upstream subtitle fetch failed with HTTP 429 (SubDL download quota active)'
+            );
           }
         }
         const err = new Error(`Upstream subtitle fetch failed with HTTP ${res.status}`);
@@ -369,6 +376,9 @@ async function downloadAndDecodeSingleUrl(
         }
         if (res.status === 429 && currentHost === 'dl.subdl.com') {
           markSubdlDownloadRateLimited(900);
+          throw new Error(
+            'Upstream subtitle fetch failed with HTTP 429 (SubDL download quota active)'
+          );
         }
         throw err;
       }
