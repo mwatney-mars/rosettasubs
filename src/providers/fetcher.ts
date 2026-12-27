@@ -7,6 +7,7 @@ import {
   isZipBuffer,
   normalizeToSrt
 } from '../subtitleConverter';
+import { inspectSubtitleSanity, inspectTranslationQuality } from '../subtitleQa';
 import { resolveOpenSubtitlesDownloadUrl } from './opensubtitles';
 import {
   isSubdlDownloadRateLimited,
@@ -438,8 +439,12 @@ export async function fetchAndNormalizeSubtitle(
   options?: { allowAnyLangRescue?: boolean }
 ): Promise<string> {
   const cacheKey = `sub:${canonicalSubtitleCacheUrl(payload.u)}:${payload.se ?? ''}:${payload.ep ?? ''}`;
+  const isMovie = Boolean(payload.id && payload.se === undefined && payload.ep === undefined);
   const cached = subtitleContentCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    const cachedQa = inspectSubtitleSanity(cached, { expectedLang: payload.l, isMovie });
+    if (cachedQa.ok) return cached;
+  }
 
   if (deadUrlCache.get(cacheKey)) {
     throw new Error('Upstream subtitle unavailable (cached dead URL)');
@@ -453,6 +458,19 @@ export async function fetchAndNormalizeSubtitle(
 
   const job = (async (): Promise<string> => {
     let primaryError: Error | undefined;
+    let firstBadSrt: string | undefined = cached;
+
+    const acceptSubtitle = (srt: string): string | null => {
+      const qa = inspectSubtitleSanity(srt, { expectedLang: payload.l, isMovie });
+      if (qa.ok) {
+        subtitleContentCache.set(cacheKey, srt);
+        return srt;
+      }
+      if (!firstBadSrt && srt.trim()) {
+        firstBadSrt = srt;
+      }
+      return null;
+    };
 
     try {
       let targetUrl = payload.u;
@@ -478,8 +496,8 @@ export async function fetchAndNormalizeSubtitle(
         hasFallbacks ? Math.min(timeoutMs, 3500) : Math.min(timeoutMs, 8000),
         hasFallbacks ? 1 : 2
       );
-      subtitleContentCache.set(cacheKey, srt);
-      return srt;
+      const accepted = acceptSubtitle(srt);
+      if (accepted) return accepted;
     } catch (err) {
       if (err instanceof UnsafeUrlError) {
         throw err;
@@ -513,8 +531,8 @@ export async function fetchAndNormalizeSubtitle(
           candidateTimeoutMs,
           1
         );
-        subtitleContentCache.set(cacheKey, srt);
-        return srt;
+        const accepted = acceptSubtitle(srt);
+        if (accepted) return accepted;
       } catch (fbErr) {
         if (!primaryError) {
           primaryError = fbErr instanceof Error ? fbErr : new Error(String(fbErr));
@@ -552,8 +570,8 @@ export async function fetchAndNormalizeSubtitle(
           candidateTimeoutMs,
           1
         );
-        subtitleContentCache.set(cacheKey, srt);
-        return srt;
+        const accepted = acceptSubtitle(srt);
+        if (accepted) return accepted;
       } catch {
         // continue
       }
@@ -593,8 +611,8 @@ export async function fetchAndNormalizeSubtitle(
             candidateTimeoutMs,
             1
           );
-          subtitleContentCache.set(cacheKey, srt);
-          return srt;
+          const accepted = acceptSubtitle(srt);
+          if (accepted) return accepted;
         } catch {
           // try next osv3 candidate
         }
@@ -662,8 +680,8 @@ export async function fetchAndNormalizeSubtitle(
             candidateTimeoutMs,
             1
           );
-          subtitleContentCache.set(cacheKey, srt);
-          return srt;
+          const accepted = acceptSubtitle(srt);
+          if (accepted) return accepted;
         } catch {
           // try next SubDL rescue candidate
         }
@@ -726,13 +744,23 @@ export async function fetchAndNormalizeSubtitle(
             aiProvider: 'gemini'
           });
           if (translated.trim()) {
-            subtitleContentCache.set(cacheKey, translated);
-            return translated;
+            const trQa = inspectTranslationQuality(rawSrt, translated, cand.lang, targetLang);
+            if (trQa.ok) {
+              subtitleContentCache.set(cacheKey, translated);
+              return translated;
+            }
+            if (!firstBadSrt) {
+              firstBadSrt = translated;
+            }
           }
         } catch {
           // try next candidate
         }
       }
+    }
+
+    if (firstBadSrt) {
+      return firstBadSrt;
     }
 
     const isRateLimitErr = primaryError?.message?.includes('HTTP 429');

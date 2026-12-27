@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
+import { subtitleContentCache } from '../src/cache';
 import {
   checkFpsDriftAgainstReference,
   clearTitleTimingRefs,
@@ -130,6 +132,60 @@ describe('subtitleQa', () => {
       const followUp = checkFpsDriftAgainstReference('tt9999999::', 'spa', eng);
       expect(followUp.drifted).toBe(false);
       expect(followUp.referenceLang).toBe('eng');
+    });
+  });
+
+  describe('fetchAndNormalizeSubtitle QA fallback & cache gate', () => {
+    beforeEach(() => {
+      subtitleContentCache.clear();
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('falls back to fb mirror when primary fails wrong_script and caches the good mirror', async () => {
+      const englishSrt = buildSrt(
+        Array.from({ length: 12 }, (_, i) => `This is English dialogue line number ${i} for testing`)
+      );
+      const arabicSrt = buildSrt(
+        Array.from({ length: 12 }, (_, i) => `هذا نص تجريبي باللغة العربية لاختبار جودة الترجمة ${i}`)
+      );
+
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('bad-primary')) {
+          return new Response(englishSrt, { status: 200 });
+        }
+        return new Response(arabicSrt, { status: 200 });
+      });
+
+      const result = await fetchAndNormalizeSubtitle({
+        u: 'https://example.com/bad-primary.srt',
+        fb: 'https://example.com/good-arabic.srt',
+        l: 'ara'
+      });
+
+      expect(result).toContain('هذا نص تجريبي');
+      expect(subtitleContentCache.get('sub:https://example.com/bad-primary.srt::')).toContain(
+        'هذا نص تجريبي'
+      );
+    });
+
+    it('serves bad SRT without poisoning cache when all candidates fail hard sanity', async () => {
+      const englishSrt = buildSrt(
+        Array.from({ length: 12 }, (_, i) => `This is English dialogue line number ${i} for testing`)
+      );
+
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(englishSrt, { status: 200 }));
+
+      const result = await fetchAndNormalizeSubtitle({
+        u: 'https://example.com/only-bad.srt',
+        l: 'ara'
+      });
+
+      expect(result).toContain('This is English dialogue');
+      expect(subtitleContentCache.get('sub:https://example.com/only-bad.srt::')).toBeUndefined();
     });
   });
 });
