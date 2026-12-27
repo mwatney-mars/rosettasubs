@@ -72,7 +72,7 @@ const GEO_DEFAULT_LANGUAGES: Record<string, string[]> = {
   BG: ['bul', 'eng'],
   RS: ['srp', 'eng'],
   HR: ['hrv', 'eng'],
-  CZ: ['cze', 'eng'],
+  CZ: ['ces', 'eng'],
   HU: ['hun', 'eng'],
   SE: ['swe', 'eng'],
   NO: ['nor', 'eng'],
@@ -93,7 +93,22 @@ const GEO_DEFAULT_LANGUAGES: Record<string, string[]> = {
   AU: ['eng'],
   CA: ['eng'],
   NZ: ['eng'],
-  IE: ['eng']
+  IE: ['eng'],
+  CH: ['ger', 'fre', 'ita', 'eng'],
+  SI: ['slv', 'eng'],
+  SK: ['slk', 'eng'],
+  BH: ['ara', 'eng'],
+  DO: ['spa', 'eng'],
+  MK: ['mkd', 'eng'],
+  BA: ['bos', 'eng'],
+  BD: ['ben', 'eng'],
+  MY: ['msa', 'eng'],
+  AL: ['sqi', 'eng'],
+  ZA: ['eng'],
+  KE: ['eng'],
+  MT: ['eng'],
+  PH: ['eng'],
+  NP: ['eng', 'hin']
 };
 
 export function getGeoDefaultLanguages(country?: string | null): string[] | null {

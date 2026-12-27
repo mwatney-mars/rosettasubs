@@ -37,14 +37,26 @@ function isAdOrCreditLine(plainLine: string, isEdgeCue: boolean): boolean {
   return false;
 }
 
-export function cleanSubtitleAdsAndCredits(srtContent: string): string {
-  if (!srtContent || !srtContent.trim()) return srtContent;
+export interface AdCleanResult {
+  srt: string;
+  removedCues: number;
+  removedLines: number;
+  skippedByGuard: boolean;
+}
+
+export function cleanSubtitleAdsAndCreditsWithStats(srtContent: string): AdCleanResult {
+  if (!srtContent || !srtContent.trim()) {
+    return { srt: srtContent, removedCues: 0, removedLines: 0, skippedByGuard: false };
+  }
   const cues = parseSrt(srtContent);
-  if (cues.length === 0) return srtContent;
+  if (cues.length === 0) {
+    return { srt: srtContent, removedCues: 0, removedLines: 0, skippedByGuard: false };
+  }
 
   const lastEndMs = cues.reduce((max, cue) => Math.max(max, srtTimeToMs(cue.endTime)), 0);
   const cleanedCues = [];
   let removedCues = 0;
+  let removedLines = 0;
 
   for (let i = 0; i < cues.length; i++) {
     const cue = cues[i];
@@ -61,6 +73,7 @@ export function cleanSubtitleAdsAndCredits(srtContent: string): string {
     for (const line of rawLines) {
       const plain = stripTags(line);
       if (plain && isAdOrCreditLine(plain, isEdgeCue)) {
+        removedLines++;
         continue;
       }
       keptLines.push(line);
@@ -85,12 +98,26 @@ export function cleanSubtitleAdsAndCredits(srtContent: string): string {
     cleanedCues.length === 0 ||
     (cues.length >= MIN_CUES_FOR_RATIO_GUARD && removedCues / cues.length > MAX_REMOVAL_RATIO)
   ) {
-    return srtContent;
+    return {
+      srt: srtContent,
+      removedCues: 0,
+      removedLines: 0,
+      skippedByGuard: removedLines > 0
+    };
   }
 
   if (removedCues === 0 && cleanedCues.every((c, idx) => c.text === cues[idx].text)) {
-    return srtContent;
+    return { srt: srtContent, removedCues: 0, removedLines: 0, skippedByGuard: false };
   }
 
-  return serializeSrt(cleanedCues);
+  return {
+    srt: serializeSrt(cleanedCues),
+    removedCues,
+    removedLines,
+    skippedByGuard: false
+  };
+}
+
+export function cleanSubtitleAdsAndCredits(srtContent: string): string {
+  return cleanSubtitleAdsAndCreditsWithStats(srtContent).srt;
 }

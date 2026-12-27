@@ -8,6 +8,7 @@ import {
   normalizeToSrt
 } from '../subtitleConverter';
 import { inspectSubtitleSanity, inspectTranslationQuality } from '../subtitleQa';
+import { metrics } from '../metrics';
 import { resolveOpenSubtitlesDownloadUrl } from './opensubtitles';
 import {
   isSubdlDownloadRateLimited,
@@ -433,6 +434,16 @@ async function downloadAndDecodeSingleUrl(
 
 const inFlightFetches = new Map<string, Promise<string>>();
 
+function classifySubtitleProvider(rawUrl: string): string {
+  const lower = (rawUrl || '').toLowerCase();
+  if (lower.startsWith('os://')) return 'opensubtitles';
+  if (lower.includes('wyzie.')) return 'wyzie';
+  if (lower.includes('strem.io')) return 'osv3';
+  if (lower.includes('subdl.com')) return 'subdl';
+  if (lower.includes('opensubtitles.')) return 'opensubtitles';
+  return 'other';
+}
+
 export async function fetchAndNormalizeSubtitle(
   payload: ProxyTokenPayload,
   timeoutMs = 12000,
@@ -459,15 +470,34 @@ export async function fetchAndNormalizeSubtitle(
   const job = (async (): Promise<string> => {
     let primaryError: Error | undefined;
     let firstBadSrt: string | undefined = cached;
+    let firstBadMeta: { provider: string; issues: string[] } | undefined;
+    if (cached) {
+      const cachedQa = inspectSubtitleSanity(cached, { expectedLang: payload.l, isMovie });
+      if (!cachedQa.ok) {
+        firstBadMeta = {
+          provider: classifySubtitleProvider(payload.u),
+          issues: cachedQa.issues.filter((i) => i !== 'truncated' && i !== 'fps_drift')
+        };
+      }
+    }
 
-    const acceptSubtitle = (srt: string): string | null => {
+    const acceptSubtitle = (srt: string, candidateUrl: string): string | null => {
       const qa = inspectSubtitleSanity(srt, { expectedLang: payload.l, isMovie });
       if (qa.ok) {
+        if (firstBadMeta) {
+          metrics.recordQaRescue(firstBadMeta.provider, firstBadMeta.issues);
+        }
         subtitleContentCache.set(cacheKey, srt);
         return srt;
       }
       if (!firstBadSrt && srt.trim()) {
         firstBadSrt = srt;
+      }
+      if (!firstBadMeta) {
+        firstBadMeta = {
+          provider: classifySubtitleProvider(candidateUrl),
+          issues: qa.issues.filter((i) => i !== 'truncated' && i !== 'fps_drift')
+        };
       }
       return null;
     };
@@ -496,7 +526,7 @@ export async function fetchAndNormalizeSubtitle(
         hasFallbacks ? Math.min(timeoutMs, 3500) : Math.min(timeoutMs, 8000),
         hasFallbacks ? 1 : 2
       );
-      const accepted = acceptSubtitle(srt);
+      const accepted = acceptSubtitle(srt, targetUrl);
       if (accepted) return accepted;
     } catch (err) {
       if (err instanceof UnsafeUrlError) {
@@ -531,7 +561,7 @@ export async function fetchAndNormalizeSubtitle(
           candidateTimeoutMs,
           1
         );
-        const accepted = acceptSubtitle(srt);
+        const accepted = acceptSubtitle(srt, fbItem.u);
         if (accepted) return accepted;
       } catch (fbErr) {
         if (!primaryError) {
@@ -570,7 +600,7 @@ export async function fetchAndNormalizeSubtitle(
           candidateTimeoutMs,
           1
         );
-        const accepted = acceptSubtitle(srt);
+        const accepted = acceptSubtitle(srt, cand.u);
         if (accepted) return accepted;
       } catch {
         // continue
@@ -611,7 +641,7 @@ export async function fetchAndNormalizeSubtitle(
             candidateTimeoutMs,
             1
           );
-          const accepted = acceptSubtitle(srt);
+          const accepted = acceptSubtitle(srt, cand.downloadUrl);
           if (accepted) return accepted;
         } catch {
           // try next osv3 candidate
@@ -680,7 +710,7 @@ export async function fetchAndNormalizeSubtitle(
             candidateTimeoutMs,
             1
           );
-          const accepted = acceptSubtitle(srt);
+          const accepted = acceptSubtitle(srt, cand.downloadUrl);
           if (accepted) return accepted;
         } catch {
           // try next SubDL rescue candidate
@@ -746,6 +776,9 @@ export async function fetchAndNormalizeSubtitle(
           if (translated.trim()) {
             const trQa = inspectTranslationQuality(rawSrt, translated, cand.lang, targetLang);
             if (trQa.ok) {
+              if (firstBadMeta) {
+                metrics.recordQaRescue(firstBadMeta.provider, firstBadMeta.issues);
+              }
               subtitleContentCache.set(cacheKey, translated);
               return translated;
             }

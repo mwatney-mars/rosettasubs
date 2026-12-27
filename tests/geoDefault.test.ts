@@ -21,6 +21,16 @@ describe('geo-default languages and intentional /configure selection', () => {
     expect(getGeoDefaultLanguages('TR')).toEqual(['tur', 'eng']);
     expect(getGeoDefaultLanguages('GR')).toEqual(['ell', 'eng']);
     expect(getGeoDefaultLanguages('US')).toEqual(['eng']);
+    expect(getGeoDefaultLanguages('CZ')).toEqual(['ces', 'eng']);
+    expect(getGeoDefaultLanguages('CH')).toEqual(['ger', 'fre', 'ita', 'eng']);
+    expect(getGeoDefaultLanguages('MK')).toEqual(['mkd', 'eng']);
+    expect(getGeoDefaultLanguages('SI')).toEqual(['slv', 'eng']);
+    expect(getGeoDefaultLanguages('BD')).toEqual(['ben', 'eng']);
+    expect(getGeoDefaultLanguages('MY')).toEqual(['msa', 'eng']);
+    expect(getGeoDefaultLanguages('AL')).toEqual(['sqi', 'eng']);
+    expect(getGeoDefaultLanguages('BH')).toEqual(['ara', 'eng']);
+    expect(getGeoDefaultLanguages('DO')).toEqual(['spa', 'eng']);
+    expect(getGeoDefaultLanguages('ZA')).toEqual(['eng']);
     expect(getGeoDefaultLanguages('XX')).toBeNull();
     expect(getGeoDefaultLanguages(undefined)).toBeNull();
   });

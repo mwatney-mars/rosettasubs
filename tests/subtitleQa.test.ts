@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
+import { canonicalSubtitleCacheUrl, fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
 import { subtitleContentCache } from '../src/cache';
+import { metrics } from '../src/metrics';
 import {
   checkFpsDriftAgainstReference,
   clearTitleTimingRefs,
@@ -160,16 +161,22 @@ describe('subtitleQa', () => {
         return new Response(arabicSrt, { status: 200 });
       });
 
+      const primaryUrl = 'https://sub.wyzie.io/c/abc/id/bad-primary.srt';
+      const before = metrics.snapshot().qaRescues.total;
       const result = await fetchAndNormalizeSubtitle({
-        u: 'https://example.com/bad-primary.srt',
-        fb: 'https://example.com/good-arabic.srt',
+        u: primaryUrl,
+        fb: 'https://subs5.strem.io/good-arabic.srt',
         l: 'ara'
       });
 
       expect(result).toContain('هذا نص تجريبي');
-      expect(subtitleContentCache.get('sub:https://example.com/bad-primary.srt::')).toContain(
+      expect(subtitleContentCache.get(`sub:${canonicalSubtitleCacheUrl(primaryUrl)}::`)).toContain(
         'هذا نص تجريبي'
       );
+      const after = metrics.snapshot().qaRescues;
+      expect(after.total).toBe(before + 1);
+      expect(after.byProvider.wyzie).toBeGreaterThanOrEqual(1);
+      expect(after.byIssue.wrong_script).toBeGreaterThanOrEqual(1);
     });
 
     it('serves bad SRT without poisoning cache when all candidates fail hard sanity', async () => {

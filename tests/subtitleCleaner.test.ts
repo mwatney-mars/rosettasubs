@@ -1,6 +1,9 @@
 import request from 'supertest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { cleanSubtitleAdsAndCredits } from '../src/subtitleCleaner';
+import {
+  cleanSubtitleAdsAndCredits,
+  cleanSubtitleAdsAndCreditsWithStats
+} from '../src/subtitleCleaner';
 import { createApp } from '../src/app';
 import { encodeProxyToken } from '../src/config';
 import { subtitleContentCache } from '../src/cache';
@@ -122,7 +125,11 @@ describe('cleanSubtitleAdsAndCredits', () => {
       const line = i < 5 ? 'Advertise your product or brand here' : `Regular dialogue line ${i}`;
       return `${i + 1}\n00:00:${String(s).padStart(2, '0')},000 --> 00:00:${String(s + 2).padStart(2, '0')},000\n${line}`;
     }).join('\n\n');
-    expect(cleanSubtitleAdsAndCredits(cues)).toBe(cues);
+    const res = cleanSubtitleAdsAndCreditsWithStats(cues);
+    expect(res.srt).toBe(cues);
+    expect(res.skippedByGuard).toBe(true);
+    expect(res.removedCues).toBe(0);
+    expect(res.removedLines).toBe(0);
   });
 
   it('cleans /sub responses by default and skips cleaning when ca=0', async () => {

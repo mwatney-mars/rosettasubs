@@ -22,7 +22,7 @@ import {
 } from './providers/fetcher';
 import { translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
-import { cleanSubtitleAdsAndCredits } from './subtitleCleaner';
+import { cleanSubtitleAdsAndCreditsWithStats } from './subtitleCleaner';
 import {
   checkFpsDriftAgainstReference,
   inspectSubtitleSanity,
@@ -443,8 +443,12 @@ export function createApp(options?: {
             8000,
             { allowAnyLangRescue: true }
           );
-          const sourceSrt =
-            payload.src.ca === 0 ? rawSourceSrt : cleanSubtitleAdsAndCredits(rawSourceSrt);
+          let sourceSrt = rawSourceSrt;
+          if (payload.src.ca !== 0) {
+            const cleanRes = cleanSubtitleAdsAndCreditsWithStats(rawSourceSrt);
+            metrics.recordAdClean(cleanRes);
+            sourceSrt = cleanRes.srt;
+          }
           const translatedSrt = await translateSrtContent({
             srtContent: sourceSrt,
             fromLang: payload.fromLang,
@@ -875,7 +879,12 @@ export function createApp(options?: {
       logEvent(
         `[SUB-OK] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} bytes=${Buffer.byteLength(srt, 'utf8')} se=${payload.se ?? '-'} ep=${payload.ep ?? '-'}`
       );
-      const outputSrt = payload.ca === 0 ? srt : cleanSubtitleAdsAndCredits(srt);
+      let outputSrt = srt;
+      if (payload.ca !== 0) {
+        const cleanRes = cleanSubtitleAdsAndCreditsWithStats(srt);
+        metrics.recordAdClean(cleanRes);
+        outputSrt = cleanRes.srt;
+      }
       sendSubtitleResponse(req, res, outputSrt, 'public, max-age=86400, s-maxage=604800, immutable');
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle fetch failed';

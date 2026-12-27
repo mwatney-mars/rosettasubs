@@ -274,6 +274,20 @@ export interface QualityQaBucket {
 
 export type QualityQaKind = 'sub' | 'translate';
 
+export interface QaRescueStats {
+  total: number;
+  byProvider: Record<string, number>;
+  byIssue: Record<string, number>;
+}
+
+export interface AdCleanStats {
+  checked: number;
+  cleanedFiles: number;
+  removedCues: number;
+  removedLines: number;
+  skippedByGuard: number;
+}
+
 interface PersistedMetrics {
   startedAt: number;
   totalRequests: number;
@@ -296,6 +310,8 @@ interface PersistedMetrics {
   playedLanguages?: Array<[string, number]>;
   languageCoverage?: Array<[string, LanguageCoverageStat]>;
   qualityQa?: Record<QualityQaKind, QualityQaBucket>;
+  qaRescues?: QaRescueStats;
+  adClean?: AdCleanStats;
   topMedia: Array<[string, { imdbId: string; type: string; count: number; lastSeen: number }]>;
   recentEvents?: RecentRequestEvent[];
   recentErrors?: RecentRequestEvent[];
@@ -591,6 +607,14 @@ export class MetricsCollector {
     sub: { checked: 0, passed: 0, failed: 0, issues: {} },
     translate: { checked: 0, passed: 0, failed: 0, issues: {} }
   };
+  private qaRescues: QaRescueStats = { total: 0, byProvider: {}, byIssue: {} };
+  private adClean: AdCleanStats = {
+    checked: 0,
+    cleanedFiles: 0,
+    removedCues: 0,
+    removedLines: 0,
+    skippedByGuard: 0
+  };
   private topMedia = new Map<
     string,
     { imdbId: string; type: string; count: number; lastSeen: number }
@@ -760,6 +784,28 @@ export class MetricsCollector {
           }
         }
       }
+      if (data.qaRescues && typeof data.qaRescues === 'object') {
+        this.qaRescues = {
+          total: data.qaRescues.total || 0,
+          byProvider:
+            data.qaRescues.byProvider && typeof data.qaRescues.byProvider === 'object'
+              ? { ...data.qaRescues.byProvider }
+              : {},
+          byIssue:
+            data.qaRescues.byIssue && typeof data.qaRescues.byIssue === 'object'
+              ? { ...data.qaRescues.byIssue }
+              : {}
+        };
+      }
+      if (data.adClean && typeof data.adClean === 'object') {
+        this.adClean = {
+          checked: data.adClean.checked || 0,
+          cleanedFiles: data.adClean.cleanedFiles || 0,
+          removedCues: data.adClean.removedCues || 0,
+          removedLines: data.adClean.removedLines || 0,
+          skippedByGuard: data.adClean.skippedByGuard || 0
+        };
+      }
       if (Array.isArray(data.topMedia)) {
         const validMedia = data.topMedia.filter(
           (
@@ -850,6 +896,8 @@ export class MetricsCollector {
         playedLanguages: Array.from(this.playedLanguages.entries()),
         languageCoverage: Array.from(this.languageCoverage.entries()),
         qualityQa: this.qualityQa,
+        qaRescues: this.qaRescues,
+        adClean: this.adClean,
         topMedia: sortedMedia,
         recentEvents: this.recentEvents.slice(0, 120),
         recentErrors: this.recentErrors.slice(0, 200),
@@ -1166,6 +1214,33 @@ export class MetricsCollector {
     else bucket.failed++;
     for (const issue of issues) {
       bucket.issues[issue] = (bucket.issues[issue] || 0) + 1;
+    }
+    this.dirty = true;
+  }
+
+  public recordQaRescue(offendingProvider: string, issues: string[]): void {
+    this.qaRescues.total++;
+    const prov = offendingProvider || 'other';
+    this.qaRescues.byProvider[prov] = (this.qaRescues.byProvider[prov] || 0) + 1;
+    for (const issue of issues) {
+      this.qaRescues.byIssue[issue] = (this.qaRescues.byIssue[issue] || 0) + 1;
+    }
+    this.dirty = true;
+  }
+
+  public recordAdClean(stats: {
+    removedCues: number;
+    removedLines: number;
+    skippedByGuard: boolean;
+  }): void {
+    this.adClean.checked++;
+    if (stats.removedLines > 0 && !stats.skippedByGuard) {
+      this.adClean.cleanedFiles++;
+      this.adClean.removedCues += stats.removedCues;
+      this.adClean.removedLines += stats.removedLines;
+    }
+    if (stats.skippedByGuard) {
+      this.adClean.skippedByGuard++;
     }
     this.dirty = true;
   }
@@ -1838,6 +1913,40 @@ export class MetricsCollector {
       }
     }
     lines.push(
+      '# HELP rosettasubs_subtitle_qa_rescues_total Subtitle QA hard failures rescued by a subsequent fallback mirror.',
+      '# TYPE rosettasubs_subtitle_qa_rescues_total counter',
+      `rosettasubs_subtitle_qa_rescues_total ${this.qaRescues.total}`,
+      '# HELP rosettasubs_subtitle_qa_rescues_by_provider_total Rescued QA failures grouped by offending upstream provider.',
+      '# TYPE rosettasubs_subtitle_qa_rescues_by_provider_total counter'
+    );
+    for (const [prov, count] of Object.entries(this.qaRescues.byProvider)) {
+      lines.push(`rosettasubs_subtitle_qa_rescues_by_provider_total{provider="${esc(prov)}"} ${count}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_subtitle_qa_rescues_by_issue_total Rescued QA failures grouped by issue.',
+      '# TYPE rosettasubs_subtitle_qa_rescues_by_issue_total counter'
+    );
+    for (const [issue, count] of Object.entries(this.qaRescues.byIssue)) {
+      lines.push(`rosettasubs_subtitle_qa_rescues_by_issue_total{issue="${esc(issue)}"} ${count}`);
+    }
+    lines.push(
+      '# HELP rosettasubs_ad_clean_checked_total Subtitles processed by ad/credit cleaner.',
+      '# TYPE rosettasubs_ad_clean_checked_total counter',
+      `rosettasubs_ad_clean_checked_total ${this.adClean.checked}`,
+      '# HELP rosettasubs_ad_clean_cleaned_files_total Subtitles where at least one ad/credit line was removed.',
+      '# TYPE rosettasubs_ad_clean_cleaned_files_total counter',
+      `rosettasubs_ad_clean_cleaned_files_total ${this.adClean.cleanedFiles}`,
+      '# HELP rosettasubs_ad_clean_removed_cues_total Full cues removed by ad/credit cleaner.',
+      '# TYPE rosettasubs_ad_clean_removed_cues_total counter',
+      `rosettasubs_ad_clean_removed_cues_total ${this.adClean.removedCues}`,
+      '# HELP rosettasubs_ad_clean_removed_lines_total Lines removed by ad/credit cleaner.',
+      '# TYPE rosettasubs_ad_clean_removed_lines_total counter',
+      `rosettasubs_ad_clean_removed_lines_total ${this.adClean.removedLines}`,
+      '# HELP rosettasubs_ad_clean_skipped_guard_total Subtitles skipped by the >15% ad-clean safety guard.',
+      '# TYPE rosettasubs_ad_clean_skipped_guard_total counter',
+      `rosettasubs_ad_clean_skipped_guard_total ${this.adClean.skippedByGuard}`
+    );
+    lines.push(
       '# HELP rosettasubs_users_by_country Unique active users by country code (top 15 plus OTHER rollup).',
       '# TYPE rosettasubs_users_by_country gauge'
     );
@@ -1978,6 +2087,8 @@ export class MetricsCollector {
       wyzieQuota: getWyzieQuotaSnapshot(),
       syncFeedback: syncFeedback.snapshot(),
       qualityQa: this.qualityQa,
+      qaRescues: this.qaRescues,
+      adClean: this.adClean,
       starClicks: {
         total:
           this.starClicksBySource.pre +
