@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Infra, Traffic & AI",
   "uid": "rosettasubs-infra",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -1108,9 +1108,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "top",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 12,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"

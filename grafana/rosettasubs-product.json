@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Product & Growth",
   "uid": "rosettasubs-product",
   "schemaVersion": 39,
-  "version": 6,
+  "version": 7,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -703,11 +703,11 @@
       ],
       "options": {
         "orientation": "horizontal",
-        "displayMode": "basic",
+        "displayMode": "gradient",
         "valueMode": "text",
-        "namePlacement": "top",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 10,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -1387,9 +1387,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "top",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 12,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -1454,9 +1454,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "top",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 12,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -1548,10 +1548,10 @@
       "options": {
         "orientation": "horizontal",
         "displayMode": "basic",
-        "valueMode": "text",
-        "namePlacement": "top",
+        "valueMode": "color",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 12,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -1600,9 +1600,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "top",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 10,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -1655,9 +1655,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "top",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 10,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -1710,9 +1710,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "top",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 10,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -1797,11 +1797,11 @@
       ],
       "options": {
         "orientation": "horizontal",
-        "displayMode": "basic",
-        "valueMode": "text",
-        "namePlacement": "top",
+        "displayMode": "gradient",
+        "valueMode": "color",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 10,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"

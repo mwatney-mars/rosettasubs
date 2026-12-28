@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Quality & Learning",
   "uid": "rosettasubs-quality",
   "schemaVersion": 39,
-  "version": 8,
+  "version": 9,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -1062,9 +1062,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "top",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 10,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
