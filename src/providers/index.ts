@@ -6,7 +6,7 @@ import {
   StremioSubtitle,
   SubtitleQuery
 } from '../types';
-import type { SearchLatencyExperimentArm } from '../metrics';
+import { metrics, type SearchLatencyExperimentArm } from '../metrics';
 import { searchCache } from '../cache';
 import {
   encodeDualToken,
@@ -16,7 +16,9 @@ import {
 } from '../config';
 import { canonicalSubtitleCacheUrl, isDeadSubtitleUrl } from './fetcher';
 import { buildSyncContextKey, syncFeedback } from './syncFeedback';
-import { hasActiveWyzieKey, searchWyzie } from './wyzie';
+import { hasActiveWyzieKey, isOsv3RateLimited, searchWyzie } from './wyzie';
+import { toIso639_1 } from '../languages';
+import { subtitleArchive } from '../subtitleArchive';
 import { searchOpenSubtitles } from './opensubtitles';
 import { isSubdlDownloadRateLimited, searchSubdl } from './subdl';
 import { summarizeRelease } from './releaseScorer';
@@ -163,6 +165,63 @@ function dedupeAndTrimResults(
   return trimCombinedResults(combined, requestedSet);
 }
 
+const LOCAL_ARCHIVE_FAST_PATH_MIN_PER_LANG = 2;
+
+function getLocalArchiveResults(query: SubtitleQuery): {
+  results: RawSubtitleResult[];
+  coveredAllLangs: boolean;
+  allExactHash: boolean;
+} {
+  const results: RawSubtitleResult[] = [];
+  const seenBlobs = new Set<string>();
+  const queryHash = query.videoHash?.trim().toLowerCase();
+  let coveredAllLangs = query.languages.length > 0;
+  let allExactHash = query.languages.length > 0 && Boolean(queryHash);
+
+  for (const lang of query.languages) {
+    const targetLangs = lang === 'pob' || lang === 'por' ? ['pob', 'por'] : [lang];
+    let langCount = 0;
+    let langExact = false;
+    for (const code of targetLangs) {
+      const hits = subtitleArchive.findByMedia({
+        imdbId: query.imdbId,
+        season: query.season,
+        episode: query.episode,
+        lang: code,
+        limit: 10
+      });
+      for (const hit of hits) {
+        langCount++;
+        const hashMatch = Boolean(queryHash && hit.videoHash && hit.videoHash === queryHash);
+        if (hashMatch) langExact = true;
+        if (seenBlobs.has(hit.blobSha256)) continue;
+        seenBlobs.add(hit.blobSha256);
+        const providerName =
+          hit.provider === 'wyzie' ||
+          hit.provider === 'opensubtitles' ||
+          hit.provider === 'subdl'
+            ? hit.provider
+            : 'wyzie';
+        results.push({
+          id: `arch-${hit.blobSha256.slice(0, 12)}`,
+          provider: providerName,
+          lang: hit.lang,
+          iso639_1: toIso639_1(hit.lang) || hit.lang.slice(0, 2),
+          downloadUrl: `archive://${hit.blobSha256}`,
+          format: 'srt',
+          hearingImpaired: false,
+          hashMatch,
+          score: hashMatch ? 120 : 70
+        });
+      }
+    }
+    if (langCount < LOCAL_ARCHIVE_FAST_PATH_MIN_PER_LANG) coveredAllLangs = false;
+    if (!langExact) allExactHash = false;
+  }
+
+  return { results, coveredAllLangs, allExactHash };
+}
+
 export async function fetchRawSubtitles(
   query: SubtitleQuery,
   config: AddonConfig,
@@ -196,19 +255,30 @@ export async function fetchRawSubtitles(
     ...(options?.experimentArm ? [`ab-${options.experimentArm}`] : [])
   ].join(':');
 
-  const cached = searchCache.get(cacheKey) as RawSubtitleResult[] | undefined;
-  if (cached !== undefined) {
-    if (cached.length === 0) return [];
-    const alive = cached.filter((r) => !isDeadSubtitleUrl(r.downloadUrl));
-    if (alive.length > 0) {
-      return alive;
-    }
-  }
-
   const requestedSet = new Set(query.languages);
   if (requestedSet.has('pob') || requestedSet.has('por')) {
     requestedSet.add('pob');
     requestedSet.add('por');
+  }
+
+  const localArchive = getLocalArchiveResults(query);
+  if (
+    localArchive.results.length > 0 &&
+    (localArchive.allExactHash || (isOsv3RateLimited() && localArchive.coveredAllLangs))
+  ) {
+    metrics.recordLocalArchiveSearchHit();
+    return localArchive.results;
+  }
+
+  const cached = searchCache.get(cacheKey) as RawSubtitleResult[] | undefined;
+  if (cached !== undefined) {
+    if (cached.length === 0) return localArchive.results;
+    const alive = cached.filter((r) => !isDeadSubtitleUrl(r.downloadUrl));
+    if (alive.length > 0) {
+      return localArchive.results.length > 0
+        ? dedupeAndTrimResults([localArchive.results, alive], requestedSet)
+        : alive;
+    }
   }
 
   let settledLists: RawSubtitleResult[][] | null = null;
@@ -262,7 +332,10 @@ export async function fetchRawSubtitles(
       }
     }
 
-    let trimmed = dedupeAndTrimResults(resultLists, requestedSet);
+    let trimmed = dedupeAndTrimResults(
+      localArchive.results.length > 0 ? [localArchive.results, ...resultLists] : resultLists,
+      requestedSet
+    );
     // Keep the quota fallback in the background if the response budget expires.
     const hasRequestedLiveResult = trimmed.some((sub) => requestedSet.has(sub.lang));
     if (

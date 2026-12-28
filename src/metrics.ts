@@ -648,6 +648,7 @@ export class MetricsCollector {
     removedLines: 0,
     skippedByGuard: 0
   };
+  private archiveHits = { searchHits: 0, serves: 0 };
   private topMedia = new Map<
     string,
     { imdbId: string; type: string; count: number; lastSeen: number }
@@ -1336,6 +1337,16 @@ export class MetricsCollector {
     for (const issue of issues) {
       this.qaRescues.byIssue[issue] = (this.qaRescues.byIssue[issue] || 0) + 1;
     }
+    this.dirty = true;
+  }
+
+  public recordLocalArchiveSearchHit(): void {
+    this.archiveHits.searchHits++;
+    this.dirty = true;
+  }
+
+  public recordLocalArchiveServe(): void {
+    this.archiveHits.serves++;
     this.dirty = true;
   }
 
@@ -2117,7 +2128,13 @@ export class MetricsCollector {
       `rosettasubs_subtitle_archive_blob_bytes ${arch.totalBlobBytes}`,
       '# HELP rosettasubs_subtitle_archive_disk_skipped_total Archive writes skipped by disk usage guardrail.',
       '# TYPE rosettasubs_subtitle_archive_disk_skipped_total counter',
-      `rosettasubs_subtitle_archive_disk_skipped_total ${arch.skippedByDiskGuard}`
+      `rosettasubs_subtitle_archive_disk_skipped_total ${arch.skippedByDiskGuard}`,
+      '# HELP rosettasubs_subtitle_archive_search_hits_total Searches satisfied directly from local SQLite archive without upstream calls.',
+      '# TYPE rosettasubs_subtitle_archive_search_hits_total counter',
+      `rosettasubs_subtitle_archive_search_hits_total ${this.archiveHits.searchHits}`,
+      '# HELP rosettasubs_subtitle_archive_serves_total Subtitle downloads served directly from local sha256 archive blobs.',
+      '# TYPE rosettasubs_subtitle_archive_serves_total counter',
+      `rosettasubs_subtitle_archive_serves_total ${this.archiveHits.serves}`
     );
     const marketplaceStarClicks =
       (this.starClicksBySource.pre || 0) +
@@ -2294,7 +2311,7 @@ export class MetricsCollector {
       qaRescues: this.qaRescues,
       deadUrl502Skips: this.deadUrl502Skips,
       adClean: this.adClean,
-      archive: subtitleArchive.stats(),
+      archive: { ...subtitleArchive.stats(), ...this.archiveHits },
       starClicks: {
         total:
           (this.starClicksBySource.pre || 0) +

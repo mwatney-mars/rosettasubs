@@ -478,6 +478,17 @@ export async function fetchAndNormalizeSubtitle(
 ): Promise<string> {
   const cacheKey = `sub:${canonicalSubtitleCacheUrl(payload.u)}:${payload.se ?? ''}:${payload.ep ?? ''}`;
   const isMovie = Boolean(payload.id && payload.se === undefined && payload.ep === undefined);
+  if (payload.u.startsWith('archive://')) {
+    const sha256 = payload.u.slice('archive://'.length);
+    const archivedSrt = subtitleArchive.readBlob(sha256);
+    if (archivedSrt) {
+      metrics.recordLocalArchiveServe();
+      return archivedSrt;
+    }
+    if (!payload.fb && (!payload.fbs || payload.fbs.length === 0)) {
+      throw new Error('Upstream subtitle unavailable (archive blob missing)');
+    }
+  }
   const cached = subtitleContentCache.get(cacheKey);
   if (cached) {
     const cachedQa = inspectSubtitleSanity(cached, { expectedLang: payload.l, isMovie });
