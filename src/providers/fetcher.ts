@@ -8,6 +8,7 @@ import {
   normalizeToSrt
 } from '../subtitleConverter';
 import { inspectSubtitleSanity, inspectTranslationQuality } from '../subtitleQa';
+import { subtitleArchive } from '../subtitleArchive';
 import { metrics } from '../metrics';
 import { resolveOpenSubtitlesDownloadUrl } from './opensubtitles';
 import {
@@ -514,6 +515,19 @@ export async function fetchAndNormalizeSubtitle(
           metrics.recordQaRescue(firstBadMeta.provider, firstBadMeta.issues);
         }
         subtitleContentCache.set(cacheKey, srt);
+        if (payload.id && payload.l) {
+          subtitleArchive.recordSubtitle({
+            imdbId: payload.id,
+            season: payload.se,
+            episode: payload.ep,
+            lang: payload.l,
+            provider: classifySubtitleProvider(candidateUrl),
+            canonicalUrl: canonicalSubtitleCacheUrl(candidateUrl),
+            srt,
+            cueCount: qa.cueCount,
+            qaOk: true
+          });
+        }
         return srt;
       }
       if (!firstBadSrt && srt.trim()) {

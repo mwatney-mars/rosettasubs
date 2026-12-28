@@ -6,6 +6,7 @@ import { Request } from 'express';
 import { searchCache, subtitleContentCache } from './cache';
 import { getWyzieQuotaSnapshot } from './providers/wyzie';
 import { syncFeedback } from './providers/syncFeedback';
+import { subtitleArchive } from './subtitleArchive';
 import { shouldStartPaused } from './handoff';
 
 export type RouteCategory =
@@ -2103,6 +2104,21 @@ export class MetricsCollector {
       '# TYPE rosettasubs_ad_clean_skipped_guard_total counter',
       `rosettasubs_ad_clean_skipped_guard_total ${this.adClean.skippedByGuard}`
     );
+    const arch = subtitleArchive.stats();
+    lines.push(
+      '# HELP rosettasubs_subtitle_archive_blobs Unique deduplicated subtitle blobs in local SQLite archive.',
+      '# TYPE rosettasubs_subtitle_archive_blobs gauge',
+      `rosettasubs_subtitle_archive_blobs ${arch.blobs}`,
+      '# HELP rosettasubs_subtitle_archive_entries Indexed subtitle metadata rows in local SQLite archive.',
+      '# TYPE rosettasubs_subtitle_archive_entries gauge',
+      `rosettasubs_subtitle_archive_entries ${arch.entries}`,
+      '# HELP rosettasubs_subtitle_archive_blob_bytes Compressed bytes stored across unique subtitle blobs.',
+      '# TYPE rosettasubs_subtitle_archive_blob_bytes gauge',
+      `rosettasubs_subtitle_archive_blob_bytes ${arch.totalBlobBytes}`,
+      '# HELP rosettasubs_subtitle_archive_disk_skipped_total Archive writes skipped by disk usage guardrail.',
+      '# TYPE rosettasubs_subtitle_archive_disk_skipped_total counter',
+      `rosettasubs_subtitle_archive_disk_skipped_total ${arch.skippedByDiskGuard}`
+    );
     const marketplaceStarClicks =
       (this.starClicksBySource.pre || 0) +
       (this.starClicksBySource.post || 0) +
@@ -2278,6 +2294,7 @@ export class MetricsCollector {
       qaRescues: this.qaRescues,
       deadUrl502Skips: this.deadUrl502Skips,
       adClean: this.adClean,
+      archive: subtitleArchive.stats(),
       starClicks: {
         total:
           (this.starClicksBySource.pre || 0) +

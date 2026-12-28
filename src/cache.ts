@@ -15,6 +15,15 @@ import {
 export const SEARCH_COLD_TTL_MS =
   Number(process.env.SEARCH_COLD_TTL_MS) || 7 * 24 * 60 * 60 * 1000;
 
+function parseSubtitleColdTtlMs(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return 30 * 24 * 60 * 60 * 1000;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return 30 * 24 * 60 * 60 * 1000;
+  return Math.floor(n);
+}
+
+export const SUBTITLE_COLD_TTL_MS = parseSubtitleColdTtlMs(process.env.SUBTITLE_COLD_TTL_MS);
+
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
@@ -139,7 +148,7 @@ export class PersistentSubtitleCache extends TTLCache<string> {
     ramTtlMs: number = 24 * 60 * 60 * 1000,
     ramMaxEntries: number = 2000,
     diskDir?: string | null,
-    diskTtlMs: number = 30 * 24 * 60 * 60 * 1000
+    diskTtlMs: number = SUBTITLE_COLD_TTL_MS
   ) {
     super(ramTtlMs, ramMaxEntries);
     this.diskTtlMs = diskTtlMs;
@@ -166,7 +175,7 @@ export class PersistentSubtitleCache extends TTLCache<string> {
   }
 
   private initDiskDirectory(): void {
-    if (!this.diskDir) return;
+    if (!this.diskDir || this.diskTtlMs <= 0) return;
     const scanned = scanAndSweepShardDirectory(this.diskDir, '.srt.gz', this.diskTtlMs);
     this.diskFiles = scanned.files;
     this.diskBytes = scanned.bytes;
@@ -233,7 +242,7 @@ export class PersistentSubtitleCache extends TTLCache<string> {
     try {
       if (!fs.existsSync(loc.file)) return undefined;
       const st = fs.statSync(loc.file);
-      if (now - st.mtimeMs <= this.diskTtlMs) {
+      if (this.diskTtlMs <= 0 || now - st.mtimeMs <= this.diskTtlMs) {
         const compressed = fs.readFileSync(loc.file);
         return zlib.gunzipSync(compressed, { maxOutputLength: MAX_SRT_GUNZIP_BYTES }).toString('utf8');
       }

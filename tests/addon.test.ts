@@ -42,7 +42,6 @@ import {
 import { fetchRawSubtitles, parseStremioSubtitleRequest } from '../src/providers';
 import { scoreReleaseMatch } from '../src/providers/releaseScorer';
 import { clearModelCooldowns, translateSrtContent } from '../src/ai/multimodal';
-import { scoreReleaseMatch } from '../src/providers/releaseScorer';
 import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
 import { UnsafeUrlError, assertSafeExternalUrl } from '../src/urlSafety';
 import { getSearchLatencyExperimentArm, metrics } from '../src/metrics';

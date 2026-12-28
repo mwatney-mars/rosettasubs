@@ -8,6 +8,7 @@ import { searchCache, subtitleContentCache } from './cache';
 import { accessLogger } from './accessLog';
 import { metrics } from './metrics';
 import { syncFeedback } from './providers/syncFeedback';
+import { subtitleArchive } from './subtitleArchive';
 import { markActiveSlot, shouldStartPaused } from './handoff';
 import { fetchRawSubtitles, parseStremioSubtitleRequest } from './providers';
 import { syncAllWyzieKeysUsage } from './providers/wyzie';
@@ -78,6 +79,7 @@ if (!isRenderEdge) {
       searchCache.pausePersistence();
       subtitleContentCache.flushToDisk(true);
       subtitleContentCache.pausePersistence();
+      subtitleArchive.pauseAndClose();
       process.stdout.write('[HANDOFF] Flushed and paused disk persistence\n');
     },
     onPromote: () => {
@@ -85,6 +87,7 @@ if (!isRenderEdge) {
       syncFeedback.resumePersistence(true);
       searchCache.resumePersistence();
       subtitleContentCache.resumePersistence();
+      subtitleArchive.resumeAndOpen();
       markActiveSlot();
       startBackgroundTasks();
       process.stdout.write('[HANDOFF] Promoted to active and resumed disk persistence\n');
@@ -94,6 +97,7 @@ if (!isRenderEdge) {
       syncFeedback.resumePersistence(false);
       searchCache.resumePersistence();
       subtitleContentCache.resumePersistence();
+      subtitleArchive.resumeAndOpen();
       process.stdout.write('[HANDOFF] Cancelled handoff and resumed disk persistence\n');
     }
   });
@@ -117,6 +121,7 @@ function shutdown(): void {
     searchCache.dispose();
     subtitleContentCache.flushToDisk(true);
     subtitleContentCache.dispose();
+    subtitleArchive.pauseAndClose();
     process.exit(0);
   };
 
