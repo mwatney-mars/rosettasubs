@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Quality & Learning",
   "uid": "rosettasubs-quality",
   "schemaVersion": 39,
-  "version": 7,
+  "version": 8,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -1050,7 +1050,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sort_desc(topk(12, 100 * (rosettasubs_translate_qa_by_lang_total{result=\"fail\"} / clamp_min(rosettasubs_translate_qa_by_lang_total{result=\"pass\"} + rosettasubs_translate_qa_by_lang_total{result=\"fail\"}, 1))))",
+          "expr": "sort_desc(topk(12, 100 * (sum by (lang) (rosettasubs_translate_qa_by_lang_total{result=\"fail\"}) / clamp_min(sum by (lang) (rosettasubs_translate_qa_by_lang_total), 1))))",
           "legendFormat": "{{lang}}",
           "datasource": {
             "type": "prometheus",

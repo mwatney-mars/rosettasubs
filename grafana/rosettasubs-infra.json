@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Infra, Traffic & AI",
   "uid": "rosettasubs-infra",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -1108,9 +1108,9 @@
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "left",
+        "namePlacement": "top",
         "showUnfilled": true,
-        "minVizHeight": 12,
+        "minVizHeight": 18,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -2023,11 +2023,11 @@
                     },
                     {
                       "color": "#EAB839",
-                      "value": 1073741824
+                      "value": 4294967296
                     },
                     {
                       "color": "#F2495C",
-                      "value": 1610612736
+                      "value": 6442450944
                     }
                   ]
                 }
@@ -2188,13 +2188,14 @@
             "fillOpacity": 10,
             "showPoints": "never",
             "spanNulls": true
-          }
+          },
+          "min": 0
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "SRT Disk (30d)"
+              "options": "SRT Disk (post-boot, no TTL)"
             },
             "properties": [
               {
@@ -2217,7 +2218,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Search Cold Disk (7d)"
+              "options": "Search Cold Disk (90d)"
             },
             "properties": [
               {
@@ -2226,10 +2227,6 @@
                   "mode": "fixed",
                   "fixedColor": "#FADE2A"
                 }
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
               },
               {
                 "id": "custom.lineWidth",
@@ -2246,12 +2243,12 @@
       "targets": [
         {
           "expr": "rosettasubs_cache_disk_bytes",
-          "legendFormat": "SRT Disk (30d)",
+          "legendFormat": "SRT Disk (post-boot, no TTL)",
           "refId": "A"
         },
         {
           "expr": "rosettasubs_search_cache_disk_bytes",
-          "legendFormat": "Search Cold Disk (7d)",
+          "legendFormat": "Search Cold Disk (90d)",
           "refId": "B"
         }
       ],
@@ -2266,7 +2263,7 @@
           "showLegend": true
         }
       },
-      "description": "Compressed cold-tier cache growth."
+      "description": "Legacy shard disk sizes on a single bytes axis. With SUBTITLE_COLD_TTL_MS=0, SRT Disk reflects post-boot writes only; see panel 134 for full deduplicated archive size."
     },
     {
       "id": 34,
@@ -2429,8 +2426,8 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "decimals": 1,
+          "unit": "locale",
+          "decimals": 0,
           "custom": {
             "drawStyle": "line",
             "lineInterpolation": "smooth",
@@ -2438,7 +2435,8 @@
             "fillOpacity": 8,
             "showPoints": "never",
             "spanNulls": true
-          }
+          },
+          "min": 0
         },
         "overrides": [
           {
@@ -2485,10 +2483,6 @@
                 }
               },
               {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              },
-              {
                 "id": "custom.lineStyle",
                 "value": {
                   "fill": "dash",
@@ -2516,10 +2510,6 @@
                   "mode": "fixed",
                   "fixedColor": "#B877D9"
                 }
-              },
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
               },
               {
                 "id": "custom.lineStyle",
