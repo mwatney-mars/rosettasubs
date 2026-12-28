@@ -912,7 +912,7 @@ async function fetchWyzieItems(
               upstreamCacheKey,
               compacted,
               compacted.length > 0 ? undefined : WYZIE_EMPTY_CACHE_TTL_MS,
-              0
+              compacted.length > 0 ? SEARCH_COLD_TTL_MS : 0
             );
             return compacted;
           }

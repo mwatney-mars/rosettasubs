@@ -502,6 +502,7 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     return (
       key.startsWith('osv3-raw:') ||
       key.startsWith('osv3-hash:') ||
+      key.startsWith('wyzie-raw:') ||
       key.startsWith('subdl-shared:') ||
       key.startsWith('subdl-q:')
     );
@@ -614,7 +615,7 @@ export class PersistentSearchCache extends TTLCache<unknown> {
   }
 
   private insertLoadedEntry(k: unknown, entry: unknown, now: number): void {
-    if (typeof k !== 'string' || !k || (k.startsWith('wyzie-raw:') && k.endsWith(':all'))) {
+    if (typeof k !== 'string' || !k) {
       return;
     }
     const candidate = entry as CacheEntry<unknown> | undefined;

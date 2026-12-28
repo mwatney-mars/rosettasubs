@@ -5,7 +5,9 @@ x-rosettasubs-app: &rosettasubs-app
     - 1.1.1.1
     - 8.8.8.8
   volumes:
-    - ./data:/data
+    - ${ROSETTA_DATA_DIR:-./data}:/data
+    - ${ROSETTA_SUBTITLES_DIR:-./data/cache/subtitles}:/data/cache/subtitles
+    - ${ROSETTA_LOGS_DIR:-./data/logs}:/data/logs
   env_file:
     - .env
   healthcheck:

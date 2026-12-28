@@ -5,6 +5,11 @@ cd "$(dirname "$0")/.."
 
 UPSTREAM_FILE="deploy/nginx/upstream.conf"
 PROXY_CONTAINER="rosettasubs-proxy"
+DATA_DIR="$(grep -E '^ROSETTA_DATA_DIR=' .env 2>/dev/null | head -n1 | cut -d= -f2- | tr -d ' "\r' || true)"
+if [[ -z "$DATA_DIR" ]]; then
+  DATA_DIR="data"
+fi
+ACTIVE_SLOT_PATH="${DATA_DIR}/.active-slot"
 
 detect_active_slot() {
   if grep -q "rosettasubs-green:7000" "$UPSTREAM_FILE" 2>/dev/null; then
@@ -36,8 +41,8 @@ fi
 docker compose build "$NEW_CTR"
 
 # Ensure active-slot marker matches current live container before booting standby
-mkdir -p data
-printf '%s\n' "$ACTIVE_SLOT" > data/.active-slot
+mkdir -p "$DATA_DIR"
+printf '%s\n' "$ACTIVE_SLOT" > "$ACTIVE_SLOT_PATH"
 
 # Start standby slot (reads .active-slot != SLOT_NAME -> waits for promote before flushing disk)
 docker compose up -d --no-deps --force-recreate "$NEW_CTR"
@@ -109,7 +114,7 @@ upstream rosettasubs_stats {
 }
 EOF
   mv "$TMP_CONF" "$UPSTREAM_FILE"
-  printf '%s\n' "$ACTIVE_SLOT" > data/.active-slot
+  printf '%s\n' "$ACTIVE_SLOT" > "$ACTIVE_SLOT_PATH"
   if [[ "$OLD_RUNNING" -eq 1 ]]; then
     docker exec "$OLD_CTR" wget -qO- --post-data="" http://127.0.0.1:7001/internal/cancel-handoff >/dev/null || true
   fi
