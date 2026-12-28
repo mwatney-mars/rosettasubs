@@ -475,6 +475,10 @@ export function createApp(options?: {
   );
 
   const inFlightJobs = new Map<string, Promise<string>>();
+  const recentTranslateQa = new Map<
+    string,
+    { ok: boolean; issues: string[]; unchangedRatio: number }
+  >();
   let activePrewarms = 0;
   const envPrewarmMax = Number(process.env.PREWARM_MAX_CONCURRENT);
   const MAX_CONCURRENT_PREWARMS =
@@ -524,7 +528,16 @@ export function createApp(options?: {
               payload.fromLang,
               payload.toLang
             );
-            metrics.recordQualityCheck('translate', qa.ok, qa.issues);
+            metrics.recordQualityCheck('translate', qa.ok, qa.issues, { lang: payload.toLang });
+            recentTranslateQa.set(jobKey, {
+              ok: qa.ok,
+              issues: qa.issues,
+              unchangedRatio: qa.unchangedRatio
+            });
+            if (recentTranslateQa.size > 200) {
+              const oldest = recentTranslateQa.keys().next().value;
+              if (oldest !== undefined) recentTranslateQa.delete(oldest);
+            }
             if (qa.ok) {
               subtitleContentCache.set(sharedKey, translatedSrt);
             } else {
@@ -925,6 +938,12 @@ export function createApp(options?: {
         }
       }
       metrics.recordQualityCheck('sub', sanity.ok, qaIssues);
+      logCtx.qa = {
+        kind: 'sub',
+        ok: sanity.ok,
+        issues: qaIssues,
+        lang: payload.l ?? null
+      };
       if (sanity.ok) {
         syncFeedback.recordSubtitlePick({
           clientHash: subClientHash,
@@ -978,7 +997,7 @@ export function createApp(options?: {
     }
 
     const serverAi = getServerAiConfig();
-    const { cached, getOrStartJob } = prepareTranslationJob(payload, 'user');
+    const { cached, jobKey, getOrStartJob } = prepareTranslationJob(payload, 'user');
     logCtx.translation = {
       fromLang: payload.fromLang ?? null,
       toLang: payload.toLang,
@@ -1002,6 +1021,17 @@ export function createApp(options?: {
 
     try {
       const translatedSrt = await getOrStartJob();
+      const trQa = recentTranslateQa.get(jobKey);
+      if (trQa) {
+        logCtx.qa = {
+          kind: 'translate',
+          ok: trQa.ok,
+          issues: trQa.issues,
+          lang: payload.toLang,
+          fromLang: payload.fromLang ?? null,
+          unchangedRatio: trQa.unchangedRatio
+        };
+      }
 
       logEvent(
         `[TRANSLATE-OK] provider=${serverAi.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} bytes=${Buffer.byteLength(translatedSrt, 'utf8')}`

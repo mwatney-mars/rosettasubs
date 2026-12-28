@@ -125,6 +125,15 @@ export interface AccessLogTranscribe {
   mediaBytes: number | null;
 }
 
+export interface AccessLogQa {
+  kind: 'sub' | 'translate';
+  ok: boolean;
+  issues: string[];
+  lang: string | null;
+  fromLang?: string | null;
+  unchangedRatio?: number | null;
+}
+
 export interface AccessLogError {
   code?: string;
   message: string;
@@ -138,6 +147,7 @@ export interface AccessLogContext {
   translation?: AccessLogTranslation;
   dual?: AccessLogDual;
   transcribe?: AccessLogTranscribe;
+  qa?: AccessLogQa;
   starSource?: string;
   error?: AccessLogError;
 }
@@ -372,6 +382,7 @@ export function buildAccessLogRecord(params: {
   if (context?.translation) record.translation = context.translation;
   if (context?.dual) record.dual = context.dual;
   if (context?.transcribe) record.transcribe = context.transcribe;
+  if (context?.qa) record.qa = context.qa;
   if (context?.starSource) record.starSource = context.starSource;
   if (sanitizedError) record.error = sanitizedError;
 

@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { buildAccessLogRecord } from '../src/accessLog';
+import { deadUrlCache, subtitleContentCache } from '../src/cache';
+import { MetricsCollector, metrics } from '../src/metrics';
+import { clearTransient502Caches, fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
+
+describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearTransient502Caches();
+    deadUrlCache.clear();
+    subtitleContentCache.clear();
+  });
+
+  it('tracks translate QA per target language, persists it, and exports Prometheus counters', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-qa-lang-'));
+    const persistPath = path.join(dir, 'metrics.json');
+    try {
+      const m1 = new MetricsCollector({ persistPath, persistInTest: true });
+      m1.recordQualityCheck('translate', true, [], { lang: 'por' });
+      m1.recordQualityCheck('translate', false, ['mostly_untranslated'], { lang: 'por' });
+      m1.recordQualityCheck('translate', false, ['wrong_script'], { lang: 'ara' });
+      m1.recordDeadUrl502Skip('wyzie');
+      m1.flushToDisk();
+
+      const m2 = new MetricsCollector({ persistPath, persistInTest: true });
+      const snap = m2.snapshot();
+      expect(snap.qualityQa.translate.byLang?.por).toEqual({
+        checked: 2,
+        passed: 1,
+        failed: 1,
+        issues: { mostly_untranslated: 1 }
+      });
+      expect(snap.qualityQa.translate.byLang?.ara).toEqual({
+        checked: 1,
+        passed: 0,
+        failed: 1,
+        issues: { wrong_script: 1 }
+      });
+      expect(snap.deadUrl502Skips).toEqual({
+        total: 1,
+        byProvider: { wyzie: 1 }
+      });
+
+      const prom = m2.prometheusLatencyMetrics();
+      expect(prom).toContain('rosettasubs_translate_qa_by_lang_total{lang="por",result="pass"} 1');
+      expect(prom).toContain('rosettasubs_translate_qa_by_lang_total{lang="por",result="fail"} 1');
+      expect(prom).toContain(
+        'rosettasubs_translate_qa_issues_by_lang_total{lang="ara",issue="wrong_script"} 1'
+      );
+      expect(prom).toContain('rosettasubs_subtitle_dead_url_502_skips_total 1');
+      expect(prom).toContain(
+        'rosettasubs_subtitle_dead_url_502_skips_by_provider_total{provider="wyzie"} 1'
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('includes structured qa fields in buildAccessLogRecord when provided', () => {
+    const req = {
+      method: 'GET',
+      path: '/translate/tok.srt',
+      originalUrl: '/translate/tok.srt',
+      protocol: 'https',
+      httpVersion: '1.1',
+      headers: {},
+      query: {},
+      socket: { remoteAddress: '198.51.100.10' }
+    } as never;
+    const res = {
+      statusCode: 200,
+      getHeader: () => undefined
+    } as never;
+
+    const record = buildAccessLogRecord({
+      req,
+      res,
+      durationMs: 42,
+      bytesSent: 500,
+      bytesReceived: 0,
+      context: {
+        qa: {
+          kind: 'translate',
+          ok: false,
+          issues: ['mostly_untranslated'],
+          lang: 'pob',
+          fromLang: 'eng',
+          unchangedRatio: 0.72
+        }
+      },
+      salt: 'test-salt'
+    });
+
+    expect(record.qa).toEqual({
+      kind: 'translate',
+      ok: false,
+      issues: ['mostly_untranslated'],
+      lang: 'pob',
+      fromLang: 'eng',
+      unchangedRatio: 0.72
+    });
+  });
+
+  it('skips repeated upstream 502 URL directly to fallback without poisoning permanent deadUrlCache', async () => {
+    const primaryUrl = 'https://bad-upstream.example.com/repeated-502.srt';
+    const fallbackUrl = 'https://good-mirror.example.com/ok.srt';
+    const validSrt = '1\n00:00:01,000 --> 00:00:03,000\nHello world\n';
+    const beforeSkips = metrics.snapshot().deadUrl502Skips.total;
+
+    let primaryCalls = 0;
+    let fallbackCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === primaryUrl) {
+        primaryCalls++;
+        return new Response('Bad Gateway', { status: 502 });
+      }
+      if (url === fallbackUrl) {
+        fallbackCalls++;
+        return new Response(validSrt, { status: 200 });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+
+    const payload = { u: primaryUrl, f: 'srt', fb: fallbackUrl, fbf: 'srt', l: 'eng' };
+
+    // Call 1: hits primary (502 #1), falls back to mirror (cached in subtitleContentCache -> clear between calls)
+    expect(await fetchAndNormalizeSubtitle(payload)).toContain('Hello world');
+    subtitleContentCache.clear();
+    expect(primaryCalls).toBe(1);
+    expect(deadUrlCache.get(primaryUrl)).toBeUndefined();
+
+    // Call 2: hits primary (502 #2 -> marks transient 15m 502 cache), falls back to mirror
+    expect(await fetchAndNormalizeSubtitle(payload)).toContain('Hello world');
+    subtitleContentCache.clear();
+    expect(primaryCalls).toBe(2);
+    expect(deadUrlCache.get(primaryUrl)).toBeUndefined();
+
+    // Call 3: primary skipped straight to fallback!
+    expect(await fetchAndNormalizeSubtitle(payload)).toContain('Hello world');
+    expect(primaryCalls).toBe(2);
+    expect(fallbackCalls).toBe(3);
+    expect(metrics.snapshot().deadUrl502Skips.total).toBe(beforeSkips + 1);
+  });
+});

@@ -75,6 +75,10 @@ export class TTLCache<T> {
     });
   }
 
+  delete(key: string): boolean {
+    return this.store.delete(key);
+  }
+
   clear(): void {
     this.store.clear();
     this.hits = 0;

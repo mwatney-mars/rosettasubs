@@ -1,5 +1,5 @@
 import { ProxyTokenPayload, RawSubtitleResult } from '../types';
-import { deadUrlCache, searchCache, subtitleContentCache } from '../cache';
+import { TTLCache, deadUrlCache, searchCache, subtitleContentCache } from '../cache';
 import { parseSubtitleLanguage, toIso639_2 } from '../languages';
 import {
   decodeSubtitleBuffer,
@@ -28,6 +28,24 @@ import { translateSrtContent } from '../ai/multimodal';
 import { UnsafeUrlError, assertSafeExternalUrl } from '../urlSafety';
 
 const MAX_UPSTREAM_SUBTITLE_BYTES = 20 * 1024 * 1024;
+const REPEATED_502_WINDOW_MS = 5 * 60 * 1000;
+const REPEATED_502_THRESHOLD = 2;
+const TRANSIENT_DEAD_502_TTL_MS = 15 * 60 * 1000;
+const transient502Counts = new TTLCache<number>(REPEATED_502_WINDOW_MS, 2_000);
+const transientDead502Cache = new TTLCache<boolean>(TRANSIENT_DEAD_502_TTL_MS, 2_000);
+
+export function clearTransient502Caches(): void {
+  transient502Counts.clear();
+  transientDead502Cache.clear();
+}
+
+function recordUpstream502(cleanUrl: string): void {
+  const next = (transient502Counts.get(cleanUrl) || 0) + 1;
+  transient502Counts.set(cleanUrl, next);
+  if (next >= REPEATED_502_THRESHOLD) {
+    transientDead502Cache.set(cleanUrl, true);
+  }
+}
 
 async function readResponseBodyLimited(response: Response): Promise<Buffer> {
   const declaredLength = Number(response.headers.get('content-length'));
@@ -285,6 +303,10 @@ async function downloadAndDecodeSingleUrl(
   if (isDeadSubtitleUrl(cleanUrl)) {
     throw new Error('Upstream subtitle unavailable (cached dead URL)');
   }
+  if (transientDead502Cache.get(cleanUrl)) {
+    metrics.recordDeadUrl502Skip(classifySubtitleProvider(cleanUrl));
+    throw new Error('Upstream subtitle unavailable (cached repeated 502)');
+  }
   if (isWyzieUrlDepleted(cleanUrl)) {
     throw new Error('Upstream subtitle fetch failed with HTTP 402 (Wyzie balance depleted)');
   }
@@ -376,6 +398,9 @@ async function downloadAndDecodeSingleUrl(
           await new Promise((r) => setTimeout(r, res.status === 429 ? 650 : 250));
           continue;
         }
+        if (res.status === 502) {
+          recordUpstream502(cleanUrl);
+        }
         if (res.status === 429 && currentHost === 'dl.subdl.com') {
           markSubdlDownloadRateLimited(900);
           throw new Error(
@@ -406,6 +431,7 @@ async function downloadAndDecodeSingleUrl(
         throw new Error('Decoded subtitle content is empty');
       }
 
+      transient502Counts.delete(cleanUrl);
       return srt;
     } catch (err) {
       if (err instanceof UnsafeUrlError) {
