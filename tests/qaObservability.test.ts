@@ -5,6 +5,7 @@ import path from 'path';
 import { buildAccessLogRecord } from '../src/accessLog';
 import { deadUrlCache, subtitleContentCache } from '../src/cache';
 import { MetricsCollector, metrics } from '../src/metrics';
+import { toIso639_1, toSubdlCode } from '../src/languages';
 import { clearTransient502Caches, fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
 
 describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
@@ -145,5 +146,27 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
     expect(primaryCalls).toBe(2);
     expect(fallbackCalls).toBe(3);
     expect(metrics.snapshot().deadUrl502Skips.total).toBe(beforeSkips + 1);
+  });
+
+  it('maps extended ISO-639-2 aliases to real ISO-639-1 and SubDL codes instead of falling back to en', () => {
+    const cases: Array<[string, string, string]> = [
+      ['sqi', 'sq', 'SQ'],
+      ['alb', 'sq', 'SQ'],
+      ['bos', 'bs', 'BS'],
+      ['mkd', 'mk', 'MK'],
+      ['msa', 'ms', 'MS'],
+      ['may', 'ms', 'MS'],
+      ['fas', 'fa', 'FA'],
+      ['per', 'fa', 'FA'],
+      ['ben', 'bn', 'BN'],
+      ['tgl', 'tl', 'TL'],
+      ['cat', 'ca', 'CA'],
+      ['isl', 'is', 'IS'],
+      ['urd', 'ur', 'UR']
+    ];
+    for (const [input, expectedIso1, expectedSubdl] of cases) {
+      expect(toIso639_1(input)).toBe(expectedIso1);
+      expect(toSubdlCode(input)).toBe(expectedSubdl);
+    }
   });
 });

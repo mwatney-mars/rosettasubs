@@ -176,14 +176,37 @@ export function toIso639_2(codeOrName: string): string {
   return parseSubtitleLanguage(codeOrName) ?? 'eng';
 }
 
+const EXTRA_ISO1_BY_ISO2: Record<string, string> = {
+  fas: 'fa',
+  tgl: 'tl',
+  msa: 'ms',
+  cat: 'ca',
+  eus: 'eu',
+  glg: 'gl',
+  est: 'et',
+  lav: 'lv',
+  lit: 'lt',
+  mkd: 'mk',
+  bos: 'bs',
+  sqi: 'sq',
+  isl: 'is',
+  urd: 'ur',
+  ben: 'bn',
+  tam: 'ta',
+  tel: 'te',
+  mal: 'ml',
+  afr: 'af',
+  swa: 'sw'
+};
+
 export function toIso639_1(iso639_2: string): string {
   const norm = toIso639_2(iso639_2);
-  return BY_ISO2.get(norm)?.iso639_1 ?? 'en';
+  return BY_ISO2.get(norm)?.iso639_1 ?? EXTRA_ISO1_BY_ISO2[norm] ?? 'en';
 }
 
 export function toSubdlCode(iso639_2: string): string {
   const norm = toIso639_2(iso639_2);
-  return BY_ISO2.get(norm)?.subdlCode ?? 'EN';
+  return BY_ISO2.get(norm)?.subdlCode ?? EXTRA_ISO1_BY_ISO2[norm]?.toUpperCase() ?? 'EN';
 }
 
 export function getLanguageName(code: string): string {
