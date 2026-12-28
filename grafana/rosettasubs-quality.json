@@ -2,7 +2,7 @@
   "title": "RosettaSubs \u2014 Quality & Learning",
   "uid": "rosettasubs-quality",
   "schemaVersion": 39,
-  "version": 9,
+  "version": 10,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -1055,7 +1055,8 @@
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
-          }
+          },
+          "instant": true
         }
       ],
       "options": {
@@ -1178,16 +1179,17 @@
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
-          }
+          },
+          "instant": true
         }
       ],
       "options": {
         "orientation": "horizontal",
         "displayMode": "basic",
         "valueMode": "text",
-        "namePlacement": "top",
+        "namePlacement": "left",
         "showUnfilled": true,
-        "minVizHeight": 18,
+        "minVizHeight": 12,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -1204,7 +1206,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "#FF9830"
-          }
+          },
+          "noValue": "0"
         },
         "overrides": []
       }
