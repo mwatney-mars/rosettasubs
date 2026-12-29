@@ -5,7 +5,7 @@ import path from 'path';
 import { PersistentSubtitleCache } from '../src/cache';
 import { metrics } from '../src/metrics';
 import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
-import { fetchRawSubtitles } from '../src/providers';
+import { fetchRawSubtitles, getStremioSubtitles } from '../src/providers';
 import {
   resetNextEpisodePrefetchForTest,
   scheduleNextEpisodePrefetch
@@ -501,6 +501,63 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
       const hits = store.findByMedia({ imdbId: 'tt5555555', lang: 'pob' });
       expect(hits[0].releaseName).toBe('Movie.2024.1080p.NF.WEB-DL-NTb');
       store.pauseAndClose();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rescues empty searches using any QA-OK archived language (preferring eng) as AI translation source', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-archive-any-'));
+    const dbPath = path.join(tmpDir, 'index.db');
+    const blobsDir = path.join(tmpDir, 'blobs');
+    try {
+      const store = new SubtitleArchiveStore({ dbPath, blobsDir, enabledInTest: true });
+      store.recordSubtitle({
+        imdbId: 'tt6666666',
+        lang: 'spa',
+        provider: 'osv3',
+        canonicalUrl: 'https://subs5.strem.io/spa1',
+        srt: '1\n00:00:01,000 --> 00:00:02,000\nHola\n',
+        cueCount: 1,
+        qaOk: true
+      });
+      store.recordSubtitle({
+        imdbId: 'tt6666666',
+        lang: 'eng',
+        provider: 'osv3',
+        canonicalUrl: 'https://subs5.strem.io/eng1',
+        srt: '1\n00:00:01,000 --> 00:00:02,000\nHello\n',
+        cueCount: 1,
+        qaOk: true
+      });
+      const anyHits = store.findAnyByMedia({ imdbId: 'tt6666666', limit: 5 });
+      expect(anyHits).toHaveLength(2);
+      expect(anyHits[0].lang).toBe('eng');
+      store.pauseAndClose();
+
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
+      );
+      vi.spyOn(subtitleArchive, 'findByMedia').mockReturnValue([]);
+      vi.spyOn(subtitleArchive, 'findAnyByMedia').mockReturnValue(anyHits);
+
+      const subs = await getStremioSubtitles(
+        { type: 'movie', imdbId: 'tt6666666', languages: ['msa'] },
+        {
+          languages: ['msa'],
+          providers: ['wyzie'],
+          aiMode: 'fallback',
+          aiProvider: 'gemini',
+          dualSubtitles: false,
+          dualSubtitlesNativeLang: 'eng',
+          includeHearingImpaired: true,
+          proxySubtitles: true
+        },
+        'https://rosettasubs.mwatney.com'
+      );
+      const aiTrack = subs.find((s) => s.url.includes('/translate/'));
+      expect(aiTrack).toBeDefined();
+      expect(aiTrack?.label).toContain('EN→MSA');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

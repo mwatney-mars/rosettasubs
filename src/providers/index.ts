@@ -827,6 +827,46 @@ export async function getStremioSubtitles(
           ];
         }
       }
+      // Local archive source rescue: when upstream has no usable source (or budget expired),
+      // check SQLite for any QA-OK archived subtitle (preferring eng) to power AI translation.
+      if (missingAnyTarget && !englishSource && allSourcePool.length === 0) {
+        const archiveAny = subtitleArchive.findAnyByMedia({
+          imdbId: query.imdbId,
+          season: query.season,
+          episode: query.episode,
+          limit: 6
+        });
+        if (archiveAny.length > 0) {
+          const queryHash = query.videoHash?.trim().toLowerCase();
+          const mapped: RawSubtitleResult[] = archiveAny.map((hit) => {
+            const hashMatch = Boolean(queryHash && hit.videoHash && hit.videoHash === queryHash);
+            const providerName =
+              hit.provider === 'wyzie' ||
+              hit.provider === 'opensubtitles' ||
+              hit.provider === 'subdl'
+                ? hit.provider
+                : 'wyzie';
+            const releaseScore =
+              query.filename && hit.releaseName
+                ? scoreReleaseMatch(query.filename, hit.releaseName)
+                : 0;
+            return {
+              id: `arch-${hit.blobSha256.slice(0, 12)}`,
+              provider: providerName,
+              lang: hit.lang,
+              iso639_1: toIso639_1(hit.lang) || hit.lang.slice(0, 2),
+              downloadUrl: `archive://${hit.blobSha256}`,
+              format: 'srt',
+              hearingImpaired: false,
+              releaseName: hit.releaseName || undefined,
+              hashMatch,
+              score: (hashMatch ? 120 : 70) + releaseScore
+            };
+          });
+          englishSource = mapped.find((s) => s.lang === 'eng') || mapped[0];
+          allSourcePool = mapped;
+        }
+      }
       const bestSource = hashMatchedSource || englishSource || allSourcePool[0] || filtered[0];
 
       for (const targetLang of langsNeedingAi) {

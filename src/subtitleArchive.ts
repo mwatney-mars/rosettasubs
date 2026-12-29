@@ -344,6 +344,60 @@ export class SubtitleArchiveStore {
     }));
   }
 
+  public findAnyByMedia(params: {
+    imdbId: string;
+    season?: number;
+    episode?: number;
+    limit?: number;
+  }): ArchivedSubtitleRecord[] {
+    if (!this.db) return [];
+    const cleanImdb = params.imdbId?.trim().toLowerCase();
+    if (!cleanImdb) return [];
+    const seasonKey = params.season !== undefined ? params.season : -1;
+    const episodeKey = params.episode !== undefined ? params.episode : -1;
+    const limit = Math.max(1, Math.min(params.limit ?? 10, 50));
+
+    const rows = this.db
+      .prepare(
+        `
+        SELECT subtitles.imdb_id, subtitles.season_key, subtitles.episode_key, subtitles.lang, subtitles.video_hash,
+               subtitles.provider, subtitles.canonical_url, subtitles.release_name, subtitles.blob_sha256, blobs.cue_count, subtitles.created_at
+        FROM subtitles
+        JOIN blobs ON blobs.sha256 = subtitles.blob_sha256
+        WHERE subtitles.imdb_id = ? AND subtitles.season_key = ? AND subtitles.episode_key = ? AND subtitles.qa_ok = 1
+        ORDER BY CASE WHEN subtitles.lang = 'eng' THEN 0 ELSE 1 END, subtitles.created_at DESC
+        LIMIT ?
+        `
+      )
+      .all(cleanImdb, seasonKey, episodeKey, limit) as Array<{
+      imdb_id: string;
+      season_key: number;
+      episode_key: number;
+      lang: string;
+      video_hash: string | null;
+      provider: string;
+      canonical_url: string;
+      release_name: string | null;
+      blob_sha256: string;
+      cue_count: number;
+      created_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      imdbId: r.imdb_id,
+      season: r.season_key >= 0 ? r.season_key : null,
+      episode: r.episode_key >= 0 ? r.episode_key : null,
+      lang: r.lang,
+      videoHash: r.video_hash,
+      provider: r.provider,
+      canonicalUrl: r.canonical_url,
+      releaseName: r.release_name || null,
+      blobSha256: r.blob_sha256,
+      cueCount: r.cue_count,
+      createdAt: r.created_at
+    }));
+  }
+
   public readBlob(sha256: string): string | undefined {
     if (!this.blobsDir || !/^[0-9a-f]{64}$/.test(sha256)) return undefined;
     try {
