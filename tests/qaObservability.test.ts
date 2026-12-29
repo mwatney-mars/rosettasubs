@@ -3,7 +3,12 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { buildAccessLogRecord } from '../src/accessLog';
-import { PersistentSubtitleCache, deadUrlCache, subtitleContentCache } from '../src/cache';
+import {
+  PersistentSearchCache,
+  PersistentSubtitleCache,
+  deadUrlCache,
+  subtitleContentCache
+} from '../src/cache';
 import { MetricsCollector, metrics } from '../src/metrics';
 import { areSameBaseLanguage, toIso639_1, toSubdlCode } from '../src/languages';
 import { translateSrtContent } from '../src/ai/multimodal';
@@ -229,6 +234,38 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
         delete process.env.SUBTITLE_BOOT_PRELOAD_MAX;
       } else {
         process.env.SUBTITLE_BOOT_PRELOAD_MAX = prev;
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('streams large v2 NDJSON search-cache.json.gz files without single-buffer gunzip limits', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-search-stream-'));
+    const persistFile = path.join(dir, 'search-cache.json.gz');
+    const prev = process.env.SEARCH_CACHE_SYNC_MAX_BYTES;
+    try {
+      const c1 = new PersistentSearchCache(60_000, 10, persistFile);
+      c1.set('k1', { title: 'one' });
+      c1.set('k2', { title: 'two' });
+      expect(c1.get('k1')).toEqual({ title: 'one' });
+      c1.flushToDisk(true);
+      c1.dispose();
+
+      process.env.SEARCH_CACHE_SYNC_MAX_BYTES = '0';
+      const c2 = new PersistentSearchCache(60_000, 10, persistFile);
+      // Live write before stream finishes must not be overwritten by older disk snapshot
+      c2.set('k1', { title: 'live' });
+      await new Promise((r) => setTimeout(r, 80));
+
+      expect(c2.get('k1')).toEqual({ title: 'live' });
+      expect(c2.get('k2')).toEqual({ title: 'two' });
+      expect(c2.stats().hits).toBeGreaterThanOrEqual(3);
+      c2.dispose();
+    } finally {
+      if (prev === undefined) {
+        delete process.env.SEARCH_CACHE_SYNC_MAX_BYTES;
+      } else {
+        process.env.SEARCH_CACHE_SYNC_MAX_BYTES = prev;
       }
       fs.rmSync(dir, { recursive: true, force: true });
     }

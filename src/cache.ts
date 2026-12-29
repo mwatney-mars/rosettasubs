@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import zlib from 'zlib';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import readline from 'readline';
 import { shouldStartPaused } from './handoff';
 import {
   DiskShardStore,
@@ -125,7 +126,8 @@ export class TTLCache<T> {
 }
 
 const MAX_INDEX_GUNZIP_BYTES = 16 * 1024 * 1024;
-const MAX_SEARCH_INDEX_GUNZIP_BYTES = 384 * 1024 * 1024;
+const SYNC_SEARCH_INDEX_MAX_GZ_BYTES = 8 * 1024 * 1024;
+const MAX_SEARCH_INDEX_STREAM_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_SRT_GUNZIP_BYTES = 10 * 1024 * 1024;
 const FLUSH_INTERVAL_MS = 30_000;
 const MAX_LOADED_RAW_ITEMS = 60;
@@ -465,6 +467,8 @@ export class PersistentSearchCache extends TTLCache<unknown> {
   private stateVersion = 0;
   private writeSeq = 0;
   private flushingAsync = false;
+  private loadingAsync = false;
+  private loadAbort: (() => void) | null = null;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private persistPaused = shouldStartPaused();
 
@@ -605,6 +609,7 @@ export class PersistentSearchCache extends TTLCache<unknown> {
   }
 
   override clear(): void {
+    this.loadAbort?.();
     super.clear();
     this.coldStore?.clear();
     this.dirty = false;
@@ -619,23 +624,32 @@ export class PersistentSearchCache extends TTLCache<unknown> {
   }
 
   public dispose(): void {
+    this.loadAbort?.();
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
     }
   }
 
-  private applyLoadedCounters(hits?: unknown, misses?: unknown): void {
+  private applyLoadedCounters(hits?: unknown, misses?: unknown, additive: boolean = false): void {
     if (typeof hits === 'number' && Number.isFinite(hits) && hits >= 0) {
-      this.hits = hits;
+      this.hits = additive ? this.hits + hits : hits;
     }
     if (typeof misses === 'number' && Number.isFinite(misses) && misses >= 0) {
-      this.misses = misses;
+      this.misses = additive ? this.misses + misses : misses;
     }
   }
 
-  private insertLoadedEntry(k: unknown, entry: unknown, now: number): void {
+  private insertLoadedEntry(
+    k: unknown,
+    entry: unknown,
+    now: number,
+    preferExisting: boolean = false
+  ): void {
     if (typeof k !== 'string' || !k) {
+      return;
+    }
+    if (preferExisting && (this.store.has(k) || this.store.size >= this.maxEntries)) {
       return;
     }
     const candidate = entry as CacheEntry<unknown> | undefined;
@@ -663,6 +677,27 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     this.store.set(k, { value, expiresAt: candidate.expiresAt });
   }
 
+  private parseNdjsonLine(
+    rawLine: string,
+    isFirstLine: boolean,
+    now: number,
+    streaming: boolean
+  ): void {
+    const line = rawLine.trim();
+    if (!line) return;
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      if (isFirstLine && parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
+        const hdr = parsed as { hits?: unknown; misses?: unknown };
+        this.applyLoadedCounters(hdr.hits, hdr.misses, streaming);
+      } else if (Array.isArray(parsed) && parsed.length >= 2) {
+        this.insertLoadedEntry(parsed[0], parsed[1], now, streaming);
+      }
+    } catch {
+      // skip malformed NDJSON line
+    }
+  }
+
   private loadNdjsonFromBuffer(buf: Buffer, now: number): void {
     let start = 0;
     let firstLine = true;
@@ -670,19 +705,9 @@ export class PersistentSearchCache extends TTLCache<unknown> {
       let end = buf.indexOf(0x0a, start);
       if (end === -1) end = buf.length;
       if (end > start) {
-        const line = buf.toString('utf8', start, end).trim();
-        if (line) {
-          try {
-            const parsed = JSON.parse(line) as unknown;
-            if (firstLine && parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
-              const hdr = parsed as { hits?: unknown; misses?: unknown };
-              this.applyLoadedCounters(hdr.hits, hdr.misses);
-            } else if (Array.isArray(parsed) && parsed.length >= 2) {
-              this.insertLoadedEntry(parsed[0], parsed[1], now);
-            }
-          } catch {
-            // skip malformed NDJSON line
-          }
+        const line = buf.toString('utf8', start, end);
+        if (line.trim()) {
+          this.parseNdjsonLine(line, firstLine, now, false);
           firstLine = false;
         }
       }
@@ -690,12 +715,78 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     }
   }
 
+  private startStreamingLoad(persistFile: string): void {
+    this.loadingAsync = true;
+    let stopped = false;
+    let rl: readline.Interface | null = null;
+    const rs = fs.createReadStream(persistFile);
+    const gz = zlib.createGunzip();
+
+    const finish = () => {
+      if (stopped) return;
+      stopped = true;
+      this.loadingAsync = false;
+      this.loadAbort = null;
+      rl?.close();
+      rs.destroy();
+      gz.destroy();
+    };
+    this.loadAbort = finish;
+
+    let decompressedBytes = 0;
+    gz.on('data', (chunk: Buffer) => {
+      decompressedBytes += chunk.length;
+      if (decompressedBytes > MAX_SEARCH_INDEX_STREAM_BYTES) {
+        finish();
+      }
+    });
+    rs.on('error', finish);
+    gz.on('error', finish);
+
+    rl = readline.createInterface({ input: rs.pipe(gz), crlfDelay: Infinity });
+    let firstLine = true;
+    let isV2 = false;
+    const now = Date.now();
+    rl.on('line', (line) => {
+      if (stopped) return;
+      if (firstLine) {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        firstLine = false;
+        if (!trimmed.startsWith('{"v":2,')) {
+          finish();
+          return;
+        }
+        isV2 = true;
+        this.parseNdjsonLine(trimmed, true, now, true);
+        return;
+      }
+      if (!isV2) return;
+      this.parseNdjsonLine(line, false, now, true);
+    });
+    rl.on('close', finish);
+  }
+
   private loadFromDisk(): void {
     if (!this.persistFile || this.maxEntries <= 0) return;
     try {
       if (!fs.existsSync(this.persistFile)) return;
+      const st = fs.statSync(this.persistFile);
+      const rawThreshold = process.env.SEARCH_CACHE_SYNC_MAX_BYTES;
+      const parsedThreshold =
+        rawThreshold !== undefined && rawThreshold.trim() !== '' ? Number(rawThreshold) : NaN;
+      const syncLimitBytes =
+        Number.isFinite(parsedThreshold) && parsedThreshold >= 0
+          ? Math.floor(parsedThreshold)
+          : SYNC_SEARCH_INDEX_MAX_GZ_BYTES;
+
+      if (st.size > syncLimitBytes) {
+        this.startStreamingLoad(this.persistFile);
+        return;
+      }
+
       const gz = fs.readFileSync(this.persistFile);
-      const buf = zlib.gunzipSync(gz, { maxOutputLength: MAX_SEARCH_INDEX_GUNZIP_BYTES });
+      const buf = zlib.gunzipSync(gz, { maxOutputLength: MAX_SEARCH_INDEX_STREAM_BYTES });
       const now = Date.now();
       if (buf.subarray(0, 7).toString('utf8') === '{"v":2,') {
         this.loadNdjsonFromBuffer(buf, now);
@@ -788,6 +879,11 @@ export class PersistentSearchCache extends TTLCache<unknown> {
 
   public flushToDisk(sync: boolean = true): void {
     if (this.persistPaused) return;
+    if (sync) {
+      this.loadAbort?.();
+    } else if (this.loadingAsync) {
+      return;
+    }
     if (sync && this.coldStore) {
       this.coldStore.flushPendingSync();
     }
