@@ -180,7 +180,7 @@ function getLocalArchiveResults(query: SubtitleQuery): {
 
   for (const lang of query.languages) {
     const targetLangs = lang === 'pob' || lang === 'por' ? ['pob', 'por'] : [lang];
-    let langCount = 0;
+    const langBlobs = new Set<string>();
     let langExact = false;
     for (const code of targetLangs) {
       const hits = subtitleArchive.findByMedia({
@@ -191,7 +191,7 @@ function getLocalArchiveResults(query: SubtitleQuery): {
         limit: 10
       });
       for (const hit of hits) {
-        langCount++;
+        langBlobs.add(hit.blobSha256);
         const hashMatch = Boolean(queryHash && hit.videoHash && hit.videoHash === queryHash);
         if (hashMatch) langExact = true;
         if (seenBlobs.has(hit.blobSha256)) continue;
@@ -215,7 +215,7 @@ function getLocalArchiveResults(query: SubtitleQuery): {
         });
       }
     }
-    if (langCount < LOCAL_ARCHIVE_FAST_PATH_MIN_PER_LANG) coveredAllLangs = false;
+    if (langBlobs.size < LOCAL_ARCHIVE_FAST_PATH_MIN_PER_LANG) coveredAllLangs = false;
     if (!langExact) allExactHash = false;
   }
 
@@ -262,9 +262,12 @@ export async function fetchRawSubtitles(
   }
 
   const localArchive = getLocalArchiveResults(query);
+  const localArchiveFastPath = process.env.LOCAL_ARCHIVE_FAST_PATH !== 'false';
   if (
     localArchive.results.length > 0 &&
-    (localArchive.allExactHash || (isOsv3RateLimited() && localArchive.coveredAllLangs))
+    (localArchive.allExactHash ||
+      (localArchive.coveredAllLangs &&
+        (isOsv3RateLimited() || (localArchiveFastPath && !query.videoHash))))
   ) {
     metrics.recordLocalArchiveSearchHit();
     return localArchive.results;

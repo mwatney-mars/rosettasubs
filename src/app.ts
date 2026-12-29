@@ -20,6 +20,7 @@ import {
   isPermanentSubtitleUnavailableError,
   isSubdlDownloadRateLimitError
 } from './providers/fetcher';
+import { scheduleNextEpisodePrefetch } from './providers/nextEpisodePrefetch';
 import { translateSrtContent } from './ai/multimodal';
 import { mergeDualSrt, prependRenderMigrationBanner } from './subtitleConverter';
 import { cleanSubtitleAdsAndCreditsWithStats } from './subtitleCleaner';
@@ -953,6 +954,14 @@ export function createApp(options?: {
           lang: payload.l,
           canonicalUrl: canonicalSubtitleCacheUrl(payload.u)
         });
+        if (payload.id && payload.se !== undefined && payload.ep !== undefined && payload.l) {
+          scheduleNextEpisodePrefetch({
+            imdbId: payload.id,
+            season: payload.se,
+            episode: payload.ep + 1,
+            lang: payload.l
+          });
+        }
       }
       logEvent(
         `[SUB-OK] u=${sanitizeUpstreamUrlForLog(payload.u)} fb=${sanitizeUpstreamUrlForLog(payload.fb)} bytes=${Buffer.byteLength(srt, 'utf8')} se=${payload.se ?? '-'} ep=${payload.ep ?? '-'}`

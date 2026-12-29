@@ -6,6 +6,10 @@ import { PersistentSubtitleCache } from '../src/cache';
 import { metrics } from '../src/metrics';
 import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
 import { fetchRawSubtitles } from '../src/providers';
+import {
+  resetNextEpisodePrefetchForTest,
+  scheduleNextEpisodePrefetch
+} from '../src/providers/nextEpisodePrefetch';
 import { SubtitleArchiveStore, subtitleArchive } from '../src/subtitleArchive';
 
 describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
@@ -231,6 +235,200 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
       store2.pauseAndClose();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fast-paths no-videoHash searches with >=2 distinct archived blobs, keeps hash searches checking upstream, and dedupes ep N+1 prefetch', async () => {
+    const sha1 = '1'.repeat(64);
+    const sha2 = '2'.repeat(64);
+    const prevFp = process.env.LOCAL_ARCHIVE_FAST_PATH;
+    const prevCap = process.env.EP_PREFETCH_DAILY_CAP;
+    const prevInterval = process.env.EP_PREFETCH_INTERVAL_MS;
+    try {
+      delete process.env.LOCAL_ARCHIVE_FAST_PATH;
+      process.env.EP_PREFETCH_INTERVAL_MS = '0';
+      process.env.EP_PREFETCH_DAILY_CAP = '5';
+      resetNextEpisodePrefetchForTest();
+
+      const findSpy = vi.spyOn(subtitleArchive, 'findByMedia').mockImplementation(({ episode }) => {
+        if (episode === 2) return [];
+        return [
+          {
+            imdbId: 'tt1111111',
+            season: 1,
+            episode: 1,
+            lang: 'pob',
+            videoHash: null,
+            provider: 'osv3',
+            canonicalUrl: 'https://subs5.strem.io/1',
+            blobSha256: sha1,
+            cueCount: 10,
+            createdAt: Date.now()
+          },
+          {
+            imdbId: 'tt1111111',
+            season: 1,
+            episode: 1,
+            lang: 'pob',
+            videoHash: null,
+            provider: 'wyzie',
+            canonicalUrl: 'https://sub.wyzie.io/2',
+            blobSha256: sha2,
+            cueCount: 10,
+            createdAt: Date.now()
+          }
+        ];
+      });
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
+      );
+
+      // 1. No videoHash + >=2 distinct archived blobs -> fast-path (0 network calls)
+      const noHash = await fetchRawSubtitles(
+        { type: 'series', imdbId: 'tt1111111', season: 1, episode: 1, languages: ['pob'] },
+        {
+          languages: ['pob'],
+          providers: ['wyzie'],
+          aiMode: 'off',
+          aiProvider: 'gemini',
+          dualSubtitles: false,
+          dualSubtitlesNativeLang: 'eng',
+          includeHearingImpaired: true,
+          proxySubtitles: true
+        }
+      );
+      expect(noHash).toHaveLength(2);
+      expect(noHash.every((r) => r.downloadUrl.startsWith('archive://'))).toBe(true);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // 2. Duplicate blob (same sha256 twice) must NOT trigger no-videoHash fast-path
+      findSpy.mockImplementation(({ episode }) => {
+        if (episode === 2) return [];
+        return [
+          {
+            imdbId: 'tt2222222',
+            season: 1,
+            episode: 1,
+            lang: 'pob',
+            videoHash: null,
+            provider: 'osv3',
+            canonicalUrl: 'https://subs5.strem.io/a',
+            blobSha256: sha1,
+            cueCount: 10,
+            createdAt: Date.now()
+          },
+          {
+            imdbId: 'tt2222222',
+            season: 1,
+            episode: 1,
+            lang: 'pob',
+            videoHash: null,
+            provider: 'wyzie',
+            canonicalUrl: 'https://sub.wyzie.io/b',
+            blobSha256: sha1,
+            cueCount: 10,
+            createdAt: Date.now()
+          }
+        ];
+      });
+      await fetchRawSubtitles(
+        { type: 'series', imdbId: 'tt2222222', season: 1, episode: 1, languages: ['pob'] },
+        {
+          languages: ['pob'],
+          providers: ['wyzie'],
+          aiMode: 'off',
+          aiProvider: 'gemini',
+          dualSubtitles: false,
+          dualSubtitlesNativeLang: 'eng',
+          includeHearingImpaired: true,
+          proxySubtitles: true
+        }
+      );
+      expect(fetchSpy).toHaveBeenCalled();
+
+      // 3. With videoHash (non-exact) -> still checks upstream for hashMatch sync
+      fetchSpy.mockClear();
+      findSpy.mockReturnValue([
+        {
+          imdbId: 'tt3333333',
+          season: 1,
+          episode: 1,
+          lang: 'pob',
+          videoHash: '1111111111111111',
+          provider: 'osv3',
+          canonicalUrl: 'https://subs5.strem.io/1',
+          blobSha256: sha1,
+          cueCount: 10,
+          createdAt: Date.now()
+        },
+        {
+          imdbId: 'tt3333333',
+          season: 1,
+          episode: 1,
+          lang: 'pob',
+          videoHash: '2222222222222222',
+          provider: 'wyzie',
+          canonicalUrl: 'https://sub.wyzie.io/2',
+          blobSha256: sha2,
+          cueCount: 10,
+          createdAt: Date.now()
+        }
+      ]);
+      await fetchRawSubtitles(
+        {
+          type: 'series',
+          imdbId: 'tt3333333',
+          season: 1,
+          episode: 1,
+          videoHash: 'ffffffffffffffff',
+          languages: ['pob']
+        },
+        {
+          languages: ['pob'],
+          providers: ['wyzie'],
+          aiMode: 'off',
+          aiProvider: 'gemini',
+          dualSubtitles: false,
+          dualSubtitlesNativeLang: 'eng',
+          includeHearingImpaired: true,
+          proxySubtitles: true
+        }
+      );
+      expect(fetchSpy).toHaveBeenCalled();
+
+      // 4. ep N+1 prefetch queues once and skips duplicates & already-archived episodes
+      findSpy.mockImplementation(({ episode }) => (episode === 2 ? [] : [
+        {
+          imdbId: 'tt4444444',
+          season: 1,
+          episode: 3,
+          lang: 'pob',
+          videoHash: null,
+          provider: 'osv3',
+          canonicalUrl: 'https://subs5.strem.io/3',
+          blobSha256: sha1,
+          cueCount: 10,
+          createdAt: Date.now()
+        }
+      ]));
+      expect(
+        scheduleNextEpisodePrefetch({ imdbId: 'tt4444444', season: 1, episode: 2, lang: 'pob' }, { force: true })
+      ).toBe(true);
+      expect(
+        scheduleNextEpisodePrefetch({ imdbId: 'tt4444444', season: 1, episode: 2, lang: 'pob' }, { force: true })
+      ).toBe(false);
+      expect(
+        scheduleNextEpisodePrefetch({ imdbId: 'tt4444444', season: 1, episode: 3, lang: 'pob' }, { force: true })
+      ).toBe(false);
+    } finally {
+      resetNextEpisodePrefetchForTest();
+      if (prevFp === undefined) delete process.env.LOCAL_ARCHIVE_FAST_PATH;
+      else process.env.LOCAL_ARCHIVE_FAST_PATH = prevFp;
+      if (prevCap === undefined) delete process.env.EP_PREFETCH_DAILY_CAP;
+      else process.env.EP_PREFETCH_DAILY_CAP = prevCap;
+      if (prevInterval === undefined) delete process.env.EP_PREFETCH_INTERVAL_MS;
+      else process.env.EP_PREFETCH_INTERVAL_MS = prevInterval;
     }
   });
 });
