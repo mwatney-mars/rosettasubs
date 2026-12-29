@@ -169,7 +169,16 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
       ['tgl', 'tl', 'TL'],
       ['cat', 'ca', 'CA'],
       ['isl', 'is', 'IS'],
-      ['urd', 'ur', 'UR']
+      ['urd', 'ur', 'UR'],
+      ['uzb', 'uz', 'UZ'],
+      ['uz', 'uz', 'UZ'],
+      ['kaz', 'kk', 'KK'],
+      ['aze', 'az', 'AZ'],
+      ['geo', 'ka', 'KA'],
+      ['arm', 'hy', 'HY'],
+      ['bel', 'be', 'BE'],
+      ['nep', 'ne', 'NE'],
+      ['sin', 'si', 'SI']
     ];
     for (const [input, expectedIso1, expectedSubdl] of cases) {
       expect(toIso639_1(input)).toBe(expectedIso1);
@@ -183,6 +192,7 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
     expect(areSameBaseLanguage('pt-BR', 'pt-PT')).toBe(true);
     expect(areSameBaseLanguage('eng', 'por')).toBe(false);
     expect(areSameBaseLanguage('uzb', 'eng')).toBe(false);
+    expect(areSameBaseLanguage('xyz', 'eng')).toBe(false);
     expect(areSameBaseLanguage('xx', 'eng')).toBe(false);
 
     const srt = Array.from(
