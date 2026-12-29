@@ -509,7 +509,7 @@ export function renderDashboardPage(): string {
         <div class="title-row">
           <img src="/logo.svg" alt="RosettaSubs" />
           <h1>RosettaSubs Observability</h1>
-          <span class="badge">v1.2.0</span>
+          <span class="badge">v1.3.0</span>
           <span id="healthDot" class="status-dot" title="LAN private telemetry active"></span>
         </div>
         <div class="topbar-right">

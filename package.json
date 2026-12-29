@@ -1,6 +1,6 @@
 {
   "name": "rosettasubs",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "RosettaSubs — Multi-provider (Wyzie, OpenSubtitles, SubDL) subtitles add-on for Stremio, Nuvio & Streamlah with ad cleaning, QA fallback, smart sync learning, geo-defaults, dual-language immersion, and AI translation",
   "main": "dist/index.js",
   "scripts": {

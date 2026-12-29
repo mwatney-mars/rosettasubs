@@ -1206,7 +1206,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         <span class="brand-name">RosettaSubs</span>
       </div>
       <div class="topbar-meta">
-        <span class="topbar-version">org.stremio.rosettasubs • v1.2.0</span>
+        <span class="topbar-version">org.stremio.rosettasubs • v1.3.0</span>
         <select id="uiLangSelect" class="ui-lang-select" aria-label="Interface language">
           <option value="en">EN</option>
           <option value="es">ES</option>
