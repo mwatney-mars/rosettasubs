@@ -382,7 +382,28 @@ export class PersistentSubtitleCache extends TTLCache<string> {
     this.persistPaused = true;
   }
 
-  public resumePersistence(): void {
+  private reloadCountersFromDisk(): void {
+    if (!this.indexFile) return;
+    try {
+      if (!fs.existsSync(this.indexFile)) return;
+      const gz = fs.readFileSync(this.indexFile);
+      const raw = zlib.gunzipSync(gz, { maxOutputLength: MAX_INDEX_GUNZIP_BYTES }).toString('utf8');
+      const data = JSON.parse(raw) as { hits?: unknown; misses?: unknown };
+      if (typeof data.hits === 'number' && Number.isFinite(data.hits) && data.hits >= 0) {
+        this.hits = Math.max(this.hits, data.hits);
+      }
+      if (typeof data.misses === 'number' && Number.isFinite(data.misses) && data.misses >= 0) {
+        this.misses = Math.max(this.misses, data.misses);
+      }
+    } catch {
+      // ignore corrupt index file
+    }
+  }
+
+  public resumePersistence(reloadCounters: boolean = false): void {
+    if (reloadCounters) {
+      this.reloadCountersFromDisk();
+    }
     this.persistPaused = false;
   }
 
@@ -470,6 +491,7 @@ export class PersistentSearchCache extends TTLCache<unknown> {
   private flushingAsync = false;
   private loadingAsync = false;
   private loadGeneration = 0;
+  private countersReloadedOnPromote = false;
   private loadAbort: (() => void) | null = null;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private persistPaused = shouldStartPaused();
@@ -881,8 +903,10 @@ export class PersistentSearchCache extends TTLCache<unknown> {
           }
           this.store = merged;
         }
-        this.hits += stagedHits;
-        this.misses += stagedMisses;
+        if (!this.countersReloadedOnPromote) {
+          this.hits += stagedHits;
+          this.misses += stagedMisses;
+        }
       } catch {
         // Discard staged partial state on error, abort, corrupt gzip, or size-limit breach
         staged.clear();
@@ -1001,7 +1025,49 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     this.persistPaused = true;
   }
 
-  public resumePersistence(): void {
+  private reloadCountersFromDisk(): void {
+    if (!this.persistFile) return;
+    let fd: number | null = null;
+    try {
+      if (!fs.existsSync(this.persistFile)) return;
+      fd = fs.openSync(this.persistFile, 'r');
+      const head = Buffer.allocUnsafe(4096);
+      const bytesRead = fs.readSync(fd, head, 0, head.length, 0);
+      if (bytesRead <= 0) return;
+      const out = zlib
+        .gunzipSync(head.subarray(0, bytesRead), {
+          finishFlush: zlib.constants.Z_SYNC_FLUSH,
+          maxOutputLength: 64 * 1024
+        })
+        .toString('utf8');
+      const nlIdx = out.indexOf('\n');
+      const firstLine = nlIdx >= 0 ? out.slice(0, nlIdx) : out;
+      const parsed = this.parseNdjsonEntry(firstLine, true, Date.now());
+      if (!parsed || parsed.kind !== 'header' || parsed.v !== 2) return;
+      if (typeof parsed.hits === 'number' && Number.isFinite(parsed.hits) && parsed.hits >= 0) {
+        this.hits = Math.max(this.hits, parsed.hits);
+      }
+      if (typeof parsed.misses === 'number' && Number.isFinite(parsed.misses) && parsed.misses >= 0) {
+        this.misses = Math.max(this.misses, parsed.misses);
+      }
+      this.countersReloadedOnPromote = true;
+    } catch {
+      // ignore corrupt header read
+    } finally {
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close error
+        }
+      }
+    }
+  }
+
+  public resumePersistence(reloadCounters: boolean = false): void {
+    if (reloadCounters) {
+      this.reloadCountersFromDisk();
+    }
     this.persistPaused = false;
   }
 

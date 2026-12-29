@@ -137,8 +137,36 @@ export class SubtitleArchiveStore {
         ON subtitles(imdb_id, season_key, episode_key, lang, qa_ok);
       CREATE INDEX IF NOT EXISTS idx_subtitles_blob
         ON subtitles(blob_sha256);
+      CREATE TABLE IF NOT EXISTS archive_counters (
+        key TEXT PRIMARY KEY,
+        value INTEGER NOT NULL DEFAULT 0
+      );
     `);
+    const rows = db
+      .prepare('SELECT key, value FROM archive_counters')
+      .all() as Array<{ key: string; value: number }>;
+    for (const row of rows) {
+      if (!Number.isFinite(row.value) || row.value < 0) continue;
+      if (row.key === 'skippedByDiskGuard') {
+        this.skippedByDiskGuard = Math.max(this.skippedByDiskGuard, Math.floor(row.value));
+      } else if (row.key === 'writeErrors') {
+        this.writeErrors = Math.max(this.writeErrors, Math.floor(row.value));
+      }
+    }
     this.db = db;
+  }
+
+  private persistCounter(key: 'skippedByDiskGuard' | 'writeErrors', value: number): void {
+    if (!this.db || this.paused) return;
+    try {
+      this.db
+        .prepare(
+          'INSERT INTO archive_counters (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+        )
+        .run(key, value);
+    } catch {
+      // ignore counter write errors on read-only/full volume
+    }
   }
 
   private getBlobPath(sha256: string): string {
@@ -199,6 +227,7 @@ export class SubtitleArchiveStore {
       if (!existingBlob || !fs.existsSync(blobPath)) {
         if (this.isDiskFull()) {
           this.skippedByDiskGuard++;
+          this.persistCounter('skippedByDiskGuard', this.skippedByDiskGuard);
           return { stored: false, deduplicated: false };
         }
         const compressed = zlib.gzipSync(Buffer.from(input.srt, 'utf8'));
@@ -243,6 +272,7 @@ export class SubtitleArchiveStore {
       return { stored: true, deduplicated, sha256 };
     } catch {
       this.writeErrors++;
+      this.persistCounter('writeErrors', this.writeErrors);
       return { stored: false, deduplicated: false };
     }
   }

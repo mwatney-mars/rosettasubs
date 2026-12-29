@@ -385,4 +385,67 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('persists archiveHits in metrics.json and reloads cache counters monotonically on promote', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-promote-cnt-'));
+    const metricsPath = path.join(dir, 'metrics.json');
+    const subDir = path.join(dir, 'sub');
+    const searchFile = path.join(dir, 'search-cache.json.gz');
+    try {
+      // 1. archiveHits persisted and reloaded via MetricsCollector
+      const m1 = new MetricsCollector({ persistPath: metricsPath, persistInTest: true });
+      m1.recordLocalArchiveSearchHit();
+      m1.recordLocalArchiveSearchHit();
+      m1.recordLocalArchiveServe();
+      m1.flushToDisk();
+
+      const m2 = new MetricsCollector({ persistPath: metricsPath, persistInTest: true });
+      const prom = m2.prometheusLatencyMetrics();
+      expect(prom).toContain('rosettasubs_subtitle_archive_search_hits_total 2');
+      expect(prom).toContain('rosettasubs_subtitle_archive_serves_total 1');
+
+      // 2. Subtitle cache reloads newer counters on resumePersistence(true)
+      const subOld = new PersistentSubtitleCache(60_000, 10, subDir, 60_000);
+      subOld.set('a', 'srt-a');
+      subOld.get('a');
+      subOld.get('missing-1');
+      subOld.get('missing-2');
+      subOld.flushToDisk(true);
+
+      const subNew = new PersistentSubtitleCache(60_000, 10, subDir, 60_000);
+      expect(subNew.stats().misses).toBe(2);
+      // Old active slot records 3 more misses right before handoff
+      subOld.get('missing-3');
+      subOld.get('missing-4');
+      subOld.get('missing-5');
+      subOld.flushToDisk(true);
+
+      subNew.resumePersistence(true);
+      expect(subNew.stats().misses).toBe(5);
+      subOld.dispose();
+      subNew.dispose();
+
+      // 3. Search cache reloads newer counters from header via resumePersistence(true)
+      const sOld = new PersistentSearchCache(60_000, 10, searchFile);
+      sOld.set('s1', { ok: 1 });
+      sOld.get('s1');
+      sOld.get('s-miss-1');
+      sOld.flushToDisk(true);
+
+      const sNew = new PersistentSearchCache(60_000, 10, searchFile);
+      expect(sNew.stats().misses).toBe(1);
+      sOld.get('s-miss-2');
+      sOld.get('s-miss-3');
+      sOld.get('s-miss-4');
+      sOld.set('s2', { ok: 2 });
+      sOld.flushToDisk(true);
+
+      sNew.resumePersistence(true);
+      expect(sNew.stats().misses).toBe(4);
+      sOld.dispose();
+      sNew.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

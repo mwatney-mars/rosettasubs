@@ -333,6 +333,7 @@ interface PersistedMetrics {
   qualityQa?: Record<QualityQaKind, QualityQaBucket>;
   qaRescues?: QaRescueStats;
   deadUrl502Skips?: DeadUrl502SkipStats;
+  archiveHits?: { searchHits: number; serves: number };
   adClean?: AdCleanStats;
   topMedia: Array<[string, { imdbId: string; type: string; count: number; lastSeen: number }]>;
   recentEvents?: RecentRequestEvent[];
@@ -866,6 +867,20 @@ export class MetricsCollector {
               : {}
         };
       }
+      if (data.archiveHits && typeof data.archiveHits === 'object') {
+        const searchHits = Number(data.archiveHits.searchHits);
+        const serves = Number(data.archiveHits.serves);
+        this.archiveHits = {
+          searchHits:
+            Number.isFinite(searchHits) && searchHits >= 0
+              ? Math.max(this.archiveHits.searchHits, searchHits)
+              : this.archiveHits.searchHits,
+          serves:
+            Number.isFinite(serves) && serves >= 0
+              ? Math.max(this.archiveHits.serves, serves)
+              : this.archiveHits.serves
+        };
+      }
       if (data.adClean && typeof data.adClean === 'object') {
         this.adClean = {
           checked: data.adClean.checked || 0,
@@ -981,6 +996,7 @@ export class MetricsCollector {
         qualityQa: this.qualityQa,
         qaRescues: this.qaRescues,
         deadUrl502Skips: this.deadUrl502Skips,
+        archiveHits: this.archiveHits,
         adClean: this.adClean,
         topMedia: sortedMedia,
         recentEvents: this.recentEvents.slice(0, 120),

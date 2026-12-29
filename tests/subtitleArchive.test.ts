@@ -196,4 +196,41 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
       `rosettasubs_subtitle_archive_search_hits_total ${beforeSearchHits + 1}`
     );
   });
+
+  it('persists skippedByDiskGuard and writeErrors counters across archive reopen', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-archive-cnt-'));
+    const dbPath = path.join(tmpDir, 'index.db');
+    const blobsDir = path.join(tmpDir, 'blobs');
+    try {
+      const store1 = new SubtitleArchiveStore({
+        dbPath,
+        blobsDir,
+        maxDiskRatio: 0.0001,
+        enabledInTest: true
+      });
+      const res = store1.recordSubtitle({
+        imdbId: 'tt0133093',
+        lang: 'pob',
+        provider: 'osv3',
+        canonicalUrl: 'https://example.com/guard.srt',
+        srt: '1\n00:00:01,000 --> 00:00:02,000\nHello\n',
+        cueCount: 1,
+        qaOk: true
+      });
+      expect(res.stored).toBe(false);
+      expect(store1.stats().skippedByDiskGuard).toBe(1);
+      store1.pauseAndClose();
+
+      const store2 = new SubtitleArchiveStore({
+        dbPath,
+        blobsDir,
+        maxDiskRatio: 0.99,
+        enabledInTest: true
+      });
+      expect(store2.stats().skippedByDiskGuard).toBe(1);
+      store2.pauseAndClose();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

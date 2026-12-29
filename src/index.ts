@@ -85,8 +85,8 @@ if (!isRenderEdge) {
     onPromote: () => {
       metrics.resumePersistence(true);
       syncFeedback.resumePersistence(true);
-      searchCache.resumePersistence();
-      subtitleContentCache.resumePersistence();
+      searchCache.resumePersistence(true);
+      subtitleContentCache.resumePersistence(true);
       subtitleArchive.resumeAndOpen();
       markActiveSlot();
       startBackgroundTasks();
@@ -95,8 +95,8 @@ if (!isRenderEdge) {
     onCancelHandoff: () => {
       metrics.resumePersistence(false);
       syncFeedback.resumePersistence(false);
-      searchCache.resumePersistence();
-      subtitleContentCache.resumePersistence();
+      searchCache.resumePersistence(false);
+      subtitleContentCache.resumePersistence(false);
       subtitleArchive.resumeAndOpen();
       process.stdout.write('[HANDOFF] Cancelled handoff and resumed disk persistence\n');
     }
