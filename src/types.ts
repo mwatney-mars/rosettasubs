@@ -77,6 +77,7 @@ export interface ProxyTokenPayload {
   ep?: number; // episode number hint for zip extraction
   se?: number; // season number hint for zip extraction
   ca?: 0; // set to 0 only when user disables ad/credit cleaning (default: enabled)
+  rn?: string; // compact subtitle release name hint for local archive scoring
 }
 
 export interface TranslateTokenPayload {

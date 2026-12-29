@@ -21,7 +21,7 @@ import { areSameBaseLanguage, toIso639_1 } from '../languages';
 import { subtitleArchive } from '../subtitleArchive';
 import { searchOpenSubtitles } from './opensubtitles';
 import { isSubdlDownloadRateLimited, searchSubdl } from './subdl';
-import { summarizeRelease } from './releaseScorer';
+import { scoreReleaseMatch, summarizeRelease } from './releaseScorer';
 
 const LANG_SHORT_LABELS: Record<string, string> = {
   pob: 'PT-BR',
@@ -202,6 +202,10 @@ function getLocalArchiveResults(query: SubtitleQuery): {
           hit.provider === 'subdl'
             ? hit.provider
             : 'wyzie';
+        const releaseScore =
+          query.filename && hit.releaseName
+            ? scoreReleaseMatch(query.filename, hit.releaseName)
+            : 0;
         results.push({
           id: `arch-${hit.blobSha256.slice(0, 12)}`,
           provider: providerName,
@@ -210,8 +214,9 @@ function getLocalArchiveResults(query: SubtitleQuery): {
           downloadUrl: `archive://${hit.blobSha256}`,
           format: 'srt',
           hearingImpaired: false,
+          releaseName: hit.releaseName || undefined,
           hashMatch,
-          score: hashMatch ? 120 : 70
+          score: (hashMatch ? 120 : 70) + releaseScore
         });
       }
     }
@@ -219,6 +224,7 @@ function getLocalArchiveResults(query: SubtitleQuery): {
     if (!langExact) allExactHash = false;
   }
 
+  results.sort((a, b) => b.score - a.score);
   return { results, coveredAllLangs, allExactHash };
 }
 
@@ -461,6 +467,14 @@ function toProxyPayload(
     }
     if (keptFbs.length > 0) {
       payload.fbs = keptFbs;
+    }
+  }
+
+  const trimmedRelease = sub.releaseName?.trim().slice(0, 100);
+  if (trimmedRelease && !sub.downloadUrl.startsWith('archive://')) {
+    const withRn: ProxyTokenPayload = { ...payload, rn: trimmedRelease };
+    if (Buffer.byteLength(JSON.stringify(withRn), 'utf8') <= MAX_PROXY_PAYLOAD_JSON_BYTES) {
+      payload.rn = trimmedRelease;
     }
   }
 

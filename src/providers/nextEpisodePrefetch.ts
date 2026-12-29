@@ -93,7 +93,8 @@ async function runPrefetchItem(item: NextEpisodePrefetchInput): Promise<void> {
       l: item.lang,
       id: item.imdbId,
       se: item.season,
-      ep: item.episode
+      ep: item.episode,
+      ...(candidate.releaseName ? { rn: candidate.releaseName.trim().slice(0, 100) } : {})
     },
     8000
   );

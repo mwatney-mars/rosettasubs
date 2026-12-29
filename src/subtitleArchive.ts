@@ -17,6 +17,7 @@ export interface ArchiveSubtitleInput {
   videoHash?: string;
   provider: string;
   canonicalUrl: string;
+  releaseName?: string;
   srt: string;
   cueCount: number;
   qaOk: boolean;
@@ -30,6 +31,7 @@ export interface ArchivedSubtitleRecord {
   videoHash: string | null;
   provider: string;
   canonicalUrl: string;
+  releaseName: string | null;
   blobSha256: string;
   cueCount: number;
   createdAt: number;
@@ -128,6 +130,7 @@ export class SubtitleArchiveStore {
         video_hash TEXT,
         provider TEXT NOT NULL,
         canonical_url TEXT NOT NULL,
+        release_name TEXT,
         blob_sha256 TEXT NOT NULL REFERENCES blobs(sha256),
         qa_ok INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL,
@@ -142,6 +145,12 @@ export class SubtitleArchiveStore {
         value INTEGER NOT NULL DEFAULT 0
       );
     `);
+    const cols = db
+      .prepare('PRAGMA table_info(subtitles)')
+      .all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'release_name')) {
+      db.exec('ALTER TABLE subtitles ADD COLUMN release_name TEXT');
+    }
     const rows = db
       .prepare('SELECT key, value FROM archive_counters')
       .all() as Array<{ key: string; value: number }>;
@@ -248,11 +257,12 @@ export class SubtitleArchiveStore {
         db.prepare(`
           INSERT INTO subtitles (
             imdb_id, season_key, episode_key, lang, video_hash,
-            provider, canonical_url, blob_sha256, qa_ok, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            provider, canonical_url, release_name, blob_sha256, qa_ok, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
           ON CONFLICT(canonical_url, season_key, episode_key) DO UPDATE SET
             blob_sha256 = excluded.blob_sha256,
             video_hash = COALESCE(excluded.video_hash, subtitles.video_hash),
+            release_name = COALESCE(excluded.release_name, subtitles.release_name),
             provider = excluded.provider,
             qa_ok = 1
         `).run(
@@ -263,6 +273,7 @@ export class SubtitleArchiveStore {
           input.videoHash?.trim().toLowerCase() || null,
           input.provider || 'other',
           cleanUrl,
+          input.releaseName?.trim().slice(0, 160) || null,
           sha256,
           now
         );
@@ -296,7 +307,7 @@ export class SubtitleArchiveStore {
       .prepare(
         `
         SELECT subtitles.imdb_id, subtitles.season_key, subtitles.episode_key, subtitles.lang, subtitles.video_hash,
-               subtitles.provider, subtitles.canonical_url, subtitles.blob_sha256, blobs.cue_count, subtitles.created_at
+               subtitles.provider, subtitles.canonical_url, subtitles.release_name, subtitles.blob_sha256, blobs.cue_count, subtitles.created_at
         FROM subtitles
         JOIN blobs ON blobs.sha256 = subtitles.blob_sha256
         WHERE subtitles.imdb_id = ? AND subtitles.season_key = ? AND subtitles.episode_key = ? AND subtitles.lang = ? AND subtitles.qa_ok = 1
@@ -312,6 +323,7 @@ export class SubtitleArchiveStore {
       video_hash: string | null;
       provider: string;
       canonical_url: string;
+      release_name: string | null;
       blob_sha256: string;
       cue_count: number;
       created_at: number;
@@ -325,6 +337,7 @@ export class SubtitleArchiveStore {
       videoHash: r.video_hash,
       provider: r.provider,
       canonicalUrl: r.canonical_url,
+      releaseName: r.release_name || null,
       blobSha256: r.blob_sha256,
       cueCount: r.cue_count,
       createdAt: r.created_at

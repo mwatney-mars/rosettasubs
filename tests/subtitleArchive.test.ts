@@ -148,6 +148,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
         videoHash: 'deadbeef12345678',
         provider: 'osv3',
         canonicalUrl: 'https://subs5.strem.io/en/download/file/1',
+        releaseName: null,
         blobSha256: fakeSha,
         cueCount: 1,
         createdAt: Date.now()
@@ -261,6 +262,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
             videoHash: null,
             provider: 'osv3',
             canonicalUrl: 'https://subs5.strem.io/1',
+            releaseName: 'Show.S01E01.1080p.BluRay.x264-YIFY',
             blobSha256: sha1,
             cueCount: 10,
             createdAt: Date.now()
@@ -273,6 +275,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
             videoHash: null,
             provider: 'wyzie',
             canonicalUrl: 'https://sub.wyzie.io/2',
+            releaseName: 'Show.S01E01.1080p.AMZN.WEB-DL.DDP5.1.H264-FLUX',
             blobSha256: sha2,
             cueCount: 10,
             createdAt: Date.now()
@@ -284,9 +287,16 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
         new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
       );
 
-      // 1. No videoHash + >=2 distinct archived blobs -> fast-path (0 network calls)
+      // 1. No videoHash + >=2 distinct archived blobs -> fast-path (0 network calls) and ranks matching release first
       const noHash = await fetchRawSubtitles(
-        { type: 'series', imdbId: 'tt1111111', season: 1, episode: 1, languages: ['pob'] },
+        {
+          type: 'series',
+          imdbId: 'tt1111111',
+          season: 1,
+          episode: 1,
+          filename: 'Show.S01E01.1080p.AMZN.WEB-DL.DDP5.1.H264-FLUX.mkv',
+          languages: ['pob']
+        },
         {
           languages: ['pob'],
           providers: ['wyzie'],
@@ -300,6 +310,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
       );
       expect(noHash).toHaveLength(2);
       expect(noHash.every((r) => r.downloadUrl.startsWith('archive://'))).toBe(true);
+      expect(noHash[0].downloadUrl).toBe(`archive://${sha2}`);
       expect(fetchSpy).not.toHaveBeenCalled();
 
       // 2. Duplicate blob (same sha256 twice) must NOT trigger no-videoHash fast-path
@@ -314,6 +325,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
             videoHash: null,
             provider: 'osv3',
             canonicalUrl: 'https://subs5.strem.io/a',
+            releaseName: null,
             blobSha256: sha1,
             cueCount: 10,
             createdAt: Date.now()
@@ -326,6 +338,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
             videoHash: null,
             provider: 'wyzie',
             canonicalUrl: 'https://sub.wyzie.io/b',
+            releaseName: null,
             blobSha256: sha1,
             cueCount: 10,
             createdAt: Date.now()
@@ -358,6 +371,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
           videoHash: '1111111111111111',
           provider: 'osv3',
           canonicalUrl: 'https://subs5.strem.io/1',
+          releaseName: null,
           blobSha256: sha1,
           cueCount: 10,
           createdAt: Date.now()
@@ -370,6 +384,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
           videoHash: '2222222222222222',
           provider: 'wyzie',
           canonicalUrl: 'https://sub.wyzie.io/2',
+          releaseName: null,
           blobSha256: sha2,
           cueCount: 10,
           createdAt: Date.now()
@@ -407,6 +422,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
           videoHash: null,
           provider: 'osv3',
           canonicalUrl: 'https://subs5.strem.io/3',
+          releaseName: null,
           blobSha256: sha1,
           cueCount: 10,
           createdAt: Date.now()
@@ -429,6 +445,64 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
       else process.env.EP_PREFETCH_DAILY_CAP = prevCap;
       if (prevInterval === undefined) delete process.env.EP_PREFETCH_INTERVAL_MS;
       else process.env.EP_PREFETCH_INTERVAL_MS = prevInterval;
+    }
+  });
+
+  it('migrates legacy subtitles table without release_name and preserves releaseName on conflict', async () => {
+    const Database = (await import('better-sqlite3')).default;
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-archive-mig-'));
+    const dbPath = path.join(tmpDir, 'index.db');
+    const blobsDir = path.join(tmpDir, 'blobs');
+    try {
+      const legacy = new Database(dbPath);
+      legacy.exec(`
+        CREATE TABLE blobs (sha256 TEXT PRIMARY KEY, gz_bytes INTEGER NOT NULL, cue_count INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+        CREATE TABLE subtitles (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          imdb_id TEXT NOT NULL,
+          season_key INTEGER NOT NULL DEFAULT -1,
+          episode_key INTEGER NOT NULL DEFAULT -1,
+          lang TEXT NOT NULL,
+          video_hash TEXT,
+          provider TEXT NOT NULL,
+          canonical_url TEXT NOT NULL,
+          blob_sha256 TEXT NOT NULL REFERENCES blobs(sha256),
+          qa_ok INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL,
+          UNIQUE(canonical_url, season_key, episode_key)
+        );
+      `);
+      legacy.close();
+
+      const store = new SubtitleArchiveStore({ dbPath, blobsDir, enabledInTest: true });
+      const srt = '1\n00:00:01,000 --> 00:00:02,000\nHello release\n';
+      expect(
+        store.recordSubtitle({
+          imdbId: 'tt5555555',
+          lang: 'pob',
+          provider: 'osv3',
+          canonicalUrl: 'https://subs5.strem.io/rel1',
+          releaseName: 'Movie.2024.1080p.NF.WEB-DL-NTb',
+          srt,
+          cueCount: 1,
+          qaOk: true
+        }).stored
+      ).toBe(true);
+      // Upsert without releaseName must preserve existing release_name via COALESCE
+      store.recordSubtitle({
+        imdbId: 'tt5555555',
+        lang: 'pob',
+        provider: 'osv3',
+        canonicalUrl: 'https://subs5.strem.io/rel1',
+        srt,
+        cueCount: 1,
+        qaOk: true
+      });
+      const hits = store.findByMedia({ imdbId: 'tt5555555', lang: 'pob' });
+      expect(hits[0].releaseName).toBe('Movie.2024.1080p.NF.WEB-DL-NTb');
+      store.pauseAndClose();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
