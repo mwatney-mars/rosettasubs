@@ -204,6 +204,17 @@ export function toIso639_1(iso639_2: string): string {
   return BY_ISO2.get(norm)?.iso639_1 ?? EXTRA_ISO1_BY_ISO2[norm] ?? 'en';
 }
 
+export function areSameBaseLanguage(a: string, b: string): boolean {
+  const normA = parseSubtitleLanguage(a);
+  const normB = parseSubtitleLanguage(b);
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  const isoA = BY_ISO2.get(normA)?.iso639_1 ?? EXTRA_ISO1_BY_ISO2[normA];
+  const isoB = BY_ISO2.get(normB)?.iso639_1 ?? EXTRA_ISO1_BY_ISO2[normB];
+  if (!isoA || !isoB) return false;
+  return isoA.split('-')[0] === isoB.split('-')[0];
+}
+
 export function toSubdlCode(iso639_2: string): string {
   const norm = toIso639_2(iso639_2);
   return BY_ISO2.get(norm)?.subdlCode ?? EXTRA_ISO1_BY_ISO2[norm]?.toUpperCase() ?? 'EN';

@@ -1,6 +1,6 @@
 import { setMaxListeners } from 'events';
 import { AIProviderName, SrtCue } from '../types';
-import { getLanguageName, toIso639_1 } from '../languages';
+import { areSameBaseLanguage, getLanguageName, toIso639_1 } from '../languages';
 import { parseSrt, serializeSrt } from '../subtitleConverter';
 import {
   JobOrigin,
@@ -751,6 +751,10 @@ export async function translateSrtContent(options: TranslateOptions): Promise<st
 
   if (!options.apiKey && options.baseUrl && !isTrustedAiBaseUrl(options.baseUrl)) {
     throw new UnsafeUrlError('Custom aiBaseUrl requires caller-supplied apiKey');
+  }
+
+  if (areSameBaseLanguage(options.fromLang, options.toLang)) {
+    return options.srtContent;
   }
 
   const fromName = getLanguageName(options.fromLang);

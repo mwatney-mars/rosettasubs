@@ -5,7 +5,9 @@ import path from 'path';
 import { buildAccessLogRecord } from '../src/accessLog';
 import { deadUrlCache, subtitleContentCache } from '../src/cache';
 import { MetricsCollector, metrics } from '../src/metrics';
-import { toIso639_1, toSubdlCode } from '../src/languages';
+import { areSameBaseLanguage, toIso639_1, toSubdlCode } from '../src/languages';
+import { translateSrtContent } from '../src/ai/multimodal';
+import { inspectTranslationQuality } from '../src/subtitleQa';
 import { clearTransient502Caches, fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
 
 describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
@@ -168,5 +170,39 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
       expect(toIso639_1(input)).toBe(expectedIso1);
       expect(toSubdlCode(input)).toBe(expectedSubdl);
     }
+  });
+
+  it('treats por and pob as the same base language without matching unknown codes to eng', async () => {
+    expect(areSameBaseLanguage('por', 'pob')).toBe(true);
+    expect(areSameBaseLanguage('pob', 'por')).toBe(true);
+    expect(areSameBaseLanguage('pt-BR', 'pt-PT')).toBe(true);
+    expect(areSameBaseLanguage('eng', 'por')).toBe(false);
+    expect(areSameBaseLanguage('uzb', 'eng')).toBe(false);
+    expect(areSameBaseLanguage('xx', 'eng')).toBe(false);
+
+    const srt = Array.from(
+      { length: 12 },
+      (_, i) =>
+        `${i + 1}\n00:00:${String(i * 2 + 1).padStart(2, '0')},000 --> 00:00:${String(i * 2 + 2).padStart(2, '0')},000\nOlá, como estás no episódio ${i}?`
+    ).join('\n\n');
+
+    const ptQa = inspectTranslationQuality(srt, srt, 'por', 'pob');
+    expect(ptQa.ok).toBe(true);
+    expect(ptQa.issues).toEqual([]);
+    expect(ptQa.unchangedRatio).toBe(0);
+
+    const uzbQa = inspectTranslationQuality(srt, srt, 'uzb', 'eng');
+    expect(uzbQa.ok).toBe(false);
+    expect(uzbQa.issues).toContain('mostly_untranslated');
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const out = await translateSrtContent({
+      srtContent: srt,
+      fromLang: 'por',
+      toLang: 'pob',
+      aiProvider: 'gemini'
+    });
+    expect(out).toBe(srt);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
 import { parseSrt, srtTimeToMs } from './subtitleConverter';
 import { TTLCache } from './cache';
+import { areSameBaseLanguage } from './languages';
 
 export type SubtitleQaIssue =
   | 'empty'
@@ -299,7 +300,7 @@ export function inspectTranslationQuality(
   const normFrom = fromLang.trim().toLowerCase();
   const normTo = toLang.trim().toLowerCase();
 
-  if (normFrom !== normTo) {
+  if (!areSameBaseLanguage(normFrom, normTo)) {
     for (let i = 0; i < compareLen; i++) {
       const srcPlain = stripMarkup(sourceCues[i].text).toLowerCase();
       if (!ANY_LETTER_RE.test(srcPlain)) continue;

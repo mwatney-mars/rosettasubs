@@ -17,7 +17,7 @@ import {
 import { canonicalSubtitleCacheUrl, isDeadSubtitleUrl } from './fetcher';
 import { buildSyncContextKey, syncFeedback } from './syncFeedback';
 import { hasActiveWyzieKey, isOsv3RateLimited, searchWyzie } from './wyzie';
-import { toIso639_1 } from '../languages';
+import { areSameBaseLanguage, toIso639_1 } from '../languages';
 import { subtitleArchive } from '../subtitleArchive';
 import { searchOpenSubtitles } from './opensubtitles';
 import { isSubdlDownloadRateLimited, searchSubdl } from './subdl';
@@ -760,7 +760,7 @@ export async function getStremioSubtitles(
       return Boolean(
         config.aiMode === 'fallback' &&
           hashMatchedSource &&
-          hashMatchedSource.lang !== targetLang &&
+          !areSameBaseLanguage(hashMatchedSource.lang, targetLang) &&
           !targetMatches.some((s) => s.hashMatch)
       );
     });
@@ -813,19 +813,26 @@ export async function getStremioSubtitles(
       const bestSource = hashMatchedSource || englishSource || allSourcePool[0] || filtered[0];
 
       for (const targetLang of langsNeedingAi) {
-        if (bestSource && bestSource.lang !== targetLang) {
+        const sourceForTarget =
+          bestSource && !areSameBaseLanguage(bestSource.lang, targetLang)
+            ? bestSource
+            : englishSource && !areSameBaseLanguage(englishSource.lang, targetLang)
+              ? englishSource
+              : allSourcePool.find((s) => !areSameBaseLanguage(s.lang, targetLang)) ||
+                filtered.find((s) => !areSameBaseLanguage(s.lang, targetLang));
+        if (sourceForTarget) {
           const isHashSyncRescue =
             config.aiMode === 'fallback' &&
-            Boolean(bestSource.hashMatch) &&
+            Boolean(sourceForTarget.hashMatch) &&
             (byLang.get(targetLang) || []).length > 0;
-          const sameLangDirect = allSourcePool.filter((s) => s.lang === bestSource.lang);
+          const sameLangDirect = allSourcePool.filter((s) => s.lang === sourceForTarget.lang);
           const otherLangDirect = allSourcePool.filter(
-            (s) => s.lang !== bestSource.lang && s.lang !== targetLang
+            (s) => s.lang !== sourceForTarget.lang && !areSameBaseLanguage(s.lang, targetLang)
           );
           const srcCandidates = [...sameLangDirect, ...otherLangDirect];
-          const srcFbs = pickFallbackSubs(bestSource, srcCandidates, 0, 4);
+          const srcFbs = pickFallbackSubs(sourceForTarget, srcCandidates, 0, 4);
           const srcPayload = toProxyPayload(
-            bestSource,
+            sourceForTarget,
             query,
             config,
             srcFbs[0],
@@ -834,16 +841,16 @@ export async function getStremioSubtitles(
 
           const translateToken = encodeTranslateToken({
             src: srcPayload,
-            fromLang: bestSource.lang,
+            fromLang: sourceForTarget.lang,
             toLang: targetLang
           });
 
-          const baseLabel = `${formatLangShort(targetLang)} • AI • ${formatLangShort(bestSource.lang)}→${formatLangShort(targetLang)}`;
+          const baseLabel = `${formatLangShort(targetLang)} • AI • ${formatLangShort(sourceForTarget.lang)}→${formatLangShort(targetLang)}`;
           const label = isHashSyncRescue ? `${baseLabel} (hash sync)` : baseLabel;
           const url = `${cleanBaseUrl}/translate/${translateToken}.srt${viaSuffix}`;
           const aiId = isHashSyncRescue
-            ? `ai-sync-${serverAi.aiProvider}-${targetLang}-${bestSource.id}`
-            : `ai-${serverAi.aiProvider}-${targetLang}-${bestSource.id}`;
+            ? `ai-sync-${serverAi.aiProvider}-${targetLang}-${sourceForTarget.id}`
+            : `ai-${serverAi.aiProvider}-${targetLang}-${sourceForTarget.id}`;
 
           if (descriptiveLang && (byLang.get(targetLang) || []).length === 0) {
             stremioSubs.push({

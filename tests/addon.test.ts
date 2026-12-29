@@ -3170,6 +3170,54 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     ).toBe(false);
   });
 
+  it('skips redundant por<->pob Synced AI (hash sync) tracks because Google Translate treats both as pt', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('api.opensubtitles.com')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'os-pt-hash',
+                attributes: {
+                  language: 'pt-pt',
+                  moviehash_match: true,
+                  release: 'Movie.2024.1080p.NF.WEB-DL',
+                  files: [{ file_id: 3001, file_name: 'pt.srt' }]
+                }
+              },
+              {
+                id: 'os-pob-nohash',
+                attributes: {
+                  language: 'pt-br',
+                  moviehash_match: false,
+                  release: 'Movie.2024.720p.AMZN.WEB-DL',
+                  files: [{ file_id: 4002, file_name: 'pob.srt' }]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('[]', { status: 200 });
+    });
+
+    const cfg = encodeConfig({
+      languages: ['pob', 'por'],
+      providers: ['opensubtitles'],
+      openSubtitlesApiKey: 'test-os-key',
+      aiMode: 'fallback'
+    });
+    const res = await request(app).get(
+      `/${cfg}/subtitles/movie/tt9988776/videoHash=0123456789abcdef.json`
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.subtitles.some((s: { url: string }) => s.url.includes('/translate/'))).toBe(
+      false
+    );
+  });
+
   it('returns HTTP 429 with Retry-After instead of 502 when dl.subdl.com hits download quota', async () => {
     const app = createApp();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
