@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { buildAccessLogRecord } from '../src/accessLog';
-import { deadUrlCache, subtitleContentCache } from '../src/cache';
+import { PersistentSubtitleCache, deadUrlCache, subtitleContentCache } from '../src/cache';
 import { MetricsCollector, metrics } from '../src/metrics';
 import { areSameBaseLanguage, toIso639_1, toSubdlCode } from '../src/languages';
 import { translateSrtContent } from '../src/ai/multimodal';
@@ -204,5 +204,33 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
     });
     expect(out).toBe(srt);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('respects SUBTITLE_BOOT_PRELOAD_MAX=0 by preserving counters and lazy disk reads without boot stall', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-preload-'));
+    const prev = process.env.SUBTITLE_BOOT_PRELOAD_MAX;
+    try {
+      const c1 = new PersistentSubtitleCache(60_000, 10, dir, 60_000);
+      c1.set('k1', 'hello subtitle');
+      expect(c1.get('k1')).toBe('hello subtitle');
+      c1.flushToDisk(true);
+      c1.dispose();
+
+      process.env.SUBTITLE_BOOT_PRELOAD_MAX = '0';
+      const c2 = new PersistentSubtitleCache(60_000, 10, dir, 60_000);
+      expect(c2.stats().size).toBe(0);
+      expect(c2.stats().hits).toBe(1);
+      expect(c2.get('k1')).toBe('hello subtitle');
+      expect(c2.stats().size).toBe(1);
+      expect(c2.stats().hits).toBe(2);
+      c2.dispose();
+    } finally {
+      if (prev === undefined) {
+        delete process.env.SUBTITLE_BOOT_PRELOAD_MAX;
+      } else {
+        process.env.SUBTITLE_BOOT_PRELOAD_MAX = prev;
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

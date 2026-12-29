@@ -200,8 +200,19 @@ export class PersistentSubtitleCache extends TTLCache<string> {
       }
       if (!Array.isArray(data.entries)) return;
 
+      const rawPreload = process.env.SUBTITLE_BOOT_PRELOAD_MAX;
+      let bootPreloadMax: number;
+      if (rawPreload !== undefined && rawPreload.trim() !== '') {
+        const parsed = Number(rawPreload);
+        bootPreloadMax = Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+      } else {
+        bootPreloadMax = this.diskTtlMs <= 0 ? 0 : this.maxEntries;
+      }
+      if (bootPreloadMax <= 0) return;
+
+      const preloadLimit = Math.min(this.maxEntries, bootPreloadMax);
       const now = Date.now();
-      for (const item of data.entries.slice(-this.maxEntries)) {
+      for (const item of data.entries.slice(-preloadLimit)) {
         if (
           !item ||
           typeof item.key !== 'string' ||
