@@ -10,7 +10,12 @@ import {
   subtitleContentCache
 } from '../src/cache';
 import { MetricsCollector, metrics } from '../src/metrics';
-import { areSameBaseLanguage, toIso639_1, toSubdlCode } from '../src/languages';
+import {
+  areSameBaseLanguage,
+  parseSubtitleLanguage,
+  toIso639_1,
+  toSubdlCode
+} from '../src/languages';
 import { translateSrtContent } from '../src/ai/multimodal';
 import { inspectTranslationQuality } from '../src/subtitleQa';
 import { clearTransient502Caches, fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
@@ -194,6 +199,13 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
     expect(areSameBaseLanguage('uzb', 'eng')).toBe(false);
     expect(areSameBaseLanguage('xyz', 'eng')).toBe(false);
     expect(areSameBaseLanguage('xx', 'eng')).toBe(false);
+    for (const protoKey of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
+      expect(parseSubtitleLanguage(protoKey)).toBeNull();
+      expect(parseSubtitleLanguage(`${protoKey}-en`)).toBeNull();
+      expect(areSameBaseLanguage(protoKey, 'eng')).toBe(false);
+      expect(toIso639_1(protoKey)).toBe('en');
+      expect(toSubdlCode(protoKey)).toBe('EN');
+    }
 
     const srt = Array.from(
       { length: 12 },
@@ -265,7 +277,10 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
       const c2 = new PersistentSearchCache(60_000, 10, persistFile);
       // Live write before stream finishes must not be overwritten by older disk snapshot
       c2.set('k1', { title: 'live' });
-      await new Promise((r) => setTimeout(r, 80));
+      await vi.waitFor(() => {
+        expect(c2.stats().hits).toBeGreaterThanOrEqual(1);
+        expect(c2.stats().size).toBe(2);
+      });
 
       expect(c2.get('k1')).toEqual({ title: 'live' });
       expect(c2.get('k2')).toEqual({ title: 'two' });
@@ -277,6 +292,96 @@ describe('QA observability & repeated-502 short-TTL dead-URL cache', () => {
       } else {
         process.env.SEARCH_CACHE_SYNC_MAX_BYTES = prev;
       }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts reordered v2 JSON headers and discards corrupt, invalid-header, oversized, or cleared loads', async () => {
+    const zlib = await import('zlib');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rosetta-search-stream-err-'));
+    const persistFile = path.join(dir, 'search-cache.json.gz');
+    const prevSync = process.env.SEARCH_CACHE_SYNC_MAX_BYTES;
+    const prevMax = process.env.SEARCH_CACHE_MAX_STREAM_BYTES;
+    try {
+      process.env.SEARCH_CACHE_SYNC_MAX_BYTES = '0';
+      const future = Date.now() + 60_000;
+
+      // 1. Reordered v2 header keys must load cleanly in streaming mode
+      const reordered = `${JSON.stringify({ hits: 7, misses: 2, v: 2 })}\n${JSON.stringify(['ok-key', { value: { ok: 1 }, expiresAt: future }])}\n`;
+      fs.writeFileSync(persistFile, zlib.gzipSync(Buffer.from(reordered, 'utf8')));
+      const cReordered = new PersistentSearchCache(60_000, 10, persistFile);
+      await vi.waitFor(() => {
+        expect(cReordered.stats().size).toBe(1);
+      });
+      expect(cReordered.stats().hits).toBe(7);
+      expect(cReordered.stats().misses).toBe(2);
+      expect(cReordered.get('ok-key')).toEqual({ ok: 1 });
+      cReordered.dispose();
+
+      // 2. clear() during streaming load must prevent stale commit
+      const cClear = new PersistentSearchCache(60_000, 10, persistFile);
+      cClear.clear();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(cClear.stats().size).toBe(0);
+      expect(cClear.stats().hits).toBe(0);
+      cClear.dispose();
+
+      // 3. Invalid header version (v: 99) must be rejected without committing staged entries
+      const badHeader = `${JSON.stringify({ v: 99, hits: 50, misses: 10 })}\n${JSON.stringify(['bad-key', { value: { ok: 1 }, expiresAt: future }])}\n`;
+      fs.writeFileSync(persistFile, zlib.gzipSync(Buffer.from(badHeader, 'utf8')));
+      const cBadHdr = new PersistentSearchCache(60_000, 10, persistFile);
+      cBadHdr.set('live-only', { ok: true });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(cBadHdr.stats().size).toBe(1);
+      expect(cBadHdr.stats().hits).toBe(0);
+      cBadHdr.dispose();
+
+      // 4. Corrupt / truncated gzip must discard partial state and keep live writes intact
+      fs.writeFileSync(persistFile, Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xff, 0xff, 0x00]));
+      const cCorrupt = new PersistentSearchCache(60_000, 10, persistFile);
+      cCorrupt.set('live-only', { ok: true });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(cCorrupt.stats().size).toBe(1);
+      expect(cCorrupt.stats().hits).toBe(0);
+      expect(cCorrupt.get('live-only')).toEqual({ ok: true });
+      cCorrupt.dispose();
+
+      // 5. Oversized stream must abort before committing staged entries or counters
+      const cSeed = new PersistentSearchCache(60_000, 10, persistFile);
+      for (let i = 0; i < 8; i++) {
+        cSeed.set(`big-${i}`, { pad: 'x'.repeat(200) });
+      }
+      expect(cSeed.get('big-0')).toBeDefined();
+      cSeed.flushToDisk(true);
+      cSeed.dispose();
+
+      process.env.SEARCH_CACHE_MAX_STREAM_BYTES = '120';
+      const cOverflow = new PersistentSearchCache(60_000, 10, persistFile);
+      cOverflow.set('after-boot', { ok: true });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(cOverflow.stats().size).toBe(1);
+      expect(cOverflow.get('after-boot')).toEqual({ ok: true });
+      expect(cOverflow.get('big-0')).toBeUndefined();
+      expect(cOverflow.stats().hits).toBe(1);
+      cOverflow.dispose();
+
+      // 6. Full-cache merge keeps live entries and does not throw
+      delete process.env.SEARCH_CACHE_MAX_STREAM_BYTES;
+      const cFull = new PersistentSearchCache(60_000, 2, persistFile);
+      cFull.set('live-1', { v: 1 });
+      cFull.set('live-2', { v: 2 });
+      await vi.waitFor(() => {
+        expect(cFull.stats().hits).toBeGreaterThanOrEqual(1);
+      });
+      expect(cFull.stats().size).toBe(2);
+      expect(cFull.get('live-1')).toEqual({ v: 1 });
+      expect(cFull.get('live-2')).toEqual({ v: 2 });
+      cFull.dispose();
+    } finally {
+      if (prevSync === undefined) delete process.env.SEARCH_CACHE_SYNC_MAX_BYTES;
+      else process.env.SEARCH_CACHE_SYNC_MAX_BYTES = prevSync;
+      if (prevMax === undefined) delete process.env.SEARCH_CACHE_MAX_STREAM_BYTES;
+      else process.env.SEARCH_CACHE_MAX_STREAM_BYTES = prevMax;
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

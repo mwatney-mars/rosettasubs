@@ -181,7 +181,7 @@ const ISO2_ALIASES: Record<string, string> = {
 export function parseSubtitleLanguage(codeOrName: string): string | null {
   const clean = codeOrName.trim().toLowerCase();
   if (!clean) return null;
-  if (ISO2_ALIASES[clean]) {
+  if (Object.hasOwn(ISO2_ALIASES, clean)) {
     return ISO2_ALIASES[clean];
   }
   const by2 = BY_ISO2.get(clean);
@@ -192,7 +192,7 @@ export function parseSubtitleLanguage(codeOrName: string): string | null {
   if (bySubdl) return bySubdl.iso639_2;
   if (clean.includes('-') || clean.includes('_')) {
     const base = clean.split(/[-_]/)[0];
-    if (ISO2_ALIASES[base]) return ISO2_ALIASES[base];
+    if (Object.hasOwn(ISO2_ALIASES, base)) return ISO2_ALIASES[base];
     const byBase = BY_ISO1.get(base);
     if (byBase) return byBase.iso639_2;
   }
@@ -253,9 +253,13 @@ const EXTRA_ISO1_BY_ISO2: Record<string, string> = {
   pus: 'ps'
 };
 
+function getExtraIso1(iso2: string): string | undefined {
+  return Object.hasOwn(EXTRA_ISO1_BY_ISO2, iso2) ? EXTRA_ISO1_BY_ISO2[iso2] : undefined;
+}
+
 export function toIso639_1(iso639_2: string): string {
   const norm = toIso639_2(iso639_2);
-  return BY_ISO2.get(norm)?.iso639_1 ?? EXTRA_ISO1_BY_ISO2[norm] ?? 'en';
+  return BY_ISO2.get(norm)?.iso639_1 ?? getExtraIso1(norm) ?? 'en';
 }
 
 export function areSameBaseLanguage(a: string, b: string): boolean {
@@ -263,15 +267,15 @@ export function areSameBaseLanguage(a: string, b: string): boolean {
   const normB = parseSubtitleLanguage(b);
   if (!normA || !normB) return false;
   if (normA === normB) return true;
-  const isoA = BY_ISO2.get(normA)?.iso639_1 ?? EXTRA_ISO1_BY_ISO2[normA];
-  const isoB = BY_ISO2.get(normB)?.iso639_1 ?? EXTRA_ISO1_BY_ISO2[normB];
+  const isoA = BY_ISO2.get(normA)?.iso639_1 ?? getExtraIso1(normA);
+  const isoB = BY_ISO2.get(normB)?.iso639_1 ?? getExtraIso1(normB);
   if (!isoA || !isoB) return false;
   return isoA.split('-')[0] === isoB.split('-')[0];
 }
 
 export function toSubdlCode(iso639_2: string): string {
   const norm = toIso639_2(iso639_2);
-  return BY_ISO2.get(norm)?.subdlCode ?? EXTRA_ISO1_BY_ISO2[norm]?.toUpperCase() ?? 'EN';
+  return BY_ISO2.get(norm)?.subdlCode ?? getExtraIso1(norm)?.toUpperCase() ?? 'EN';
 }
 
 export function getLanguageName(code: string): string {

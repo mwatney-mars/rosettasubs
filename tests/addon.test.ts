@@ -3218,6 +3218,57 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     );
   });
 
+  it('falls back to English instead of por when pob is missing and por is hashMatch', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('api.opensubtitles.com')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'os-pt-hash-only',
+                attributes: {
+                  language: 'pt-pt',
+                  moviehash_match: true,
+                  release: 'Movie.2024.1080p.NF.WEB-DL',
+                  files: [{ file_id: 5001, file_name: 'pt.srt' }]
+                }
+              },
+              {
+                id: 'os-en-nohash',
+                attributes: {
+                  language: 'en',
+                  moviehash_match: false,
+                  release: 'Movie.2024.720p.AMZN.WEB-DL',
+                  files: [{ file_id: 5002, file_name: 'en.srt' }]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('[]', { status: 200 });
+    });
+
+    const cfg = encodeConfig({
+      languages: ['pob'],
+      providers: ['opensubtitles'],
+      openSubtitlesApiKey: 'test-os-key',
+      aiMode: 'always'
+    });
+    const res = await request(app).get(
+      `/${cfg}/subtitles/movie/tt9988777/videoHash=0123456789abcdef.json`
+    );
+    expect(res.status).toBe(200);
+    const aiTrack = res.body.subtitles.find((s: { url: string }) =>
+      s.url.includes('/translate/')
+    );
+    expect(aiTrack).toBeDefined();
+    expect(aiTrack.label).toContain('EN→PT-BR');
+    expect(aiTrack.label).not.toContain('PT-PT→PT-BR');
+  });
+
   it('returns HTTP 429 with Retry-After instead of 502 when dl.subdl.com hits download quota', async () => {
     const app = createApp();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

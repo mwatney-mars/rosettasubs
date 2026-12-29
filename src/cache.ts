@@ -2,9 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import zlib from 'zlib';
-import { Readable } from 'stream';
+import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
-import readline from 'readline';
+import { StringDecoder } from 'string_decoder';
 import { shouldStartPaused } from './handoff';
 import {
   DiskShardStore,
@@ -128,6 +128,7 @@ export class TTLCache<T> {
 const MAX_INDEX_GUNZIP_BYTES = 16 * 1024 * 1024;
 const SYNC_SEARCH_INDEX_MAX_GZ_BYTES = 8 * 1024 * 1024;
 const MAX_SEARCH_INDEX_STREAM_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_SEARCH_INDEX_LINE_CHARS = 16 * 1024 * 1024;
 const MAX_SRT_GUNZIP_BYTES = 10 * 1024 * 1024;
 const FLUSH_INTERVAL_MS = 30_000;
 const MAX_LOADED_RAW_ITEMS = 60;
@@ -468,6 +469,7 @@ export class PersistentSearchCache extends TTLCache<unknown> {
   private writeSeq = 0;
   private flushingAsync = false;
   private loadingAsync = false;
+  private loadGeneration = 0;
   private loadAbort: (() => void) | null = null;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private persistPaused = shouldStartPaused();
@@ -677,25 +679,46 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     this.store.set(k, { value, expiresAt: candidate.expiresAt });
   }
 
-  private parseNdjsonLine(
+  private parseNdjsonEntry(
     rawLine: string,
     isFirstLine: boolean,
-    now: number,
-    streaming: boolean
-  ): void {
+    now: number
+  ):
+    | { kind: 'header'; v?: unknown; hits?: unknown; misses?: unknown }
+    | { kind: 'entry'; key: string; entry: CacheEntry<unknown> }
+    | null {
     const line = rawLine.trim();
-    if (!line) return;
+    if (!line) return null;
     try {
       const parsed = JSON.parse(line) as unknown;
       if (isFirstLine && parsed && !Array.isArray(parsed) && typeof parsed === 'object') {
-        const hdr = parsed as { hits?: unknown; misses?: unknown };
-        this.applyLoadedCounters(hdr.hits, hdr.misses, streaming);
-      } else if (Array.isArray(parsed) && parsed.length >= 2) {
-        this.insertLoadedEntry(parsed[0], parsed[1], now, streaming);
+        const hdr = parsed as { v?: unknown; hits?: unknown; misses?: unknown };
+        return { kind: 'header', v: hdr.v, hits: hdr.hits, misses: hdr.misses };
+      }
+      if (Array.isArray(parsed) && parsed.length >= 2) {
+        const k = parsed[0];
+        const candidate = parsed[1] as CacheEntry<unknown> | undefined;
+        if (
+          typeof k === 'string' &&
+          k &&
+          candidate &&
+          typeof candidate.expiresAt === 'number' &&
+          Number.isFinite(candidate.expiresAt) &&
+          candidate.expiresAt > now
+        ) {
+          const value =
+            k.startsWith('raw:') &&
+            Array.isArray(candidate.value) &&
+            candidate.value.length > MAX_LOADED_RAW_ITEMS
+              ? candidate.value.slice(0, MAX_LOADED_RAW_ITEMS)
+              : candidate.value;
+          return { kind: 'entry', key: k, entry: { value, expiresAt: candidate.expiresAt } };
+        }
       }
     } catch {
       // skip malformed NDJSON line
     }
+    return null;
   }
 
   private loadNdjsonFromBuffer(buf: Buffer, now: number): void {
@@ -705,10 +728,17 @@ export class PersistentSearchCache extends TTLCache<unknown> {
       let end = buf.indexOf(0x0a, start);
       if (end === -1) end = buf.length;
       if (end > start) {
-        const line = buf.toString('utf8', start, end);
-        if (line.trim()) {
-          this.parseNdjsonLine(line, firstLine, now, false);
-          firstLine = false;
+        if (end - start > MAX_SEARCH_INDEX_LINE_CHARS) return;
+        const rawLine = buf.toString('utf8', start, end);
+        if (rawLine.trim()) {
+          const parsed = this.parseNdjsonEntry(rawLine, firstLine, now);
+          if (firstLine) {
+            firstLine = false;
+            if (!parsed || parsed.kind !== 'header' || parsed.v !== 2) return;
+            this.applyLoadedCounters(parsed.hits, parsed.misses, false);
+          } else if (parsed && parsed.kind === 'entry') {
+            this.insertLoadedEntry(parsed.key, parsed.entry, now, false);
+          }
         }
       }
       start = end + 1;
@@ -716,55 +746,153 @@ export class PersistentSearchCache extends TTLCache<unknown> {
   }
 
   private startStreamingLoad(persistFile: string): void {
-    this.loadingAsync = true;
-    let stopped = false;
-    let rl: readline.Interface | null = null;
-    const rs = fs.createReadStream(persistFile);
-    const gz = zlib.createGunzip();
+    const rawLimit = process.env.SEARCH_CACHE_MAX_STREAM_BYTES;
+    const parsedLimit = rawLimit !== undefined && rawLimit.trim() !== '' ? Number(rawLimit) : NaN;
+    const maxStreamBytes =
+      Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? Math.floor(parsedLimit)
+        : MAX_SEARCH_INDEX_STREAM_BYTES;
 
-    const finish = () => {
-      if (stopped) return;
-      stopped = true;
+    const gen = ++this.loadGeneration;
+    this.loadingAsync = true;
+    const ac = new AbortController();
+    const abort = () => {
+      if (this.loadAbort !== abort) return;
+      this.loadGeneration++;
       this.loadingAsync = false;
       this.loadAbort = null;
-      rl?.close();
-      rs.destroy();
-      gz.destroy();
+      ac.abort();
     };
-    this.loadAbort = finish;
+    this.loadAbort = abort;
 
-    let decompressedBytes = 0;
-    gz.on('data', (chunk: Buffer) => {
-      decompressedBytes += chunk.length;
-      if (decompressedBytes > MAX_SEARCH_INDEX_STREAM_BYTES) {
-        finish();
-      }
-    });
-    rs.on('error', finish);
-    gz.on('error', finish);
-
-    rl = readline.createInterface({ input: rs.pipe(gz), crlfDelay: Infinity });
+    const staged = new Map<string, CacheEntry<unknown>>();
+    let stagedHits = 0;
+    let stagedMisses = 0;
     let firstLine = true;
-    let isV2 = false;
     const now = Date.now();
-    rl.on('line', (line) => {
-      if (stopped) return;
+
+    const processLine = (line: string): void => {
+      if (line.length > MAX_SEARCH_INDEX_LINE_CHARS) {
+        throw new Error('Search cache NDJSON line exceeded max length');
+      }
       if (firstLine) {
         const trimmed = line.trim();
         if (!trimmed) return;
         firstLine = false;
-        if (!trimmed.startsWith('{"v":2,')) {
-          finish();
-          return;
+        const parsed = this.parseNdjsonEntry(trimmed, true, now);
+        if (!parsed || parsed.kind !== 'header' || parsed.v !== 2) {
+          throw new Error('Unsupported search cache stream format');
         }
-        isV2 = true;
-        this.parseNdjsonLine(trimmed, true, now, true);
+        if (typeof parsed.hits === 'number' && Number.isFinite(parsed.hits) && parsed.hits >= 0) {
+          stagedHits = parsed.hits;
+        }
+        if (
+          typeof parsed.misses === 'number' &&
+          Number.isFinite(parsed.misses) &&
+          parsed.misses >= 0
+        ) {
+          stagedMisses = parsed.misses;
+        }
         return;
       }
-      if (!isV2) return;
-      this.parseNdjsonLine(line, false, now, true);
+
+      const parsed = this.parseNdjsonEntry(line, false, now);
+      if (!parsed || parsed.kind !== 'entry') return;
+      if (staged.has(parsed.key)) {
+        staged.delete(parsed.key);
+      } else if (staged.size >= this.maxEntries) {
+        const oldestKey = staged.keys().next().value;
+        if (oldestKey !== undefined) staged.delete(oldestKey);
+      }
+      staged.set(parsed.key, parsed.entry);
+    };
+
+    let decompressedBytes = 0;
+    const byteLimiter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        decompressedBytes += chunk.length;
+        if (decompressedBytes > maxStreamBytes) {
+          callback(new Error('Search cache stream exceeded max bytes'));
+          return;
+        }
+        callback(null, chunk);
+      }
     });
-    rl.on('close', finish);
+
+    const consumeLines = async (source: AsyncIterable<Buffer>): Promise<void> => {
+      const decoder = new StringDecoder('utf8');
+      let remainder = '';
+      for await (const chunk of source) {
+        if (gen !== this.loadGeneration) {
+          throw new Error('Search cache stream superseded');
+        }
+        remainder += decoder.write(chunk);
+        let nlIdx = remainder.indexOf('\n');
+        while (nlIdx !== -1) {
+          const line = remainder.slice(0, nlIdx);
+          remainder = remainder.slice(nlIdx + 1);
+          processLine(line);
+          nlIdx = remainder.indexOf('\n');
+        }
+        if (remainder.length > MAX_SEARCH_INDEX_LINE_CHARS) {
+          throw new Error('Search cache NDJSON line exceeded max length');
+        }
+      }
+      remainder += decoder.end();
+      if (remainder) {
+        processLine(remainder);
+      }
+      if (firstLine) {
+        throw new Error('Empty search cache stream');
+      }
+    };
+
+    void (async () => {
+      try {
+        await pipeline(
+          fs.createReadStream(persistFile),
+          zlib.createGunzip(),
+          byteLimiter,
+          consumeLines,
+          { signal: ac.signal }
+        );
+        if (ac.signal.aborted || gen !== this.loadGeneration) return;
+
+        // Commit atomically on success: preserve live entries at MRU end and fill remaining slots
+        const liveEntries: Array<[string, CacheEntry<unknown>]> = [];
+        for (const [k, v] of this.store.entries()) {
+          liveEntries.push([k, v]);
+        }
+        const remaining = Math.max(0, this.maxEntries - liveEntries.length);
+        const candidates: Array<[string, CacheEntry<unknown>]> = [];
+        for (const [k, v] of staged.entries()) {
+          if (!this.store.has(k)) {
+            candidates.push([k, v]);
+          }
+        }
+        const toRestore = remaining > 0 ? candidates.slice(-remaining) : [];
+        if (toRestore.length > 0) {
+          const merged = new Map<string, CacheEntry<unknown>>();
+          for (const [k, v] of toRestore) {
+            merged.set(k, v);
+          }
+          for (const [k, v] of liveEntries) {
+            merged.set(k, v);
+          }
+          this.store = merged;
+        }
+        this.hits += stagedHits;
+        this.misses += stagedMisses;
+      } catch {
+        // Discard staged partial state on error, abort, corrupt gzip, or size-limit breach
+        staged.clear();
+      } finally {
+        if (gen === this.loadGeneration) {
+          this.loadingAsync = false;
+          this.loadAbort = null;
+        }
+      }
+    })();
   }
 
   private loadFromDisk(): void {
