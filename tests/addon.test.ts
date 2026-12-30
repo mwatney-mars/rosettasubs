@@ -568,7 +568,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
 
     expect(engSub).toBeDefined();
     expect(engSub.url).toContain('/sub/');
-    expect(engSub.label).toBe('#1');
+    expect(engSub.label).toBe('#1 • Top Pick');
     expect(jpnAiSub).toBeDefined();
     expect(jpnAiSub.id).toContain('ai-gemini-jpn');
     expect(jpnAiSub.url).toContain('/translate/');
@@ -578,7 +578,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       `/${cfg}/subtitles/movie/tt0133093.json?descriptiveLang=1`
     );
     expect(tvRes.status).toBe(200);
-    expect(tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'EN • #1')).toBe(
+    expect(tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'EN • #1 • Top Pick')).toBe(
       true
     );
     expect(
@@ -3279,7 +3279,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(res.text).toContain('Legenda dupla precisa de 2 idiomas diferentes');
   });
 
-  it('formats subtitle picker labels cleanly with Verified, Exact, SDH, regional fallback, and plain rank', () => {
+  it('formats subtitle picker labels cleanly with Verified, Exact, Best Match, Closest, Top Pick, SDH, and PT-PT', () => {
     const base = {
       id: 'wyzie-1',
       provider: 'wyzie' as const,
@@ -3292,10 +3292,60 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       score: 80
     };
     expect(formatSubtitleLabel({ ...base, syncVerified: true, hashMatch: true }, 1)).toBe('#1 • Verified');
-    expect(formatSubtitleLabel({ ...base, hashMatch: true }, 2)).toBe('#2 • Exact');
+    expect(formatSubtitleLabel({ ...base, hashMatch: true }, 1)).toBe('#1 • Exact');
+    expect(formatSubtitleLabel({ ...base, releaseMatchScore: 30 }, 1)).toBe('#1 • Best Match');
+    expect(formatSubtitleLabel({ ...base, releaseMatchScore: 22, isClosest: true }, 1)).toBe('#1 • Closest');
+    expect(formatSubtitleLabel(base, 1)).toBe('#1 • Top Pick');
     expect(formatSubtitleLabel(base, 3)).toBe('#3');
     expect(formatSubtitleLabel({ ...base, hearingImpaired: true }, 4)).toBe('#4 • SDH');
     expect(formatSubtitleLabel({ ...base, originalLang: 'por' }, 5)).toBe('#5 • PT-PT');
+  });
+
+  it('caps regular options at 5 per language and hides PT-PT fallbacks when >=3 PT-BR exist', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('api.opensubtitles.com')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              ...Array.from({ length: 6 }, (_, i) => ({
+                id: `os-pob-${i}`,
+                attributes: {
+                  language: 'pt-br',
+                  moviehash_match: false,
+                  release: `Movie.2024.1080p.WEB-DL-${i}`,
+                  files: [{ file_id: 7000 + i, file_name: `pob${i}.srt` }]
+                }
+              })),
+              {
+                id: 'os-por-extra',
+                attributes: {
+                  language: 'pt-pt',
+                  moviehash_match: false,
+                  release: 'Movie.2024.1080p.WEB-DL-PT',
+                  files: [{ file_id: 7099, file_name: 'por.srt' }]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('[]', { status: 200 });
+    });
+
+    const cfg = encodeConfig({
+      languages: ['pob'],
+      providers: ['opensubtitles'],
+      openSubtitlesApiKey: 'test-os-key',
+      aiMode: 'off'
+    });
+    const res = await request(app).get(`/${cfg}/subtitles/movie/tt7766554.json`);
+    expect(res.status).toBe(200);
+    expect(res.body.subtitles).toHaveLength(5);
+    expect(res.body.subtitles.some((s: { label: string }) => s.label.includes('PT-PT'))).toBe(false);
+    expect(res.body.subtitles[0].label).toBe('#1 • Top Pick');
+    expect(res.body.subtitles[4].label).toBe('#5');
   });
 
   it('returns HTTP 429 with Retry-After instead of 502 when dl.subdl.com hits download quota', async () => {

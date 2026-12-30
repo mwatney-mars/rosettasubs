@@ -534,7 +534,10 @@ export async function fetchAndNormalizeSubtitle(
             lang: payload.l,
             provider: classifySubtitleProvider(candidateUrl),
             canonicalUrl: canonicalSubtitleCacheUrl(candidateUrl),
-            releaseName: payload.rn,
+            releaseName:
+              canonicalSubtitleCacheUrl(candidateUrl) === canonicalSubtitleCacheUrl(payload.u)
+                ? payload.rn
+                : undefined,
             srt,
             cueCount: qa.cueCount,
             qaOk: true

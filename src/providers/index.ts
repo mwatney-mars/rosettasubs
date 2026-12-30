@@ -52,6 +52,8 @@ function formatLangShort(code: string): string {
 
 interface RankedSubtitle extends RawSubtitleResult {
   syncVerified?: boolean;
+  releaseMatchScore?: number;
+  isClosest?: boolean;
 }
 
 export function formatSubtitleLabel(
@@ -69,6 +71,12 @@ export function formatSubtitleLabel(
     parts.push('Verified');
   } else if (sub.hashMatch) {
     parts.push('Exact');
+  } else if ((sub.releaseMatchScore ?? 0) >= 30) {
+    parts.push('Best Match');
+  } else if (sub.isClosest) {
+    parts.push('Closest');
+  } else if (rank === 1) {
+    parts.push('Top Pick');
   }
   if (!descriptiveLang && sub.originalLang && sub.originalLang !== sub.lang) {
     parts.push(formatLangShort(sub.originalLang));
@@ -622,7 +630,10 @@ export async function getStremioSubtitles(
       originalLang: sub.originalLang || sub.lang,
       lang: targetLang,
       score: sub.score - langPenalty + feedbackDelta,
-      ...(feedbackDelta > 0 ? { syncVerified: true } : {})
+      ...(feedbackDelta > 0 ? { syncVerified: true } : {}),
+      ...(query.filename && sub.releaseName
+        ? { releaseMatchScore: scoreReleaseMatch(query.filename, sub.releaseName) }
+        : {})
     });
     byLang.set(targetLang, list);
   }
@@ -735,10 +746,21 @@ export async function getStremioSubtitles(
       directFallbacks.length >= 2
         ? allMatches.filter((m) => !m.downloadUrl.startsWith('os://') || m.hashMatch)
         : allMatches;
+    const exactMatches = matches.filter((m) => (m.originalLang || m.lang) === lang);
+    const visibleMatches = exactMatches.length >= 3 ? exactMatches : matches;
     let fbIdx = 0;
-    const topMatches = matches.slice(0, 15);
+    let closestAssigned = false;
+    const topMatches = visibleMatches.slice(0, 5);
     for (let idx = 0; idx < topMatches.length; idx++) {
-      const sub = topMatches[idx];
+      const rawSub = topMatches[idx];
+      const hasStrongTag =
+        Boolean(rawSub.syncVerified) ||
+        Boolean(rawSub.hashMatch) ||
+        (rawSub.releaseMatchScore ?? 0) >= 30;
+      const markClosest =
+        !closestAssigned && !hasStrongTag && (rawSub.releaseMatchScore ?? 0) > 0;
+      if (markClosest) closestAssigned = true;
+      const sub: RankedSubtitle = markClosest ? { ...rawSub, isClosest: true } : rawSub;
       const isWyzieDirect = sub.downloadUrl.includes('wyzie.');
       const needsProxy =
         Boolean(options?.viaRender) ||
