@@ -1031,13 +1031,13 @@ export class PersistentSearchCache extends TTLCache<unknown> {
     try {
       if (!fs.existsSync(this.persistFile)) return;
       fd = fs.openSync(this.persistFile, 'r');
-      const head = Buffer.allocUnsafe(4096);
+      const head = Buffer.allocUnsafe(1024);
       const bytesRead = fs.readSync(fd, head, 0, head.length, 0);
       if (bytesRead <= 0) return;
       const out = zlib
         .gunzipSync(head.subarray(0, bytesRead), {
           finishFlush: zlib.constants.Z_SYNC_FLUSH,
-          maxOutputLength: 64 * 1024
+          maxOutputLength: 256 * 1024
         })
         .toString('utf8');
       const nlIdx = out.indexOf('\n');

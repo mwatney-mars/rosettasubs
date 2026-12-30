@@ -40,6 +40,7 @@ import {
   vttToSrt
 } from '../src/subtitleConverter';
 import { fetchRawSubtitles, formatSubtitleLabel, parseStremioSubtitleRequest } from '../src/providers';
+import { subtitleArchive } from '../src/subtitleArchive';
 import { scoreReleaseMatch } from '../src/providers/releaseScorer';
 import { clearModelCooldowns, translateSrtContent } from '../src/ai/multimodal';
 import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
@@ -3346,6 +3347,63 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(res.body.subtitles.some((s: { label: string }) => s.label.includes('PT-PT'))).toBe(false);
     expect(res.body.subtitles[0].label).toBe('#1 • Top Pick');
     expect(res.body.subtitles[4].label).toBe('#5');
+  });
+
+  it('always proxies archive:// URLs even with proxySubtitles=false and keeps hashMatch regional fallbacks', async () => {
+    const fakeSha = 'f'.repeat(64);
+    vi.spyOn(subtitleArchive, 'findByMedia').mockImplementation(({ lang }) => {
+      if (lang === 'pob') {
+        return Array.from({ length: 3 }, (_, i) => ({
+          imdbId: 'tt8877665',
+          season: null,
+          episode: null,
+          lang: 'pob',
+          videoHash: null,
+          provider: 'osv3',
+          canonicalUrl: `https://subs5.strem.io/pob-${i}`,
+          releaseName: null,
+          blobSha256: `${i}`.repeat(64),
+          cueCount: 5,
+          createdAt: Date.now()
+        }));
+      }
+      if (lang === 'por') {
+        return [
+          {
+            imdbId: 'tt8877665',
+            season: null,
+            episode: null,
+            lang: 'por',
+            videoHash: 'aaaabbbbccccdddd',
+            provider: 'osv3',
+            canonicalUrl: 'https://subs5.strem.io/por-exact',
+            releaseName: null,
+            blobSha256: fakeSha,
+            cueCount: 5,
+            createdAt: Date.now()
+          }
+        ];
+      }
+      return [];
+    });
+
+    const cfg = encodeConfig({
+      languages: ['pob'],
+      providers: ['wyzie'],
+      aiMode: 'off',
+      proxySubtitles: false
+    });
+    const res = await request(app).get(
+      `/${cfg}/subtitles/movie/tt8877665/videoHash=aaaabbbbccccdddd.json`
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.subtitles.length).toBeGreaterThan(0);
+    expect(res.body.subtitles.every((s: { url: string }) => !s.url.startsWith('archive://'))).toBe(
+      true
+    );
+    expect(res.body.subtitles.some((s: { url: string }) => s.url.includes('/sub/'))).toBe(true);
+    expect(res.body.subtitles[0].label).toContain('Exact');
+    expect(res.body.subtitles[0].label).toContain('PT-PT');
   });
 
   it('returns HTTP 429 with Retry-After instead of 502 when dl.subdl.com hits download quota', async () => {

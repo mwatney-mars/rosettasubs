@@ -149,7 +149,11 @@ export class SubtitleArchiveStore {
       .prepare('PRAGMA table_info(subtitles)')
       .all() as Array<{ name: string }>;
     if (!cols.some((c) => c.name === 'release_name')) {
-      db.exec('ALTER TABLE subtitles ADD COLUMN release_name TEXT');
+      try {
+        db.exec('ALTER TABLE subtitles ADD COLUMN release_name TEXT');
+      } catch (err) {
+        if (!String(err).includes('duplicate column')) throw err;
+      }
     }
     const rows = db
       .prepare('SELECT key, value FROM archive_counters')
@@ -170,7 +174,7 @@ export class SubtitleArchiveStore {
     try {
       this.db
         .prepare(
-          'INSERT INTO archive_counters (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+          'INSERT INTO archive_counters (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = MAX(archive_counters.value, excluded.value)'
         )
         .run(key, value);
     } catch {

@@ -15,7 +15,7 @@ export interface NextEpisodePrefetchInput {
 const PREFETCH_DEDUPE_TTL_MS = 6 * 60 * 60 * 1000;
 const PREFETCH_DEDUPE_MAX = 10_000;
 const MAX_QUEUE_SIZE = 100;
-const DEFAULT_DAILY_CAP = 1_500;
+const DEFAULT_DAILY_CAP = 500;
 const DEFAULT_INTERVAL_MS = 1_000;
 
 const seenPrefetches = new TTLCache<true>(PREFETCH_DEDUPE_TTL_MS, PREFETCH_DEDUPE_MAX);
@@ -120,7 +120,10 @@ function drainQueue(): void {
         }
         const delayMs = getIntervalMs();
         if (queue.length > 0 && delayMs > 0) {
-          await new Promise((r) => setTimeout(r, delayMs));
+          await new Promise<void>((r) => {
+            const t = setTimeout(r, delayMs);
+            t.unref();
+          });
         }
       }
     } finally {

@@ -203,7 +203,7 @@ function getLocalArchiveResults(query: SubtitleQuery): {
 
   for (const lang of query.languages) {
     const targetLangs = lang === 'pob' || lang === 'por' ? ['pob', 'por'] : [lang];
-    const langBlobs = new Set<string>();
+    const exactLangBlobs = new Set<string>();
     let langExact = false;
     for (const code of targetLangs) {
       const hits = subtitleArchive.findByMedia({
@@ -214,7 +214,7 @@ function getLocalArchiveResults(query: SubtitleQuery): {
         limit: 10
       });
       for (const hit of hits) {
-        langBlobs.add(hit.blobSha256);
+        if (hit.lang === lang) exactLangBlobs.add(hit.blobSha256);
         const hashMatch = Boolean(queryHash && hit.videoHash && hit.videoHash === queryHash);
         if (hashMatch) langExact = true;
         if (seenBlobs.has(hit.blobSha256)) continue;
@@ -243,7 +243,7 @@ function getLocalArchiveResults(query: SubtitleQuery): {
         });
       }
     }
-    if (langBlobs.size < LOCAL_ARCHIVE_FAST_PATH_MIN_PER_LANG) coveredAllLangs = false;
+    if (exactLangBlobs.size < LOCAL_ARCHIVE_FAST_PATH_MIN_PER_LANG) coveredAllLangs = false;
     if (!langExact) allExactHash = false;
   }
 
@@ -747,7 +747,10 @@ export async function getStremioSubtitles(
         ? allMatches.filter((m) => !m.downloadUrl.startsWith('os://') || m.hashMatch)
         : allMatches;
     const exactMatches = matches.filter((m) => (m.originalLang || m.lang) === lang);
-    const visibleMatches = exactMatches.length >= 3 ? exactMatches : matches;
+    const visibleMatches =
+      exactMatches.length >= 3
+        ? matches.filter((m) => (m.originalLang || m.lang) === lang || m.hashMatch || m.syncVerified)
+        : matches;
     let fbIdx = 0;
     let closestAssigned = false;
     const topMatches = visibleMatches.slice(0, 5);
@@ -767,6 +770,7 @@ export async function getStremioSubtitles(
         config.proxySubtitles ||
         isWyzieDirect ||
         sub.downloadUrl.startsWith('os://') ||
+        sub.downloadUrl.startsWith('archive://') ||
         sub.format !== 'srt' ||
         (sub.encoding && sub.encoding.toUpperCase() !== 'UTF-8');
 
