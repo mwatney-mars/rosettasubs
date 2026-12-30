@@ -39,7 +39,7 @@ import {
   subToSrt,
   vttToSrt
 } from '../src/subtitleConverter';
-import { fetchRawSubtitles, parseStremioSubtitleRequest } from '../src/providers';
+import { fetchRawSubtitles, formatSubtitleLabel, parseStremioSubtitleRequest } from '../src/providers';
 import { scoreReleaseMatch } from '../src/providers/releaseScorer';
 import { clearModelCooldowns, translateSrtContent } from '../src/ai/multimodal';
 import { fetchAndNormalizeSubtitle } from '../src/providers/fetcher';
@@ -568,21 +568,21 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
 
     expect(engSub).toBeDefined();
     expect(engSub.url).toContain('/sub/');
-    expect(engSub.label).toBe('#1 • Good');
+    expect(engSub.label).toBe('#1');
     expect(jpnAiSub).toBeDefined();
     expect(jpnAiSub.id).toContain('ai-gemini-jpn');
     expect(jpnAiSub.url).toContain('/translate/');
-    expect(jpnAiSub.label).toBe('AI (EN)');
+    expect(jpnAiSub.label).toBe('AI EN');
 
     const tvRes = await request(app).get(
       `/${cfg}/subtitles/movie/tt0133093.json?descriptiveLang=1`
     );
     expect(tvRes.status).toBe(200);
-    expect(tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'EN • #1 • Good')).toBe(
+    expect(tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'EN • #1')).toBe(
       true
     );
     expect(
-      tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'JA • AI (EN)')
+      tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'JA • AI EN')
     ).toBe(true);
   });
 
@@ -3163,7 +3163,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     const hashSyncTrack = res.body.subtitles.find((s: { id: string }) => s.id.startsWith('ai-sync-'));
     expect(hashSyncTrack).toBeDefined();
     expect(hashSyncTrack.lang).toBe('ara');
-    expect(hashSyncTrack.label).toContain('Best');
+    expect(hashSyncTrack.label).toContain('Exact');
     // English already has a hashMatch, so no redundant English sync track
     expect(
       res.body.subtitles.some((s: { id: string }) => s.id.startsWith('ai-sync-') && s.lang === 'eng')
@@ -3265,7 +3265,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       s.url.includes('/translate/')
     );
     expect(aiTrack).toBeDefined();
-    expect(aiTrack.label).toBe('AI (EN)');
+    expect(aiTrack.label).toBe('AI EN');
     expect(aiTrack.label).not.toContain('PT-PT');
   });
 
@@ -3277,6 +3277,25 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(res.text).toContain('function hasSameLangDualConflict()');
     expect(res.text).toContain("noteId: 'dualSameLangNote'");
     expect(res.text).toContain('Legenda dupla precisa de 2 idiomas diferentes');
+  });
+
+  it('formats subtitle picker labels cleanly with Verified, Exact, SDH, regional fallback, and plain rank', () => {
+    const base = {
+      id: 'wyzie-1',
+      provider: 'wyzie' as const,
+      lang: 'pob',
+      iso639_1: 'pt-br',
+      downloadUrl: 'https://example.com/1.srt',
+      format: 'srt' as const,
+      hearingImpaired: false,
+      hashMatch: false,
+      score: 80
+    };
+    expect(formatSubtitleLabel({ ...base, syncVerified: true, hashMatch: true }, 1)).toBe('#1 • Verified');
+    expect(formatSubtitleLabel({ ...base, hashMatch: true }, 2)).toBe('#2 • Exact');
+    expect(formatSubtitleLabel(base, 3)).toBe('#3');
+    expect(formatSubtitleLabel({ ...base, hearingImpaired: true }, 4)).toBe('#4 • SDH');
+    expect(formatSubtitleLabel({ ...base, originalLang: 'por' }, 5)).toBe('#5 • PT-PT');
   });
 
   it('returns HTTP 429 with Retry-After instead of 502 when dl.subdl.com hits download quota', async () => {
