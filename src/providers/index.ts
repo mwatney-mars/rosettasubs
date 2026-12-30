@@ -21,7 +21,7 @@ import { areSameBaseLanguage, toIso639_1 } from '../languages';
 import { subtitleArchive } from '../subtitleArchive';
 import { searchOpenSubtitles } from './opensubtitles';
 import { isSubdlDownloadRateLimited, searchSubdl } from './subdl';
-import { scoreReleaseMatch, summarizeRelease } from './releaseScorer';
+import { scoreReleaseMatch } from './releaseScorer';
 
 const LANG_SHORT_LABELS: Record<string, string> = {
   pob: 'PT-BR',
@@ -50,18 +50,30 @@ function formatLangShort(code: string): string {
   return LANG_SHORT_LABELS[code.toLowerCase()] || code.toUpperCase();
 }
 
-function formatProviderTag(sub: RawSubtitleResult): string {
-  if (sub.id.startsWith('osv3-')) return 'OSv3';
-  if (sub.provider === 'subdl') return 'SubDL';
-  if (sub.provider === 'opensubtitles') return 'OpenSub';
-  if (sub.provider === 'wyzie') return 'Wyzie';
-  return 'AI';
+function formatQualityTier(sub: RawSubtitleResult): string {
+  if (sub.hashMatch) return 'Best';
+  if (sub.score >= 70) return 'Good';
+  return 'Alt';
 }
 
-export function formatSubtitleLabel(sub: RawSubtitleResult): string {
-  const langTag = formatLangShort(sub.originalLang || sub.lang);
-  const providerTag = formatProviderTag(sub);
-  return `${langTag} • ${providerTag}`;
+export function formatSubtitleLabel(
+  sub: RawSubtitleResult,
+  rank?: number,
+  descriptiveLang: boolean = false
+): string {
+  const parts: string[] = [];
+  if (descriptiveLang) {
+    parts.push(formatLangShort(sub.originalLang || sub.lang));
+  }
+  const tier = formatQualityTier(sub);
+  parts.push(rank !== undefined ? `#${rank} • ${tier}` : tier);
+  if (!descriptiveLang && sub.originalLang && sub.originalLang !== sub.lang) {
+    parts.push(formatLangShort(sub.originalLang));
+  }
+  if (sub.hearingImpaired) {
+    parts.push('SDH');
+  }
+  return parts.join(' • ');
 }
 
 export function parseStremioSubtitleRequest(
@@ -651,14 +663,9 @@ export async function getStremioSubtitles(
           primaryLang: lang,
           secondaryLang: nativeLang
         });
-        const relSummary = summarizeRelease(bestPrimary.releaseName);
-        const label = [
-          `${formatLangShort(lang)}+${formatLangShort(nativeLang)}`,
-          'Dual',
-          relSummary
-        ]
-          .filter(Boolean)
-          .join(' • ');
+        const label = descriptiveLang
+          ? `${formatLangShort(lang)}+${formatLangShort(nativeLang)} • Dual`
+          : `Dual ${formatLangShort(nativeLang)}`;
         stremioSubs.push({
           id: `dual-${lang}-${nativeLang}-${bestPrimary.id}`,
           url: `${cleanBaseUrl}/dual/${dualToken}.srt${viaSuffix}`,
@@ -680,7 +687,9 @@ export async function getStremioSubtitles(
             primaryLang: lang,
             secondaryLang: nativeLang
           });
-          const label = `${formatLangShort(lang)}+${formatLangShort(nativeLang)} • Dual + AI (${aiDisplayName})`;
+          const label = descriptiveLang
+            ? `${formatLangShort(lang)}+${formatLangShort(nativeLang)} • Dual • AI`
+            : `Dual ${formatLangShort(nativeLang)} • AI`;
           stremioSubs.push({
             id: `dual-ai-${lang}-${nativeLang}-${bestPrimary.id}`,
             url: `${cleanBaseUrl}/dual/${dualToken}.srt${viaSuffix}`,
@@ -701,7 +710,9 @@ export async function getStremioSubtitles(
             primaryLang: lang,
             secondaryLang: nativeLang
           });
-          const label = `${formatLangShort(lang)}+${formatLangShort(nativeLang)} • Dual + AI (${aiDisplayName})`;
+          const label = descriptiveLang
+            ? `${formatLangShort(lang)}+${formatLangShort(nativeLang)} • Dual • AI`
+            : `Dual ${formatLangShort(nativeLang)} • AI`;
           stremioSubs.push({
             id: `dual-ai-${lang}-${nativeLang}-${bestSecondary.id}`,
             url: `${cleanBaseUrl}/dual/${dualToken}.srt${viaSuffix}`,
@@ -740,7 +751,7 @@ export async function getStremioSubtitles(
         url = `${cleanBaseUrl}/sub/${encodeProxyToken(proxyPayload)}.srt${viaSuffix}`;
       }
 
-      const label = formatSubtitleLabel(sub);
+      const label = formatSubtitleLabel(sub, idx + 1, descriptiveLang);
       if (descriptiveLang && idx === 0) {
         // Emit standard ISO 639-2 entry first so TV/native players auto-select preferred language
         stremioSubs.push({
@@ -902,8 +913,10 @@ export async function getStremioSubtitles(
             toLang: targetLang
           });
 
-          const baseLabel = `${formatLangShort(targetLang)} • AI • ${formatLangShort(sourceForTarget.lang)}→${formatLangShort(targetLang)}`;
-          const label = isHashSyncRescue ? `${baseLabel} (hash sync)` : baseLabel;
+          const baseLabel = descriptiveLang
+            ? `${formatLangShort(targetLang)} • AI (${formatLangShort(sourceForTarget.lang)})`
+            : `AI (${formatLangShort(sourceForTarget.lang)})`;
+          const label = isHashSyncRescue ? `${baseLabel} • Best` : baseLabel;
           const url = `${cleanBaseUrl}/translate/${translateToken}.srt${viaSuffix}`;
           const aiId = isHashSyncRescue
             ? `ai-sync-${serverAi.aiProvider}-${targetLang}-${sourceForTarget.id}`

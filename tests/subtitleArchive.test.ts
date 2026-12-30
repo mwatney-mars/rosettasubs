@@ -557,7 +557,7 @@ describe('SubtitleArchiveStore (hybrid SQLite index + sha256 blobs)', () => {
       );
       const aiTrack = subs.find((s) => s.url.includes('/translate/'));
       expect(aiTrack).toBeDefined();
-      expect(aiTrack?.label).toContain('EN→MSA');
+      expect(aiTrack?.label).toBe('AI (EN)');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

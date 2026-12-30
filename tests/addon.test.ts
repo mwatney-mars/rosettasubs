@@ -568,21 +568,21 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
 
     expect(engSub).toBeDefined();
     expect(engSub.url).toContain('/sub/');
-    expect(engSub.label).toBe('EN • Wyzie');
+    expect(engSub.label).toBe('#1 • Good');
     expect(jpnAiSub).toBeDefined();
     expect(jpnAiSub.id).toContain('ai-gemini-jpn');
     expect(jpnAiSub.url).toContain('/translate/');
-    expect(jpnAiSub.label).toBe('JA • AI • EN→JA');
+    expect(jpnAiSub.label).toBe('AI (EN)');
 
     const tvRes = await request(app).get(
       `/${cfg}/subtitles/movie/tt0133093.json?descriptiveLang=1`
     );
     expect(tvRes.status).toBe(200);
-    expect(tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'EN • Wyzie')).toBe(
+    expect(tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'EN • #1 • Good')).toBe(
       true
     );
     expect(
-      tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'JA • AI • EN→JA')
+      tvRes.body.subtitles.some((s: { lang: string }) => s.lang === 'JA • AI (EN)')
     ).toBe(true);
   });
 
@@ -2062,7 +2062,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       // 1. First search uses Key #1, filters out ai:true and unknown 'zu', tracks balance=0 from headers
       const res1 = await request(app).get(`/${cfg}/subtitles/movie/tt1111111.json`);
       expect(res1.status).toBe(200);
-      expect(res1.body.subtitles.some((s: { label: string }) => s.label === 'EN • Wyzie')).toBe(true);
+      expect(res1.body.subtitles.some((s: { id: string }) => s.id.startsWith('wyzie-'))).toBe(true);
       expect(res1.body.subtitles.some((s: { id: string }) => s.id.includes('w-ai-ignored'))).toBe(false);
       expect(res1.body.subtitles.some((s: { id: string }) => s.id.includes('w-unknown-ignored'))).toBe(false);
       expect(calledUrls.some((u) => u.includes(`key=${key1}`))).toBe(true);
@@ -2090,7 +2090,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       searchCache.clear();
       const res2 = await request(app).get(`/${cfg}/subtitles/movie/tt2222222.json`);
       expect(res2.status).toBe(200);
-      expect(res2.body.subtitles.some((s: { label: string }) => s.label === 'EN • Wyzie')).toBe(true);
+      expect(res2.body.subtitles.some((s: { id: string }) => s.id.startsWith('wyzie-'))).toBe(true);
       const snap2 = getWyzieQuotaSnapshot();
       expect(snap2.keys[0].depleted).toBe(true);
       expect(snap2.keys[1].depleted).toBe(true); // balance reached 0 on response header
@@ -2099,7 +2099,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       searchCache.clear();
       const res3 = await request(app).get(`/${cfg}/subtitles/movie/tt3333333.json`);
       expect(res3.status).toBe(200);
-      expect(res3.body.subtitles.some((s: { label: string }) => s.label === 'EN • OSv3')).toBe(true);
+      expect(res3.body.subtitles.some((s: { id: string }) => s.id.startsWith('osv3-'))).toBe(true);
       expect(getWyzieQuotaSnapshot().status).toBe('depleted');
 
       // 4. Manual top-up detected via syncAllWyzieKeysUsage() clears depleted flag and reconciles dailyUsed via days[]
@@ -2116,7 +2116,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       searchCache.clear();
       const res4 = await request(app).get(`/${cfg}/subtitles/movie/tt4444444.json`);
       expect(res4.status).toBe(200);
-      expect(res4.body.subtitles.some((s: { label: string }) => s.label === 'EN • Wyzie')).toBe(true);
+      expect(res4.body.subtitles.some((s: { id: string }) => s.id.startsWith('wyzie-'))).toBe(true);
       expect(getWyzieQuotaSnapshot().keys[1].dailyUsed).toBe(4);
     } finally {
       delete process.env.WYZIE_API_KEY;
@@ -2181,7 +2181,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
 
       const listRes = await request(app).get(`/${cfg}/subtitles/movie/tt3659388.json`);
       expect(listRes.status).toBe(200);
-      const wyzieSub = listRes.body.subtitles.find((s: { label: string }) => s.label === 'EN • Wyzie');
+      const wyzieSub = listRes.body.subtitles.find((s: { id: string }) => s.id.startsWith('wyzie-'));
       expect(wyzieSub).toBeDefined();
       // Must be proxied even with proxySubtitles: false
       expect(wyzieSub.url).toContain('/sub/');
@@ -2376,7 +2376,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       const elapsedB = Date.now() - t0;
       expect(resB.status).toBe(200);
       expect(elapsedB).toBeLessThan(450);
-      expect(resB.body.subtitles.some((s: { label: string }) => s.label === 'EN • OSv3')).toBe(true);
+      expect(resB.body.subtitles.some((s: { id: string }) => s.id.startsWith('osv3-'))).toBe(true);
 
       await new Promise((r) => setTimeout(r, 760));
       const cachedEntryB = searchCache
@@ -2402,7 +2402,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       const elapsedD1 = Date.now() - tD;
       expect(resD1.status).toBe(200);
       expect(elapsedD1).toBeLessThan(400);
-      expect(resD1.body.subtitles.some((s: { label: string }) => s.label === 'EN • OSv3')).toBe(true);
+      expect(resD1.body.subtitles.some((s: { id: string }) => s.id.startsWith('osv3-'))).toBe(true);
 
       await new Promise((r) => setTimeout(r, 750));
       const tD2 = Date.now();
@@ -2410,7 +2410,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       const elapsedD2 = Date.now() - tD2;
       expect(resD2.status).toBe(200);
       expect(elapsedD2).toBeLessThan(50);
-      expect(resD2.body.subtitles.some((s: { label: string }) => s.label === 'ES • Wyzie')).toBe(true);
+      expect(resD2.body.subtitles.some((s: { id: string; lang: string }) => s.id.startsWith('wyzie-') && s.lang === 'spa')).toBe(true);
     } finally {
       delete process.env.WYZIE_API_KEY;
     }
@@ -2755,7 +2755,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(resHashFallback.status).toBe(200);
       expect(elapsedHashFallback).toBeLessThan(850);
       expect(
-        resHashFallback.body.subtitles.some((s: { label: string }) => s.label === 'EN • OSv3')
+        resHashFallback.body.subtitles.some((s: { id: string }) => s.id.startsWith('osv3-'))
       ).toBe(true);
 
       // 3. Symmetric race: fast Wyzie returns after 200ms grace when OSv3 stalls, then late OSv3 upgrades cache
@@ -2769,13 +2769,13 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       const elapsedSym1 = Date.now() - tSym;
       expect(resSym1.status).toBe(200);
       expect(elapsedSym1).toBeLessThan(420);
-      expect(resSym1.body.subtitles.some((s: { label: string }) => s.label === 'EN • Wyzie')).toBe(
+      expect(resSym1.body.subtitles.some((s: { id: string }) => s.id.startsWith('wyzie-'))).toBe(
         true
       );
 
       await new Promise((r) => setTimeout(r, 550));
       const resSym2 = await request(app).get(`/${cfgEnFr}/subtitles/movie/tt8888882.json`);
-      expect(resSym2.body.subtitles.some((s: { label: string }) => s.label === 'FR • OSv3')).toBe(
+      expect(resSym2.body.subtitles.some((s: { id: string; lang: string }) => s.id.startsWith('osv3-') && s.lang === 'fre')).toBe(
         true
       );
 
@@ -3163,7 +3163,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     const hashSyncTrack = res.body.subtitles.find((s: { id: string }) => s.id.startsWith('ai-sync-'));
     expect(hashSyncTrack).toBeDefined();
     expect(hashSyncTrack.lang).toBe('ara');
-    expect(hashSyncTrack.label).toContain('(hash sync)');
+    expect(hashSyncTrack.label).toContain('Best');
     // English already has a hashMatch, so no redundant English sync track
     expect(
       res.body.subtitles.some((s: { id: string }) => s.id.startsWith('ai-sync-') && s.lang === 'eng')
@@ -3265,8 +3265,8 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       s.url.includes('/translate/')
     );
     expect(aiTrack).toBeDefined();
-    expect(aiTrack.label).toContain('EN→PT-BR');
-    expect(aiTrack.label).not.toContain('PT-PT→PT-BR');
+    expect(aiTrack.label).toBe('AI (EN)');
+    expect(aiTrack.label).not.toContain('PT-PT');
   });
 
   it('validates same-language Dual Subtitles conflicts on /configure', async () => {
