@@ -257,10 +257,14 @@ describe('RateLimiter', () => {
       expect(res.headers['cache-control']).toBe('public, max-age=86400, s-maxage=604800, immutable');
     }
 
-    // Uncached /sub/ miss (wrong_script stays uncached) IS blocked after sameTokenMax=2
+    // Uncached /sub/ miss (wrong_script stays uncached and sends no-store) IS blocked after sameTokenMax=2
     const missSubTok = encodeProxyToken({ u: missUrl, l: 'ara' });
-    expect((await request(app).get(`/sub/${missSubTok}.srt`).set('cf-connecting-ip', ip)).status).toBe(200);
-    expect((await request(app).get(`/sub/${missSubTok}.srt`).set('cf-connecting-ip', ip)).status).toBe(200);
+    const miss1 = await request(app).get(`/sub/${missSubTok}.srt`).set('cf-connecting-ip', ip);
+    expect(miss1.status).toBe(200);
+    expect(miss1.headers['cache-control']).toBe('no-store');
+    const miss2 = await request(app).get(`/sub/${missSubTok}.srt`).set('cf-connecting-ip', ip);
+    expect(miss2.status).toBe(200);
+    expect(miss2.headers['cache-control']).toBe('no-store');
     const missBlocked = await request(app).get(`/sub/${missSubTok}.srt`).set('cf-connecting-ip', ip);
     expect(missBlocked.status).toBe(429);
     expect(missBlocked.headers['cache-control']).toBe('no-store');

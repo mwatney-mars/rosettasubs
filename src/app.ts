@@ -996,7 +996,14 @@ export function createApp(options?: {
         metrics.recordAdClean(cleanRes);
         outputSrt = cleanRes.srt;
       }
-      sendSubtitleResponse(req, res, outputSrt, 'public, max-age=86400, s-maxage=604800, immutable');
+      sendSubtitleResponse(
+        req,
+        res,
+        outputSrt,
+        !sanity.ok || !outputSrt.trim()
+          ? 'no-store'
+          : 'public, max-age=86400, s-maxage=604800, immutable'
+      );
     } catch (err) {
       if (err instanceof SubtitleRateLimitError) {
         sendRateLimited(res, err);
