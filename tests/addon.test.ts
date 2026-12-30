@@ -3269,6 +3269,16 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(aiTrack.label).not.toContain('PT-PT→PT-BR');
   });
 
+  it('validates same-language Dual Subtitles conflicts on /configure', async () => {
+    const res = await request(app).get('/configure');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('id="dualCard"');
+    expect(res.text).toContain('id="dualSameLangNote"');
+    expect(res.text).toContain('function hasSameLangDualConflict()');
+    expect(res.text).toContain("noteId: 'dualSameLangNote'");
+    expect(res.text).toContain('Legenda dupla precisa de 2 idiomas diferentes');
+  });
+
   it('returns HTTP 429 with Retry-After instead of 502 when dl.subdl.com hits download quota', async () => {
     const app = createApp();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

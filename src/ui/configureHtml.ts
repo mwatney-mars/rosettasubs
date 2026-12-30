@@ -1372,7 +1372,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         </div>
 
         <!-- STEP 4: PLAYBACK & FORMATTING -->
-        <div class="card">
+        <div id="dualCard" class="card">
           <div class="card-header">
             <div>
               <h2 class="step-title"><span class="step-num">04</span> <span data-i18n="step4Title">Formatting &amp; immersion</span></h2>
@@ -1420,6 +1420,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
               <select id="dualSubtitlesNativeLang"></select>
             </label>
           </div>
+          <p id="dualSameLangNote" class="step-required-note" role="alert" data-i18n="missingDualSameLang">Dual Subtitles needs 2 different languages — change the reference language or add another language in Step 01.</p>
         </div>
       </div>
 
@@ -1576,6 +1577,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Step 02 — Enable at least 1 subtitle source',
         goToLangs: 'Go to languages (Step 01)',
         goToProviders: 'Go to sources (Step 02)',
+        missingDualSameLang: 'Step 04 — Dual Subtitles needs 2 different languages (change reference language or add another in Step 01)',
+        goToDual: 'Go to Dual Subtitles (Step 04)',
         requiredZero: 'Required (min. 1)',
         cleanAdsTitle: 'Remove ads & credits',
         cleanAdsSub: 'Strips subtitle site ads, social promos, and translation-team credits'
@@ -1666,6 +1669,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Paso 02 — Activa al menos 1 fuente de subtítulos',
         goToLangs: 'Ir a idiomas (Paso 01)',
         goToProviders: 'Ir a fuentes (Paso 02)',
+        missingDualSameLang: 'Paso 04 — Subtítulos dobles necesita 2 idiomas diferentes (cambia el idioma de referencia o agrega otro en el Paso 01)',
+        goToDual: 'Ir a subtítulos dobles (Paso 04)',
         requiredZero: 'Obligatorio (mín. 1)',
         cleanAdsTitle: 'Eliminar anuncios y créditos',
         cleanAdsSub: 'Quita anuncios de sitios, promos sociales y créditos de equipos de traducción'
@@ -1756,6 +1761,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Passo 02 — Ative pelo menos 1 fonte de legendas',
         goToLangs: 'Ir para idiomas (Passo 01)',
         goToProviders: 'Ir para fontes (Passo 02)',
+        missingDualSameLang: 'Passo 04 — Legenda dupla precisa de 2 idiomas diferentes (mude o idioma de referência ou adicione outro no Passo 01)',
+        goToDual: 'Ir para legenda dupla (Passo 04)',
         requiredZero: 'Obrigatório (mín. 1)',
         cleanAdsTitle: 'Remover anúncios e créditos',
         cleanAdsSub: 'Remove propagandas de sites, promos sociais e créditos de equipes de tradução'
@@ -1846,6 +1853,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Étape 02 — Activez au moins 1 source de sous-titres',
         goToLangs: 'Aller aux langues (Étape 01)',
         goToProviders: 'Aller aux sources (Étape 02)',
+        missingDualSameLang: 'Étape 04 — Les sous-titres doubles nécessitent 2 langues différentes (changez la langue de référence ou ajoutez-en une à l’Étape 01)',
+        goToDual: 'Aller aux sous-titres doubles (Étape 04)',
         requiredZero: 'Obligatoire (min. 1)',
         cleanAdsTitle: 'Supprimer pubs et crédits',
         cleanAdsSub: 'Retire les pubs de sites, promos sociales et crédits des équipes de traduction'
@@ -1936,6 +1945,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Schritt 02 — Mindestens 1 Untertitelquelle aktivieren',
         goToLangs: 'Zu den Sprachen (Schritt 01)',
         goToProviders: 'Zu den Quellen (Schritt 02)',
+        missingDualSameLang: 'Schritt 04 — Dual-Untertitel benötigen 2 verschiedene Sprachen (Referenzsprache ändern oder in Schritt 01 eine weitere hinzufügen)',
+        goToDual: 'Zu Dual-Untertiteln (Schritt 04)',
         requiredZero: 'Erforderlich (mind. 1)',
         cleanAdsTitle: 'Werbung & Credits entfernen',
         cleanAdsSub: 'Entfernt Seitenwerbung, Social-Promos und Credits von Übersetzungsteams'
@@ -2026,6 +2037,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Passaggio 02 — Attiva almeno 1 fonte di sottotitoli',
         goToLangs: 'Vai alle lingue (Passaggio 01)',
         goToProviders: 'Vai alle fonti (Passaggio 02)',
+        missingDualSameLang: 'Passaggio 04 — I doppi sottotitoli richiedono 2 lingue diverse (cambia la lingua di riferimento o aggiungine un’altra nel Passaggio 01)',
+        goToDual: 'Vai ai doppi sottotitoli (Passaggio 04)',
         requiredZero: 'Obbligatorio (min. 1)',
         cleanAdsTitle: 'Rimuovi pubblicità e crediti',
         cleanAdsSub: 'Elimina annunci dei siti, promo social e crediti dei team di traduzione'
@@ -2116,6 +2129,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Pasul 02 — Activează cel puțin 1 sursă de subtitrări',
         goToLangs: 'Mergi la limbi (Pasul 01)',
         goToProviders: 'Mergi la surse (Pasul 02)',
+        missingDualSameLang: 'Pasul 04 — Subtitrările duble necesită 2 limbi diferite (schimbă limba de referință sau adaugă alta la Pasul 01)',
+        goToDual: 'Mergi la subtitrări duble (Pasul 04)',
         requiredZero: 'Obligatoriu (min. 1)',
         cleanAdsTitle: 'Elimină reclame și credite',
         cleanAdsSub: 'Elimină reclamele site-urilor, promoțiile sociale și creditele echipelor de traducere'
@@ -2206,6 +2221,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Adım 02 — En az 1 altyazı kaynağı etkinleştirin',
         goToLangs: 'Dillere git (Adım 01)',
         goToProviders: 'Kaynaklara git (Adım 02)',
+        missingDualSameLang: 'Adım 04 — Çift altyazı için 2 farklı dil gerekir (referans dilini değiştirin veya Adım 01’de başka bir dil ekleyin)',
+        goToDual: 'Çift altyazıya git (Adım 04)',
         requiredZero: 'Zorunlu (en az 1)',
         cleanAdsTitle: 'Reklam ve jenerikleri temizle',
         cleanAdsSub: 'Site reklamlarını, sosyal tanıtımları ve çeviri ekibi kredilerini kaldırır'
@@ -2296,6 +2313,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Шаг 02 — Включите хотя бы 1 источник субтитров',
         goToLangs: 'К выбору языков (Шаг 01)',
         goToProviders: 'К источникам (Шаг 02)',
+        missingDualSameLang: 'Шаг 04 — Для двойных субтитров нужны 2 разных языка (измените язык-основу или добавьте другой на Шаге 01)',
+        goToDual: 'К двойным субтитрам (Шаг 04)',
         requiredZero: 'Обязательно (мин. 1)',
         cleanAdsTitle: 'Удалять рекламу и титры команд',
         cleanAdsSub: 'Убирает рекламу сайтов, промо в соцсетях и титры переводчиков'
@@ -2386,6 +2405,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'الخطوة 02 — فعّل مصدر ترجمة واحد على الأقل',
         goToLangs: 'الانتقال إلى اللغات (الخطوة 01)',
         goToProviders: 'الانتقال إلى المصادر (الخطوة 02)',
+        missingDualSameLang: 'الخطوة 04 — تتطلب الترجمة المزدوجة لغتين مختلفتين (غيّر اللغة المرجعية أو أضف لغة أخرى في الخطوة 01)',
+        goToDual: 'الانتقال إلى الترجمة المزدوجة (الخطوة 04)',
         requiredZero: 'مطلوب (1 على الأقل)',
         cleanAdsTitle: 'إزالة الإعلانات والاعتمادات',
         cleanAdsSub: 'يزيل إعلانات المواقع وترويجات التواصل واعتمادات فرق الترجمة'
@@ -2476,6 +2497,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Langkah 02 — Aktifkan minimal 1 sumber subtitle',
         goToLangs: 'Ke pilihan bahasa (Langkah 01)',
         goToProviders: 'Ke sumber (Langkah 02)',
+        missingDualSameLang: 'Langkah 04 — Subtitle ganda memerlukan 2 bahasa berbeda (ubah bahasa referensi atau tambahkan bahasa lain di Langkah 01)',
+        goToDual: 'Ke subtitle ganda (Langkah 04)',
         requiredZero: 'Wajib (min. 1)',
         cleanAdsTitle: 'Hapus iklan & kredit',
         cleanAdsSub: 'Menghapus iklan situs, promo sosial, dan kredit tim penerjemah'
@@ -2566,6 +2589,8 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         missingProvider: 'Krok 02 — Włącz co najmniej 1 źródło napisów',
         goToLangs: 'Przejdź do języków (Krok 01)',
         goToProviders: 'Przejdź do źródeł (Krok 02)',
+        missingDualSameLang: 'Krok 04 — Podwójne napisy wymagają 2 różnych języków (zmień język referencyjny lub dodaj inny w Kroku 01)',
+        goToDual: 'Przejdź do podwójnych napisów (Krok 04)',
         requiredZero: 'Wymagane (min. 1)',
         cleanAdsTitle: 'Usuwaj reklamy i napisy ekip',
         cleanAdsSub: 'Usuwa reklamy stron, promocje w sieciach i napisy zespołów tłumaczy'
@@ -2874,6 +2899,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
       const dualDetails = document.getElementById('dualDetails');
       dualDetails.classList.toggle('disabled', !cfg.dualSubtitles);
+      const dualSameLangNote = document.getElementById('dualSameLangNote');
+      if (dualSameLangNote) {
+        dualSameLangNote.classList.toggle('visible', hasSameLangDualConflict());
+      }
 
       // Update live cinema preview
       const nativeCode = cfg.dualSubtitlesNativeLang || 'eng';
@@ -2908,6 +2937,12 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         dualSummary;
     }
 
+    function hasSameLangDualConflict() {
+      if (!dualSubtitles.checked || selectedLangs.size === 0) return false;
+      const nativeCode = dualSubtitlesNativeLang.value || 'eng';
+      return Array.from(selectedLangs).every((l) => l === nativeCode);
+    }
+
     function getMissingRequiredItems() {
       const missing = [];
       if (selectedLangs.size === 0) {
@@ -2926,6 +2961,14 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
           jumpLabel: t('goToProviders')
         });
       }
+      if (hasSameLangDualConflict()) {
+        missing.push({
+          cardId: 'dualCard',
+          noteId: 'dualSameLangNote',
+          label: t('missingDualSameLang'),
+          jumpLabel: t('goToDual')
+        });
+      }
       return missing;
     }
 
@@ -2935,7 +2978,7 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         banner.classList.remove('visible');
         banner.innerHTML = '';
       }
-      ['langCard', 'providersCard'].forEach((id) => {
+      ['langCard', 'providersCard', 'dualCard'].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.classList.remove('card-error');
       });
@@ -2943,6 +2986,10 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
         const el = document.getElementById(id);
         if (el) el.classList.remove('visible');
       });
+      const dualSameLangNote = document.getElementById('dualSameLangNote');
+      if (dualSameLangNote) {
+        dualSameLangNote.classList.toggle('visible', hasSameLangDualConflict());
+      }
       langCountBadge.classList.remove('badge-count-error');
     }
 
