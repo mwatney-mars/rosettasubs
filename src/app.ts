@@ -88,7 +88,9 @@ export function createApp(options?: {
   const rateLimiter = new RateLimiter(options?.rateLimit);
   const manifestRateLimit = rateLimiter.middleware('manifest');
   const subtitlesRateLimit = rateLimiter.middleware('subtitles');
-  const subRateLimit = rateLimiter.middleware('sub');
+  const subRateLimit = rateLimiter.middleware('sub', { keyByToken: true });
+  const translateRateLimit = rateLimiter.middleware('translate', { keyByToken: true });
+  const dualRateLimit = rateLimiter.middleware('dual', { keyByToken: true });
   const getAccessLogContext = (res: Response): AccessLogContext => {
     if (!res.locals.accessLog) {
       res.locals.accessLog = {} as AccessLogContext;
@@ -986,7 +988,7 @@ export function createApp(options?: {
     }
   });
 
-  app.get('/translate/:token', async (req: Request, res: Response) => {
+  app.get('/translate/:token', translateRateLimit, async (req: Request, res: Response) => {
     const payload = decodeTranslateToken(req.params.token);
     const logCtx = getAccessLogContext(res);
     if (!payload || !payload.src || !payload.toLang) {
@@ -1059,7 +1061,7 @@ export function createApp(options?: {
     }
   });
 
-  app.get('/dual/:token', async (req: Request, res: Response) => {
+  app.get('/dual/:token', dualRateLimit, async (req: Request, res: Response) => {
     const payload = decodeDualToken(req.params.token);
     const logCtx = getAccessLogContext(res);
     if (

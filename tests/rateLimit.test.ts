@@ -152,4 +152,44 @@ describe('RateLimiter', () => {
     const manifestRes = await request(app).get('/manifest.json').set('cf-connecting-ip', ip);
     expect(manifestRes.status).toBe(200);
   });
+
+  it('enforces translate/dual per-IP limits and blocks repeated same-(IP, token) loops', async () => {
+    const app = createApp({
+      enablePrewarm: false,
+      rateLimit: {
+        enabled: true,
+        manifestMax: 20,
+        subtitlesMax: 20,
+        subMax: 20,
+        translateMax: 2,
+        dualMax: 1,
+        sameTokenMax: 2,
+        sameTokenWindowMs: 5 * 60_000,
+        windowMs: 60_000
+      }
+    });
+
+    const ip = '198.51.100.88';
+    // translate per-IP cap
+    expect((await request(app).get('/translate/tok-a.srt').set('cf-connecting-ip', ip)).status).toBe(400);
+    expect((await request(app).get('/translate/tok-b.srt').set('cf-connecting-ip', ip)).status).toBe(400);
+    const trBlocked = await request(app).get('/translate/tok-c.srt').set('cf-connecting-ip', ip);
+    expect(trBlocked.status).toBe(429);
+    expect(trBlocked.body.scope).toBe('translate');
+
+    // dual per-IP cap
+    expect((await request(app).get('/dual/d1.srt').set('cf-connecting-ip', ip)).status).toBe(400);
+    const dualBlocked = await request(app).get('/dual/d2.srt').set('cf-connecting-ip', ip);
+    expect(dualBlocked.status).toBe(429);
+    expect(dualBlocked.body.scope).toBe('dual');
+
+    // same-(IP, token) repeat cap on /sub/ while different token still passes
+    expect((await request(app).get('/sub/same-tok.srt').set('cf-connecting-ip', ip)).status).toBe(400);
+    expect((await request(app).get('/sub/same-tok.srt').set('cf-connecting-ip', ip)).status).toBe(400);
+    const repBlocked = await request(app).get('/sub/same-tok.srt').set('cf-connecting-ip', ip);
+    expect(repBlocked.status).toBe(429);
+    expect(repBlocked.headers['cache-control']).toBe('no-store');
+    expect(repBlocked.body.error).toBe('Too many repeated requests');
+    expect((await request(app).get('/sub/other-tok.srt').set('cf-connecting-ip', ip)).status).toBe(400);
+  });
 });
