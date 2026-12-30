@@ -471,10 +471,37 @@ function classifySubtitleProvider(rawUrl: string): string {
   return 'other';
 }
 
+export class SubtitleRateLimitError extends Error {
+  public readonly code: 'rate_limited' | 'repeat_rate_limited';
+  public readonly scope: string;
+  public readonly retryAfterSec: number;
+
+  constructor(params: {
+    code: 'rate_limited' | 'repeat_rate_limited';
+    message: string;
+    scope: string;
+    retryAfterSec: number;
+  }) {
+    super(params.message);
+    this.name = 'SubtitleRateLimitError';
+    this.code = params.code;
+    this.scope = params.scope;
+    this.retryAfterSec = params.retryAfterSec;
+  }
+}
+
 export async function fetchAndNormalizeSubtitle(
   payload: ProxyTokenPayload,
   timeoutMs = 12000,
-  options?: { allowAnyLangRescue?: boolean }
+  options?: {
+    allowAnyLangRescue?: boolean;
+    checkMissRateLimit?: () => {
+      code: 'rate_limited' | 'repeat_rate_limited';
+      message: string;
+      scope: string;
+      retryAfterSec: number;
+    } | null;
+  }
 ): Promise<string> {
   const cacheKey = `sub:${canonicalSubtitleCacheUrl(payload.u)}:${payload.se ?? ''}:${payload.ep ?? ''}`;
   const isMovie = Boolean(payload.id && payload.se === undefined && payload.ep === undefined);
@@ -501,6 +528,11 @@ export async function fetchAndNormalizeSubtitle(
 
   const existing = inFlightFetches.get(cacheKey);
   if (existing) return existing;
+
+  const rateLimitBlock = options?.checkMissRateLimit?.();
+  if (rateLimitBlock) {
+    throw new SubtitleRateLimitError(rateLimitBlock);
+  }
 
   const hasFallbacks = Boolean(payload.fb || (payload.fbs && payload.fbs.length > 0) || payload.id);
   const candidateTimeoutMs = Math.min(timeoutMs, 4500);

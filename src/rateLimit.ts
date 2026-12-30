@@ -9,6 +9,7 @@ export interface RateLimitRule {
 }
 
 export type RateLimitScope = 'subtitles' | 'manifest' | 'sub' | 'translate' | 'dual';
+export type MissRateLimitScope = 'sub' | 'translate' | 'dual';
 
 export interface RateLimitOptions {
   enabled?: boolean;
@@ -17,11 +18,22 @@ export interface RateLimitOptions {
   subMax?: number;
   translateMax?: number;
   dualMax?: number;
+  subMissMax?: number;
+  translateMissMax?: number;
+  dualMissMax?: number;
   sameTokenMax?: number;
   sameTokenWindowMs?: number;
   windowMs?: number;
   maxKeys?: number;
   now?: () => number;
+}
+
+export interface RateLimitBlock {
+  code: 'rate_limited' | 'repeat_rate_limited';
+  message: string;
+  scope: RateLimitScope;
+  retryAfterSec: number;
+  limit: number;
 }
 
 interface WindowBucket {
@@ -32,9 +44,12 @@ interface WindowBucket {
 const DEFAULT_WINDOW_MS = 60_000;
 const DEFAULT_SUBTITLES_MAX = 60;
 const DEFAULT_MANIFEST_MAX = 30;
-const DEFAULT_SUB_MAX = 30;
-const DEFAULT_TRANSLATE_MAX = 15;
-const DEFAULT_DUAL_MAX = 15;
+const DEFAULT_SUB_MAX = 120;
+const DEFAULT_TRANSLATE_MAX = 60;
+const DEFAULT_DUAL_MAX = 60;
+const DEFAULT_SUB_MISS_MAX = 30;
+const DEFAULT_TRANSLATE_MISS_MAX = 15;
+const DEFAULT_DUAL_MISS_MAX = 15;
 const DEFAULT_SAME_TOKEN_MAX = 5;
 const DEFAULT_SAME_TOKEN_WINDOW_MS = 5 * 60_000;
 const DEFAULT_MAX_KEYS = 50_000;
@@ -69,14 +84,19 @@ export class RateLimiter {
   private readonly subMax: number;
   private readonly translateMax: number;
   private readonly dualMax: number;
+  private readonly subMissMax: number;
+  private readonly translateMissMax: number;
+  private readonly dualMissMax: number;
   private readonly sameTokenMax: number;
   private readonly sameTokenWindowMs: number;
   private readonly windowMs: number;
   private readonly maxKeys: number;
   private readonly now: () => number;
   private readonly buckets = new Map<string, WindowBucket>();
+  private readonly missBuckets = new Map<string, WindowBucket>();
   private readonly tokenBuckets = new Map<string, WindowBucket>();
   private lastPruneAt = 0;
+  private lastMissPruneAt = 0;
   private lastTokenPruneAt = 0;
 
   constructor(options?: RateLimitOptions) {
@@ -98,6 +118,15 @@ export class RateLimiter {
     this.dualMax =
       options?.dualMax ??
       parsePositiveInt(process.env.RATE_LIMIT_DUAL_PER_MIN, DEFAULT_DUAL_MAX);
+    this.subMissMax =
+      options?.subMissMax ??
+      parsePositiveInt(process.env.RATE_LIMIT_SUB_MISS_PER_MIN, DEFAULT_SUB_MISS_MAX);
+    this.translateMissMax =
+      options?.translateMissMax ??
+      parsePositiveInt(process.env.RATE_LIMIT_TRANSLATE_MISS_PER_MIN, DEFAULT_TRANSLATE_MISS_MAX);
+    this.dualMissMax =
+      options?.dualMissMax ??
+      parsePositiveInt(process.env.RATE_LIMIT_DUAL_MISS_PER_MIN, DEFAULT_DUAL_MISS_MAX);
     this.sameTokenMax =
       options?.sameTokenMax ??
       parsePositiveInt(process.env.RATE_LIMIT_SAME_TOKEN_MAX, DEFAULT_SAME_TOKEN_MAX);
@@ -136,15 +165,27 @@ export class RateLimiter {
     return this.subMax;
   }
 
+  private getMissLimit(scope: MissRateLimitScope): number {
+    if (scope === 'translate') return this.translateMissMax;
+    if (scope === 'dual') return this.dualMissMax;
+    return this.subMissMax;
+  }
+
   private pruneMap(
     map: Map<string, WindowBucket>,
     ts: number,
     windowMs: number,
-    isTokenMap: boolean
+    pruneKind: 'outer' | 'miss' | 'token'
   ): void {
-    const last = isTokenMap ? this.lastTokenPruneAt : this.lastPruneAt;
+    const last =
+      pruneKind === 'token'
+        ? this.lastTokenPruneAt
+        : pruneKind === 'miss'
+          ? this.lastMissPruneAt
+          : this.lastPruneAt;
     if (ts - last < windowMs && map.size < this.maxKeys) return;
-    if (isTokenMap) this.lastTokenPruneAt = ts;
+    if (pruneKind === 'token') this.lastTokenPruneAt = ts;
+    else if (pruneKind === 'miss') this.lastMissPruneAt = ts;
     else this.lastPruneAt = ts;
     for (const [key, bucket] of map.entries()) {
       if (bucket.resetAt <= ts) {
@@ -162,6 +203,49 @@ export class RateLimiter {
     }
   }
 
+  private getTokenKey(scope: RateLimitScope, clientIp: string, rawToken: string): string {
+    const cleanToken = rawToken.replace(/\.(srt|vtt)$/i, '');
+    const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex').slice(0, 16);
+    return `${scope}:${clientIp}:${tokenHash}`;
+  }
+
+  private peekBucket(
+    map: Map<string, WindowBucket>,
+    key: string,
+    limit: number,
+    windowMs: number,
+    ts: number
+  ): { allowed: boolean; retryAfterSec: number; existing?: WindowBucket } {
+    const bucket = map.get(key);
+    if (!bucket || bucket.resetAt <= ts) {
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (bucket.count >= limit) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - ts) / 1000)),
+        existing: bucket
+      };
+    }
+    return { allowed: true, retryAfterSec: 0, existing: bucket };
+  }
+
+  private incrementBucket(
+    map: Map<string, WindowBucket>,
+    key: string,
+    windowMs: number,
+    ts: number
+  ): WindowBucket {
+    let bucket = map.get(key);
+    if (!bucket || bucket.resetAt <= ts) {
+      bucket = { count: 1, resetAt: ts + windowMs };
+      map.set(key, bucket);
+      return bucket;
+    }
+    bucket.count++;
+    return bucket;
+  }
+
   public checkTokenRepeat(
     scope: RateLimitScope,
     clientIp: string,
@@ -175,22 +259,72 @@ export class RateLimiter {
       return { allowed: true, limit: 0, retryAfterSec: 0 };
     }
     const ts = this.now();
-    this.pruneMap(this.tokenBuckets, ts, this.sameTokenWindowMs, true);
-    const cleanToken = rawToken.replace(/\.srt$/i, '');
-    const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex').slice(0, 16);
-    const key = `${scope}:${clientIp}:${tokenHash}`;
-    let bucket = this.tokenBuckets.get(key);
-    if (!bucket || bucket.resetAt <= ts) {
-      bucket = { count: 1, resetAt: ts + this.sameTokenWindowMs };
-      this.tokenBuckets.set(key, bucket);
-      return { allowed: true, limit: this.sameTokenMax, retryAfterSec: 0 };
+    this.pruneMap(this.tokenBuckets, ts, this.sameTokenWindowMs, 'token');
+    const key = this.getTokenKey(scope, clientIp, rawToken);
+    const peek = this.peekBucket(this.tokenBuckets, key, this.sameTokenMax, this.sameTokenWindowMs, ts);
+    if (!peek.allowed) {
+      return { allowed: false, limit: this.sameTokenMax, retryAfterSec: peek.retryAfterSec };
     }
-    if (bucket.count >= this.sameTokenMax) {
-      const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - ts) / 1000));
-      return { allowed: false, limit: this.sameTokenMax, retryAfterSec };
-    }
-    bucket.count++;
+    this.incrementBucket(this.tokenBuckets, key, this.sameTokenWindowMs, ts);
     return { allowed: true, limit: this.sameTokenMax, retryAfterSec: 0 };
+  }
+
+  public checkMiss(
+    scope: MissRateLimitScope,
+    clientIp: string,
+    rawToken: string
+  ): RateLimitBlock | null {
+    if (!this.enabled) return null;
+
+    const ts = this.now();
+    const useToken = this.sameTokenMax > 0 && Boolean(rawToken);
+    const tokenKey = useToken ? this.getTokenKey(scope, clientIp, rawToken) : '';
+    const missLimit = this.getMissLimit(scope);
+    const useMiss = missLimit > 0;
+    const missKey = `${scope}:${clientIp}`;
+
+    if (useToken) {
+      this.pruneMap(this.tokenBuckets, ts, this.sameTokenWindowMs, 'token');
+      const tokenPeek = this.peekBucket(
+        this.tokenBuckets,
+        tokenKey,
+        this.sameTokenMax,
+        this.sameTokenWindowMs,
+        ts
+      );
+      if (!tokenPeek.allowed) {
+        return {
+          code: 'repeat_rate_limited',
+          message: `Repeated token limit exceeded on ${scope} (${this.sameTokenMax}/${Math.round(this.sameTokenWindowMs / 60_000)}m)`,
+          scope,
+          retryAfterSec: tokenPeek.retryAfterSec,
+          limit: this.sameTokenMax
+        };
+      }
+    }
+
+    if (useMiss) {
+      this.pruneMap(this.missBuckets, ts, this.windowMs, 'miss');
+      const missPeek = this.peekBucket(this.missBuckets, missKey, missLimit, this.windowMs, ts);
+      if (!missPeek.allowed) {
+        return {
+          code: 'rate_limited',
+          message: `Cache-miss rate limit exceeded on ${scope} (${missLimit}/min)`,
+          scope,
+          retryAfterSec: missPeek.retryAfterSec,
+          limit: missLimit
+        };
+      }
+    }
+
+    // Mutate buckets only after BOTH checks pass so neither block poisons the other bucket.
+    if (useToken) {
+      this.incrementBucket(this.tokenBuckets, tokenKey, this.sameTokenWindowMs, ts);
+    }
+    if (useMiss) {
+      this.incrementBucket(this.missBuckets, missKey, this.windowMs, ts);
+    }
+    return null;
   }
 
   public check(scope: RateLimitScope, clientIp: string): {
@@ -231,47 +365,61 @@ export class RateLimiter {
   public middleware(scope: RateLimitScope, options?: { keyByToken?: boolean }) {
     return (req: Request, res: Response, next: NextFunction): void => {
       const clientIp = extractRateLimitClientIp(req);
+      if (options?.keyByToken && req.params.token) {
+        const repeat = this.checkTokenRepeat(scope, clientIp, req.params.token);
+        if (!repeat.allowed) {
+          sendRateLimited(res, {
+            code: 'repeat_rate_limited',
+            message: `Repeated token limit exceeded on ${scope} (${repeat.limit}/${Math.round(this.sameTokenWindowMs / 60_000)}m)`,
+            scope,
+            retryAfterSec: repeat.retryAfterSec,
+            limit: repeat.limit
+          });
+          return;
+        }
+      }
+
       const result = this.check(scope, clientIp);
       if (result.limit > 0) {
         res.setHeader('X-RateLimit-Limit', String(result.limit));
         res.setHeader('X-RateLimit-Remaining', String(result.remaining));
       }
       if (!result.allowed) {
-        res.setHeader('Retry-After', String(result.retryAfterSec));
-        res.setHeader('Cache-Control', 'no-store');
-        const ctx = (res.locals.accessLog || (res.locals.accessLog = {})) as AccessLogContext;
-        ctx.error = {
+        sendRateLimited(res, {
           code: 'rate_limited',
-          message: `Rate limit exceeded on ${scope} (${result.limit}/min)`
-        };
-        res.status(429).json({
-          error: 'Too many requests',
+          message: `Rate limit exceeded on ${scope} (${result.limit}/min)`,
           scope,
-          retryAfter: result.retryAfterSec
+          retryAfterSec: result.retryAfterSec,
+          limit: result.limit
         });
         return;
-      }
-
-      if (options?.keyByToken && req.params.token) {
-        const repeat = this.checkTokenRepeat(scope, clientIp, req.params.token);
-        if (!repeat.allowed) {
-          res.setHeader('Retry-After', String(repeat.retryAfterSec));
-          res.setHeader('Cache-Control', 'no-store');
-          const ctx = (res.locals.accessLog || (res.locals.accessLog = {})) as AccessLogContext;
-          ctx.error = {
-            code: 'repeat_rate_limited',
-            message: `Repeated token limit exceeded on ${scope} (${repeat.limit}/${Math.round(this.sameTokenWindowMs / 60_000)}m)`
-          };
-          res.status(429).json({
-            error: 'Too many repeated requests',
-            scope,
-            retryAfter: repeat.retryAfterSec
-          });
-          return;
-        }
       }
 
       next();
     };
   }
+}
+
+export function sendRateLimited(
+  res: Response,
+  block: {
+    code: 'rate_limited' | 'repeat_rate_limited';
+    message: string;
+    scope: string;
+    retryAfterSec: number;
+    limit?: number;
+  }
+): void {
+  res.setHeader('Retry-After', String(block.retryAfterSec));
+  res.setHeader('Cache-Control', 'no-store');
+  const ctx = (res.locals.accessLog || (res.locals.accessLog = {})) as AccessLogContext;
+  ctx.error = {
+    code: block.code,
+    message: block.message
+  };
+  res.status(429).json({
+    error: block.code === 'repeat_rate_limited' ? 'Too many repeated requests' : 'Too many requests',
+    scope: block.scope,
+    retryAfter: block.retryAfterSec
+  });
 }

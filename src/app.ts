@@ -15,6 +15,7 @@ import { renderDashboardPage } from './ui/dashboardHtml';
 import { LOGO_PNG, LOGO_SVG } from './ui/logo';
 import { getStremioSubtitles, parseStremioSubtitleRequest } from './providers';
 import {
+  SubtitleRateLimitError,
   canonicalSubtitleCacheUrl,
   fetchAndNormalizeSubtitle,
   isPermanentSubtitleUnavailableError,
@@ -39,7 +40,12 @@ import {
   extractCfColo,
   extractUpstreamHost
 } from './accessLog';
-import { RateLimitOptions, RateLimiter } from './rateLimit';
+import {
+  RateLimitOptions,
+  RateLimiter,
+  extractRateLimitClientIp,
+  sendRateLimited
+} from './rateLimit';
 import {
   JobOrigin,
   StarClickSource,
@@ -88,9 +94,9 @@ export function createApp(options?: {
   const rateLimiter = new RateLimiter(options?.rateLimit);
   const manifestRateLimit = rateLimiter.middleware('manifest');
   const subtitlesRateLimit = rateLimiter.middleware('subtitles');
-  const subRateLimit = rateLimiter.middleware('sub', { keyByToken: true });
-  const translateRateLimit = rateLimiter.middleware('translate', { keyByToken: true });
-  const dualRateLimit = rateLimiter.middleware('dual', { keyByToken: true });
+  const subRateLimit = rateLimiter.middleware('sub');
+  const translateRateLimit = rateLimiter.middleware('translate');
+  const dualRateLimit = rateLimiter.middleware('dual');
   const getAccessLogContext = (res: Response): AccessLogContext => {
     if (!res.locals.accessLog) {
       res.locals.accessLog = {} as AccessLogContext;
@@ -548,6 +554,12 @@ export function createApp(options?: {
                 `[TRANSLATE-QA-SKIP] ${payload.fromLang}->${payload.toLang} issues=${qa.issues.join(',')} unchanged=${qa.unchangedRatio}`
               );
             }
+          } else {
+            recentTranslateQa.set(jobKey, {
+              ok: false,
+              issues: ['empty'],
+              unchangedRatio: 0
+            });
           }
           return translatedSrt;
         })();
@@ -559,7 +571,7 @@ export function createApp(options?: {
       return job;
     };
 
-    return { cached, jobKey, getOrStartJob };
+    return { cached, jobKey, inFlight: inFlightJobs.has(jobKey), getOrStartJob };
   };
 
   const prepareDualJob = (payload: DualTokenPayload, origin: JobOrigin = 'user') => {
@@ -640,7 +652,7 @@ export function createApp(options?: {
       return job;
     };
 
-    return { cached, jobKey, getOrStartJob };
+    return { cached, jobKey, inFlight: inFlightJobs.has(jobKey), getOrStartJob };
   };
 
   const handleSubtitles = async (req: Request, res: Response) => {
@@ -876,7 +888,14 @@ export function createApp(options?: {
     const viaRender = req.query.via === 'render';
     const body = viaRender ? prependRenderMigrationBanner(srt) : srt;
     res.setHeader('Content-Type', 'application/x-subrip; charset=utf-8');
-    res.setHeader('Cache-Control', viaRender ? 'public, max-age=3600' : directCacheControl);
+    res.setHeader(
+      'Cache-Control',
+      directCacheControl === 'no-store'
+        ? 'no-store'
+        : viaRender
+          ? 'public, max-age=3600'
+          : directCacheControl
+    );
     res.send(body);
   };
 
@@ -921,10 +940,13 @@ export function createApp(options?: {
       upstreamHost: extractUpstreamHost(payload.u),
       validToken: true
     };
-    metrics.recordPlaybackEvent(req, 'subFetch', { lang: payload.l });
     const { clientHash: subClientHash } = extractClientHashAndCountry(req);
     try {
-      const srt = await fetchAndNormalizeSubtitle(payload);
+      const srt = await fetchAndNormalizeSubtitle(payload, 12000, {
+        checkMissRateLimit: () =>
+          rateLimiter.checkMiss('sub', extractRateLimitClientIp(req), req.params.token)
+      });
+      metrics.recordPlaybackEvent(req, 'subFetch', { lang: payload.l });
       const sanity = inspectSubtitleSanity(srt, {
         expectedLang: payload.l,
         isMovie: Boolean(payload.id && payload.se === undefined && payload.ep === undefined)
@@ -976,6 +998,10 @@ export function createApp(options?: {
       }
       sendSubtitleResponse(req, res, outputSrt, 'public, max-age=86400, s-maxage=604800, immutable');
     } catch (err) {
+      if (err instanceof SubtitleRateLimitError) {
+        sendRateLimited(res, err);
+        return;
+      }
       const rawMsg = err instanceof Error ? err.message : 'Subtitle fetch failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
       const status = resolveSubtitleErrorStatus(err);
@@ -1008,7 +1034,7 @@ export function createApp(options?: {
     }
 
     const serverAi = getServerAiConfig();
-    const { cached, jobKey, getOrStartJob } = prepareTranslationJob(payload, 'user');
+    const { cached, jobKey, inFlight, getOrStartJob } = prepareTranslationJob(payload, 'user');
     logCtx.translation = {
       fromLang: payload.fromLang ?? null,
       toLang: payload.toLang,
@@ -1019,16 +1045,39 @@ export function createApp(options?: {
       upstreamHost: extractUpstreamHost(payload.src.u),
       validToken: true
     };
+    if (cached) {
+      metrics.recordPlaybackEvent(req, 'translate', {
+        cacheHit: true,
+        lang: payload.toLang,
+        origin: 'user'
+      });
+      metrics.recordTranslation('cacheHit', 1, false, 'user');
+      sendSubtitleResponse(
+        req,
+        res,
+        cached,
+        'public, max-age=86400, s-maxage=604800, immutable'
+      );
+      return;
+    }
+
+    if (!inFlight) {
+      const missLimitBlock = rateLimiter.checkMiss(
+        'translate',
+        extractRateLimitClientIp(req),
+        req.params.token
+      );
+      if (missLimitBlock) {
+        sendRateLimited(res, missLimitBlock);
+        return;
+      }
+    }
+
     metrics.recordPlaybackEvent(req, 'translate', {
-      cacheHit: Boolean(cached),
+      cacheHit: false,
       lang: payload.toLang,
       origin: 'user'
     });
-    if (cached) {
-      metrics.recordTranslation('cacheHit', 1, false, 'user');
-      sendSubtitleResponse(req, res, cached, 'public, max-age=86400');
-      return;
-    }
 
     try {
       const translatedSrt = await getOrStartJob();
@@ -1047,7 +1096,14 @@ export function createApp(options?: {
       logEvent(
         `[TRANSLATE-OK] provider=${serverAi.aiProvider} ${payload.fromLang}->${payload.toLang} u=${sanitizeUpstreamUrlForLog(payload.src.u)} bytes=${Buffer.byteLength(translatedSrt, 'utf8')}`
       );
-      sendSubtitleResponse(req, res, translatedSrt, 'public, max-age=86400');
+      sendSubtitleResponse(
+        req,
+        res,
+        translatedSrt,
+        !translatedSrt.trim() || (trQa && !trQa.ok)
+          ? 'no-store'
+          : 'public, max-age=86400, s-maxage=604800, immutable'
+      );
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Subtitle translation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);
@@ -1088,7 +1144,7 @@ export function createApp(options?: {
     }
 
     const serverAi = getServerAiConfig();
-    const { cached, getOrStartJob } = prepareDualJob(payload, 'user');
+    const { cached, inFlight, getOrStartJob } = prepareDualJob(payload, 'user');
     logCtx.dual = {
       primaryLang: payload.primaryLang,
       secondaryLang: payload.secondaryLang,
@@ -1101,16 +1157,39 @@ export function createApp(options?: {
       upstreamHost: extractUpstreamHost(payload.primary?.u || payload.secondary?.u),
       validToken: true
     };
+    if (cached) {
+      metrics.recordPlaybackEvent(req, 'dual', {
+        cacheHit: true,
+        lang: `${payload.primaryLang}+${payload.secondaryLang}`,
+        origin: 'user'
+      });
+      metrics.recordTranslation('dualCacheHit', 1, false, 'user');
+      sendSubtitleResponse(
+        req,
+        res,
+        cached,
+        'public, max-age=86400, s-maxage=604800, immutable'
+      );
+      return;
+    }
+
+    if (!inFlight) {
+      const dualMissBlock = rateLimiter.checkMiss(
+        'dual',
+        extractRateLimitClientIp(req),
+        req.params.token
+      );
+      if (dualMissBlock) {
+        sendRateLimited(res, dualMissBlock);
+        return;
+      }
+    }
+
     metrics.recordPlaybackEvent(req, 'dual', {
-      cacheHit: Boolean(cached),
+      cacheHit: false,
       lang: `${payload.primaryLang}+${payload.secondaryLang}`,
       origin: 'user'
     });
-    if (cached) {
-      metrics.recordTranslation('dualCacheHit', 1, false, 'user');
-      sendSubtitleResponse(req, res, cached, 'public, max-age=86400');
-      return;
-    }
 
     try {
       const merged = await getOrStartJob();
@@ -1118,7 +1197,12 @@ export function createApp(options?: {
       logEvent(
         `[DUAL-OK] ${payload.primaryLang}+${payload.secondaryLang} bytes=${Buffer.byteLength(merged, 'utf8')}`
       );
-      sendSubtitleResponse(req, res, merged, 'public, max-age=86400');
+      sendSubtitleResponse(
+        req,
+        res,
+        merged,
+        !merged.trim() ? 'no-store' : 'public, max-age=86400, s-maxage=604800, immutable'
+      );
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Dual subtitle generation failed';
       const msg = sanitizeErrorMessageForLog(rawMsg);

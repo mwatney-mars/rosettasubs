@@ -1,7 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi, afterEach } from 'vitest';
 import request from 'supertest';
 import { RateLimiter } from '../src/rateLimit';
 import { createApp } from '../src/app';
+import { encodeProxyToken, encodeTranslateToken } from '../src/config';
+import { subtitleContentCache } from '../src/cache';
+import { canonicalSubtitleCacheUrl } from '../src/providers/fetcher';
+
+function buildSrt(lines: string[]): string {
+  return lines
+    .map((text, idx) => {
+      const s = 1 + idx * 2;
+      return `${idx + 1}\n00:00:${String(s).padStart(2, '0')},000 --> 00:00:${String(s + 1).padStart(2, '0')},000\n${text}`;
+    })
+    .join('\n\n');
+}
 
 describe('RateLimiter', () => {
   it('enforces per-IP fixed-window limits independently per scope and resets after windowMs', () => {
@@ -153,7 +165,127 @@ describe('RateLimiter', () => {
     expect(manifestRes.status).toBe(200);
   });
 
-  it('enforces translate/dual per-IP limits and blocks repeated same-(IP, token) loops', async () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    subtitleContentCache.clear();
+  });
+
+  it('checks both buckets without mutating either when blocked, and normalizes .vtt suffix', () => {
+    let ts = 1_700_000_000_000;
+    const limiter = new RateLimiter({
+      enabled: true,
+      subMissMax: 3,
+      sameTokenMax: 2,
+      sameTokenWindowMs: 5 * 60_000,
+      windowMs: 60_000,
+      now: () => ts
+    });
+
+    const ip = '198.51.100.12';
+    // 2 allowed misses on tok-1 (.srt and .vtt share the same key) consume 2 of 3 IP miss slots
+    expect(limiter.checkMiss('sub', ip, 'tok-1.srt')).toBeNull();
+    expect(limiter.checkMiss('sub', ip, 'tok-1.vtt')).toBeNull();
+    // Next 5 repeat-blocked attempts on tok-1 MUST NOT consume the 3rd IP miss slot
+    for (let i = 0; i < 5; i++) {
+      expect(limiter.checkMiss('sub', ip, 'tok-1.srt')?.code).toBe('repeat_rate_limited');
+    }
+    // A different token behind the same CGNAT IP still gets the remaining 1 miss slot
+    expect(limiter.checkMiss('sub', ip, 'tok-2.srt')).toBeNull();
+    // Now the 3rd IP miss slot is exhausted; repeated blocks on tok-3 MUST NOT poison tokenBuckets
+    for (let i = 0; i < 4; i++) {
+      expect(limiter.checkMiss('sub', ip, 'tok-3.srt')?.code).toBe('rate_limited');
+    }
+    // After the 1-min IP miss window resets, tok-3 still has its full sameTokenMax=2 budget
+    ts += 60_000;
+    expect(limiter.checkMiss('sub', ip, 'tok-3.srt')).toBeNull();
+    expect(limiter.checkMiss('sub', ip, 'tok-3.srt')).toBeNull();
+    expect(limiter.checkMiss('sub', ip, 'tok-3.srt')?.code).toBe('repeat_rate_limited');
+  });
+
+  it('bypasses repeat_rate_limited on cached /sub/ hits, enforces it on misses, and avoids caching QA-failed /translate/', async () => {
+    subtitleContentCache.clear();
+    const goodSrt = buildSrt(
+      Array.from({ length: 12 }, (_, i) => `This is valid English subtitle line ${i}`)
+    );
+    const cachedUrl = 'https://example.com/cached-hit.srt';
+    const missUrl = 'https://example.com/uncached-miss.srt';
+    const badTrUrl = 'https://example.com/bad-tr.srt';
+    subtitleContentCache.set(`sub:${canonicalSubtitleCacheUrl(cachedUrl)}::`, goodSrt);
+    subtitleContentCache.set(`sub:${canonicalSubtitleCacheUrl(badTrUrl)}::`, goodSrt);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('translate_a/t')) {
+        // Return identical English lines so QA flags mostly_untranslated
+        const body = Array.from({ length: 12 }, (_, i) => `This is valid English subtitle line ${i}`);
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        });
+      }
+      if (url.includes('uncached-miss.srt')) {
+        // English content served for expectedLang='ara' fails wrong_script and stays uncached.
+        return new Response(goodSrt, { status: 200 });
+      }
+      return new Response('upstream error', { status: 502 });
+    });
+
+    const app = createApp({
+      enablePrewarm: false,
+      rateLimit: {
+        enabled: true,
+        manifestMax: 50,
+        subtitlesMax: 50,
+        subMax: 20,
+        translateMax: 20,
+        dualMax: 20,
+        subMissMax: 10,
+        translateMissMax: 10,
+        dualMissMax: 10,
+        sameTokenMax: 2,
+        sameTokenWindowMs: 5 * 60_000,
+        windowMs: 60_000
+      }
+    });
+
+    const ip = '198.51.100.88';
+    const cachedSubTok = encodeProxyToken({ u: cachedUrl, l: 'eng' });
+    // Cached /sub/ hit bypasses sameTokenMax=2
+    for (let i = 0; i < 4; i++) {
+      const res = await request(app).get(`/sub/${cachedSubTok}.srt`).set('cf-connecting-ip', ip);
+      expect(res.status).toBe(200);
+      expect(res.headers['cache-control']).toBe('public, max-age=86400, s-maxage=604800, immutable');
+    }
+
+    // Uncached /sub/ miss (wrong_script stays uncached) IS blocked after sameTokenMax=2
+    const missSubTok = encodeProxyToken({ u: missUrl, l: 'ara' });
+    expect((await request(app).get(`/sub/${missSubTok}.srt`).set('cf-connecting-ip', ip)).status).toBe(200);
+    expect((await request(app).get(`/sub/${missSubTok}.srt`).set('cf-connecting-ip', ip)).status).toBe(200);
+    const missBlocked = await request(app).get(`/sub/${missSubTok}.srt`).set('cf-connecting-ip', ip);
+    expect(missBlocked.status).toBe(429);
+    expect(missBlocked.headers['cache-control']).toBe('no-store');
+    expect(missBlocked.body.error).toBe('Too many repeated requests');
+
+    // QA-failed /translate/ responds with Cache-Control: no-store (even with ?via=render)
+    const badTrTok = encodeTranslateToken({ src: { u: badTrUrl, l: 'eng' }, fromLang: 'eng', toLang: 'spa' });
+    const badTrRes = await request(app).get(`/translate/${badTrTok}.srt?via=render`).set('cf-connecting-ip', ip);
+    expect(badTrRes.status).toBe(200);
+    expect(badTrRes.headers['cache-control']).toBe('no-store');
+    expect(fetchSpy).toHaveBeenCalled();
+
+    // Cached /translate/ hit returns s-maxage + immutable and bypasses sameTokenMax=2
+    const okTrUrl = 'https://example.com/ok-tr.srt';
+    const trCacheKey = `tr:shared:eng:spa:${canonicalSubtitleCacheUrl(okTrUrl)}::`;
+    subtitleContentCache.set(trCacheKey, goodSrt);
+    const okTrTok = encodeTranslateToken({ src: { u: okTrUrl, l: 'eng' }, fromLang: 'eng', toLang: 'spa' });
+    for (let i = 0; i < 4; i++) {
+      const okTrRes = await request(app).get(`/translate/${okTrTok}.srt`).set('cf-connecting-ip', ip);
+      expect(okTrRes.status).toBe(200);
+      expect(okTrRes.headers['cache-control']).toBe('public, max-age=86400, s-maxage=604800, immutable');
+    }
+  });
+
+  it('enforces translate/dual outer per-IP flood ceilings', async () => {
     const app = createApp({
       enablePrewarm: false,
       rateLimit: {
@@ -169,27 +301,16 @@ describe('RateLimiter', () => {
       }
     });
 
-    const ip = '198.51.100.88';
-    // translate per-IP cap
+    const ip = '198.51.100.89';
     expect((await request(app).get('/translate/tok-a.srt').set('cf-connecting-ip', ip)).status).toBe(400);
     expect((await request(app).get('/translate/tok-b.srt').set('cf-connecting-ip', ip)).status).toBe(400);
     const trBlocked = await request(app).get('/translate/tok-c.srt').set('cf-connecting-ip', ip);
     expect(trBlocked.status).toBe(429);
     expect(trBlocked.body.scope).toBe('translate');
 
-    // dual per-IP cap
     expect((await request(app).get('/dual/d1.srt').set('cf-connecting-ip', ip)).status).toBe(400);
     const dualBlocked = await request(app).get('/dual/d2.srt').set('cf-connecting-ip', ip);
     expect(dualBlocked.status).toBe(429);
     expect(dualBlocked.body.scope).toBe('dual');
-
-    // same-(IP, token) repeat cap on /sub/ while different token still passes
-    expect((await request(app).get('/sub/same-tok.srt').set('cf-connecting-ip', ip)).status).toBe(400);
-    expect((await request(app).get('/sub/same-tok.srt').set('cf-connecting-ip', ip)).status).toBe(400);
-    const repBlocked = await request(app).get('/sub/same-tok.srt').set('cf-connecting-ip', ip);
-    expect(repBlocked.status).toBe(429);
-    expect(repBlocked.headers['cache-control']).toBe('no-store');
-    expect(repBlocked.body.error).toBe('Too many repeated requests');
-    expect((await request(app).get('/sub/other-tok.srt').set('cf-connecting-ip', ip)).status).toBe(400);
   });
 });
