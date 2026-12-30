@@ -74,6 +74,51 @@ describe('subtitleQa', () => {
     expect(okQa.issues).toEqual([]);
   });
 
+  it('deduplicates repeated source lines when measuring unchangedRatio so karaoke layers do not false-fail', () => {
+    const dialogueSrc = Array.from({ length: 10 }, (_, i) => `English dialogue line ${i}`);
+    const dialogueTr = Array.from({ length: 10 }, (_, i) => `Fala em português ${i}`);
+    const romaji = ['tabidatsu yume wo', 'saisho no peeji'];
+    const karaokeLayer = Array.from({ length: 20 }, () => 'BA');
+
+    const src = buildSrt([...dialogueSrc, ...romaji, ...karaokeLayer]);
+    const tr = buildSrt([...dialogueTr, ...romaji, ...karaokeLayer]);
+    const karaokeQa = inspectTranslationQuality(src, tr, 'eng', 'pob');
+    expect(karaokeQa.ok).toBe(true);
+    expect(karaokeQa.issues).toEqual([]);
+    expect(karaokeQa.unchangedRatio).toBeCloseTo(3 / 13, 3);
+
+    // Distinct untranslated lines (e.g. mixed-encoding/mojibake tail) still fail.
+    const mojibake = Array.from({ length: 8 }, (_, i) => `ÃÓÑÚö ÅáÇ ÓæÝ ${i}`);
+    const corruptSrc = buildSrt([...dialogueSrc, ...mojibake]);
+    const corruptTr = buildSrt([...dialogueTr, ...mojibake]);
+    const corruptQa = inspectTranslationQuality(corruptSrc, corruptTr, 'eng', 'pob');
+    expect(corruptQa.ok).toBe(false);
+    expect(corruptQa.issues).toContain('mostly_untranslated');
+    expect(corruptQa.unchangedRatio).toBeCloseTo(8 / 18, 3);
+
+    // Partial failure leaving one occurrence of a repeated line unchanged still counts as unchanged.
+    const partialSrc = buildSrt([
+      ...dialogueSrc,
+      'English dialogue line 0',
+      'untranslated a',
+      'untranslated b',
+      'untranslated c',
+      'untranslated d'
+    ]);
+    const partialTr = buildSrt([
+      ...dialogueTr,
+      'English dialogue line 0',
+      'untranslated a',
+      'untranslated b',
+      'untranslated c',
+      'untranslated d'
+    ]);
+    const partialQa = inspectTranslationQuality(partialSrc, partialTr, 'eng', 'pob');
+    expect(partialQa.ok).toBe(false);
+    expect(partialQa.issues).toContain('mostly_untranslated');
+    expect(partialQa.unchangedRatio).toBeCloseTo(5 / 14, 3);
+  });
+
   describe('checkFpsDriftAgainstReference', () => {
     beforeEach(() => {
       clearTitleTimingRefs();

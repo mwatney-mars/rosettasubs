@@ -294,8 +294,7 @@ export function inspectTranslationQuality(
     issues.push('cue_count_mismatch');
   }
 
-  let alphaCompared = 0;
-  let unchanged = 0;
+  const unchangedBySrcText = new Map<string, boolean>();
   const compareLen = Math.min(sourceCues.length, translatedCues.length);
   const normFrom = fromLang.trim().toLowerCase();
   const normTo = toLang.trim().toLowerCase();
@@ -305,9 +304,18 @@ export function inspectTranslationQuality(
       const srcPlain = stripMarkup(sourceCues[i].text).toLowerCase();
       if (!ANY_LETTER_RE.test(srcPlain)) continue;
       const trPlain = stripMarkup(translatedCues[i].text).toLowerCase();
-      alphaCompared++;
-      if (srcPlain === trPlain) unchanged++;
+      const isUnchanged = srcPlain === trPlain;
+      const prev = unchangedBySrcText.get(srcPlain);
+      if (prev === undefined || (!prev && isUnchanged)) {
+        unchangedBySrcText.set(srcPlain, isUnchanged);
+      }
     }
+  }
+
+  const alphaCompared = unchangedBySrcText.size;
+  let unchanged = 0;
+  for (const isUnchanged of unchangedBySrcText.values()) {
+    if (isUnchanged) unchanged++;
   }
 
   const unchangedRatio =
