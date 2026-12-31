@@ -907,13 +907,198 @@
       ]
     },
     {
+      "id": 206,
+      "type": "timeseries",
+      "title": "Requests by Provider + Local Cache (/min)",
+      "description": "Upstream provider requests/min (wyzie, osv3, opensubtitles, subdl) alongside local cache hits and SQLite archive fast-paths/serves. Note: cache (search) counts all search-cache lookups and may overlap with archive hits.",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqpm",
+          "decimals": 1,
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "local archive (search fast-path)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "local archive (blob serve)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#56A64B"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "local cache (search)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "local cache (subtitles)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "wyzie"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "osv3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#7EB26D"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(rosettasubs_provider_requests_total[5m]) * 60",
+          "legendFormat": "{{provider}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "rate(rosettasubs_cache_hits_total{cache=\"search\"}[5m]) * 60",
+          "legendFormat": "local cache (search)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "rate(rosettasubs_cache_hits_total{cache=\"subtitles\"}[5m]) * 60",
+          "legendFormat": "local cache (subtitles)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "rate(rosettasubs_subtitle_archive_search_hits_total[5m]) * 60",
+          "legendFormat": "local archive (search fast-path)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "E",
+          "expr": "rate(rosettasubs_subtitle_archive_serves_total[5m]) * 60",
+          "legendFormat": "local archive (blob serve)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ]
+        }
+      }
+    },
+    {
       "id": 107,
       "type": "row",
       "title": "AI, Translations & Wyzie Quota",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 30,
         "w": 24,
         "h": 1
       },
@@ -925,7 +1110,7 @@
       "title": "Translations / min",
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 31,
         "w": 8,
         "h": 7
       },
@@ -973,7 +1158,7 @@
       "title": "User vs Prewarm (/min)",
       "gridPos": {
         "x": 8,
-        "y": 23,
+        "y": 31,
         "w": 8,
         "h": 7
       },
@@ -1024,7 +1209,7 @@
       "title": "AI Calls & Errors (/min)",
       "gridPos": {
         "x": 16,
-        "y": 23,
+        "y": 31,
         "w": 8,
         "h": 7
       },
@@ -1084,7 +1269,7 @@
       "title": "AI Tokens",
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 38,
         "w": 8,
         "h": 4
       },
@@ -1140,7 +1325,7 @@
       "title": "Wyzie Remaining",
       "gridPos": {
         "x": 8,
-        "y": 30,
+        "y": 38,
         "w": 4,
         "h": 4
       },
@@ -1209,7 +1394,7 @@
       "title": "Wyzie Key #1",
       "gridPos": {
         "x": 12,
-        "y": 30,
+        "y": 38,
         "w": 4,
         "h": 4
       },
@@ -1275,7 +1460,7 @@
       "title": "Wyzie Key #2",
       "gridPos": {
         "x": 16,
-        "y": 30,
+        "y": 38,
         "w": 4,
         "h": 4
       },
@@ -1345,7 +1530,7 @@
       "title": "Wyzie Burn",
       "gridPos": {
         "x": 20,
-        "y": 30,
+        "y": 38,
         "w": 4,
         "h": 4
       },
@@ -1458,7 +1643,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 34,
+        "y": 42,
         "w": 24,
         "h": 1
       },
@@ -1470,7 +1655,7 @@
       "title": "Disk Breakdown",
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 43,
         "w": 10,
         "h": 4
       },
@@ -1618,7 +1803,7 @@
       "title": "RAM Cache & Heap",
       "gridPos": {
         "x": 10,
-        "y": 35,
+        "y": 43,
         "w": 7,
         "h": 4
       },
@@ -1760,7 +1945,7 @@
       "title": "Cache Lookups",
       "gridPos": {
         "x": 17,
-        "y": 35,
+        "y": 43,
         "w": 7,
         "h": 4
       },
@@ -1879,7 +2064,7 @@
       "title": "Cache Disk Total",
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 47,
         "w": 12,
         "h": 4
       },
@@ -1963,7 +2148,7 @@
       "title": "Uptime & Memory",
       "gridPos": {
         "x": 12,
-        "y": 39,
+        "y": 47,
         "w": 12,
         "h": 4
       },
@@ -2079,7 +2264,7 @@
       "title": "Cache Hit % Over Time",
       "gridPos": {
         "x": 0,
-        "y": 43,
+        "y": 51,
         "w": 8,
         "h": 7
       },
@@ -2169,7 +2354,7 @@
       "title": "Disk Size Over Time",
       "gridPos": {
         "x": 8,
-        "y": 43,
+        "y": 51,
         "w": 8,
         "h": 7
       },
@@ -2271,7 +2456,7 @@
       "title": "Hits vs Misses (/min)",
       "gridPos": {
         "x": 16,
-        "y": 43,
+        "y": 51,
         "w": 8,
         "h": 7
       },
@@ -2416,7 +2601,7 @@
       "title": "Cache Files & RAM Entries",
       "gridPos": {
         "x": 0,
-        "y": 50,
+        "y": 58,
         "w": 24,
         "h": 6
       },
@@ -2571,7 +2756,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 56,
+        "y": 64,
         "w": 24,
         "h": 1
       },
@@ -2584,7 +2769,7 @@
       "description": "Unique sha256 blobs on HDD vs indexed metadata rows in SQLite (SSD).",
       "gridPos": {
         "x": 0,
-        "y": 57,
+        "y": 65,
         "w": 8,
         "h": 5
       },
@@ -2676,7 +2861,7 @@
       "description": "Total compressed bytes across deduplicated .srt.gz blobs and HDD usage % (guard pauses writes at 80%).",
       "gridPos": {
         "x": 8,
-        "y": 57,
+        "y": 65,
         "w": 8,
         "h": 5
       },
@@ -2777,7 +2962,7 @@
       "description": "Searches satisfied locally without calling providers, direct archive:// serves, and writes skipped by the 80% disk guard.",
       "gridPos": {
         "x": 16,
-        "y": 57,
+        "y": 65,
         "w": 8,
         "h": 5
       },
@@ -2875,7 +3060,7 @@
       "title": "Archive Growth (Blobs & Entries)",
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 70,
         "w": 12,
         "h": 7
       },
@@ -2936,7 +3121,7 @@
       "title": "Local Archive Activity (/min)",
       "gridPos": {
         "x": 12,
-        "y": 62,
+        "y": 70,
         "w": 12,
         "h": 7
       },
