@@ -909,12 +909,12 @@
     {
       "id": 206,
       "type": "timeseries",
-      "title": "Requests by Provider + Local Cache (/min)",
-      "description": "Upstream provider requests/min (wyzie, osv3, opensubtitles, subdl) alongside local cache hits and SQLite archive fast-paths/serves. Note: cache (search) counts all search-cache lookups and may overlap with archive hits.",
+      "title": "Searches by Provider + Local Cache (/min)",
+      "description": "Search requests/min to upstream providers (wyzie, osv3, opensubtitles, subdl) plus local search-cache hits and SQLite archive search fast-paths.",
       "gridPos": {
         "x": 0,
         "y": 22,
-        "w": 24,
+        "w": 12,
         "h": 8
       },
       "datasource": {
@@ -939,7 +939,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "local archive (search fast-path)"
+              "options": "local archive (search)"
             },
             "properties": [
               {
@@ -947,21 +947,6 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#73BF69"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "local archive (blob serve)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#56A64B"
                 }
               }
             ]
@@ -977,21 +962,6 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#5794F2"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "local cache (subtitles)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#B877D9"
                 }
               }
             ]
@@ -1049,8 +1019,145 @@
         },
         {
           "refId": "C",
-          "expr": "rate(rosettasubs_cache_hits_total{cache=\"subtitles\"}[5m]) * 60",
-          "legendFormat": "local cache (subtitles)",
+          "expr": "rate(rosettasubs_subtitle_archive_search_hits_total[5m]) * 60",
+          "legendFormat": "local archive (search)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ]
+        }
+      }
+    },
+    {
+      "id": 207,
+      "type": "timeseries",
+      "title": "Subtitle Downloads & Local Cache (/min)",
+      "description": "Subtitle downloads (/sub/, /translate/, /dual/) plus local subtitle-cache hits and SQLite archive direct serves. Per-provider upstream download breakdown is not yet exported to Prometheus.",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqpm",
+          "decimals": 1,
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "local archive (blob serve)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#56A64B"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "local cache (subtitles)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "subProxy (/sub/)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "translate (/translate/)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(rosettasubs_route_requests_total{route=\"subProxy\"}[5m]) * 60",
+          "legendFormat": "subProxy (/sub/)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "rate(rosettasubs_route_requests_total{route=\"translate\"}[5m]) * 60",
+          "legendFormat": "translate (/translate/)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "rate(rosettasubs_route_requests_total{route=\"dual\"}[5m]) * 60",
+          "legendFormat": "dual (/dual/)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1058,8 +1165,8 @@
         },
         {
           "refId": "D",
-          "expr": "rate(rosettasubs_subtitle_archive_search_hits_total[5m]) * 60",
-          "legendFormat": "local archive (search fast-path)",
+          "expr": "rate(rosettasubs_cache_hits_total{cache=\"subtitles\"}[5m]) * 60",
+          "legendFormat": "local cache (subtitles)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
