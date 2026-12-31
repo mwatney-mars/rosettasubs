@@ -510,6 +510,7 @@ export async function fetchAndNormalizeSubtitle(
     const archivedSrt = subtitleArchive.readBlob(sha256);
     if (archivedSrt) {
       metrics.recordLocalArchiveServe();
+      metrics.recordSubtitleDownload('archive');
       return archivedSrt;
     }
     if (!payload.fb && (!payload.fbs || payload.fbs.length === 0)) {
@@ -519,7 +520,10 @@ export async function fetchAndNormalizeSubtitle(
   const cached = subtitleContentCache.get(cacheKey);
   if (cached) {
     const cachedQa = inspectSubtitleSanity(cached, { expectedLang: payload.l, isMovie });
-    if (cachedQa.ok) return cached;
+    if (cachedQa.ok) {
+      metrics.recordSubtitleDownload('cache');
+      return cached;
+    }
   }
 
   if (deadUrlCache.get(cacheKey)) {
@@ -557,6 +561,8 @@ export async function fetchAndNormalizeSubtitle(
         if (firstBadMeta) {
           metrics.recordQaRescue(firstBadMeta.provider, firstBadMeta.issues);
         }
+        const sourceProvider = classifySubtitleProvider(candidateUrl);
+        metrics.recordSubtitleDownload(sourceProvider);
         subtitleContentCache.set(cacheKey, srt);
         if (payload.id && payload.l) {
           subtitleArchive.recordSubtitle({
@@ -564,7 +570,7 @@ export async function fetchAndNormalizeSubtitle(
             season: payload.se,
             episode: payload.ep,
             lang: payload.l,
-            provider: classifySubtitleProvider(candidateUrl),
+            provider: sourceProvider,
             canonicalUrl: canonicalSubtitleCacheUrl(candidateUrl),
             releaseName:
               canonicalSubtitleCacheUrl(candidateUrl) === canonicalSubtitleCacheUrl(payload.u)
@@ -851,6 +857,7 @@ export async function fetchAndNormalizeSubtitle(
             1
           );
           if (options?.allowAnyLangRescue || cand.lang === targetLang) {
+            metrics.recordSubtitleDownload(classifySubtitleProvider(cand.u));
             subtitleContentCache.set(cacheKey, rawSrt);
             return rawSrt;
           }
@@ -866,6 +873,7 @@ export async function fetchAndNormalizeSubtitle(
               if (firstBadMeta) {
                 metrics.recordQaRescue(firstBadMeta.provider, firstBadMeta.issues);
               }
+              metrics.recordSubtitleDownload(classifySubtitleProvider(cand.u));
               subtitleContentCache.set(cacheKey, translated);
               return translated;
             }

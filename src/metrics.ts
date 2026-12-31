@@ -297,6 +297,11 @@ export interface DeadUrl502SkipStats {
   byProvider: Record<string, number>;
 }
 
+export interface SubtitleDownloadSourceStats {
+  total: number;
+  bySource: Record<string, number>;
+}
+
 const MAX_QA_BY_LANG = 40;
 
 export interface AdCleanStats {
@@ -333,6 +338,7 @@ interface PersistedMetrics {
   qualityQa?: Record<QualityQaKind, QualityQaBucket>;
   qaRescues?: QaRescueStats;
   deadUrl502Skips?: DeadUrl502SkipStats;
+  subtitleDownloads?: SubtitleDownloadSourceStats;
   archiveHits?: { searchHits: number; serves: number };
   adClean?: AdCleanStats;
   topMedia: Array<[string, { imdbId: string; type: string; count: number; lastSeen: number }]>;
@@ -642,6 +648,7 @@ export class MetricsCollector {
   };
   private qaRescues: QaRescueStats = { total: 0, byProvider: {}, byIssue: {} };
   private deadUrl502Skips: DeadUrl502SkipStats = { total: 0, byProvider: {} };
+  private subtitleDownloads: SubtitleDownloadSourceStats = { total: 0, bySource: {} };
   private adClean: AdCleanStats = {
     checked: 0,
     cleanedFiles: 0,
@@ -867,6 +874,15 @@ export class MetricsCollector {
               : {}
         };
       }
+      if (data.subtitleDownloads && typeof data.subtitleDownloads === 'object') {
+        this.subtitleDownloads = {
+          total: data.subtitleDownloads.total || 0,
+          bySource:
+            data.subtitleDownloads.bySource && typeof data.subtitleDownloads.bySource === 'object'
+              ? { ...data.subtitleDownloads.bySource }
+              : {}
+        };
+      }
       if (data.archiveHits && typeof data.archiveHits === 'object') {
         const searchHits = Number(data.archiveHits.searchHits);
         const serves = Number(data.archiveHits.serves);
@@ -996,6 +1012,7 @@ export class MetricsCollector {
         qualityQa: this.qualityQa,
         qaRescues: this.qaRescues,
         deadUrl502Skips: this.deadUrl502Skips,
+        subtitleDownloads: this.subtitleDownloads,
         archiveHits: this.archiveHits,
         adClean: this.adClean,
         topMedia: sortedMedia,
@@ -1343,6 +1360,13 @@ export class MetricsCollector {
     this.deadUrl502Skips.total++;
     const prov = provider || 'other';
     this.deadUrl502Skips.byProvider[prov] = (this.deadUrl502Skips.byProvider[prov] || 0) + 1;
+    this.dirty = true;
+  }
+
+  public recordSubtitleDownload(source: string): void {
+    this.subtitleDownloads.total++;
+    const src = source || 'other';
+    this.subtitleDownloads.bySource[src] = (this.subtitleDownloads.bySource[src] || 0) + 1;
     this.dirty = true;
   }
 
@@ -2115,6 +2139,13 @@ export class MetricsCollector {
       );
     }
     lines.push(
+      '# HELP rosettasubs_subtitle_downloads_total Subtitle downloads served by source (provider, cache, or archive).',
+      '# TYPE rosettasubs_subtitle_downloads_total counter'
+    );
+    for (const [src, count] of Object.entries(this.subtitleDownloads.bySource)) {
+      lines.push(`rosettasubs_subtitle_downloads_total{source="${esc(src)}"} ${count}`);
+    }
+    lines.push(
       '# HELP rosettasubs_ad_clean_checked_total Subtitles processed by ad/credit cleaner.',
       '# TYPE rosettasubs_ad_clean_checked_total counter',
       `rosettasubs_ad_clean_checked_total ${this.adClean.checked}`,
@@ -2326,6 +2357,7 @@ export class MetricsCollector {
       qualityQa: this.qualityQa,
       qaRescues: this.qaRescues,
       deadUrl502Skips: this.deadUrl502Skips,
+      subtitleDownloads: this.subtitleDownloads,
       adClean: this.adClean,
       archive: { ...subtitleArchive.stats(), ...this.archiveHits },
       starClicks: {

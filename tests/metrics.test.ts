@@ -725,4 +725,26 @@ describe('MetricsCollector persistence and eviction', () => {
     expect(prom).toContain('rosettasubs_install_clicks_total{method="stremio"} 2');
     expect(prom).toContain('rosettasubs_install_clicks_total{method="web"} 1');
   });
+
+  it('tracks and persists subtitleDownloads by source and exposes Prometheus series', () => {
+    const { file } = makeTempMetricsPath();
+    const collector = new MetricsCollector({ persistPath: file, persistInTest: true });
+    collector.recordSubtitleDownload('osv3');
+    collector.recordSubtitleDownload('osv3');
+    collector.recordSubtitleDownload('wyzie');
+    collector.recordSubtitleDownload('cache');
+    collector.recordSubtitleDownload('archive');
+
+    collector.flushToDisk();
+    const reloaded = new MetricsCollector({ persistPath: file, persistInTest: true });
+    expect(reloaded.snapshot().subtitleDownloads).toEqual({
+      total: 5,
+      bySource: { osv3: 2, wyzie: 1, cache: 1, archive: 1 }
+    });
+    const prom = reloaded.prometheusLatencyMetrics();
+    expect(prom).toContain('rosettasubs_subtitle_downloads_total{source="osv3"} 2');
+    expect(prom).toContain('rosettasubs_subtitle_downloads_total{source="wyzie"} 1');
+    expect(prom).toContain('rosettasubs_subtitle_downloads_total{source="cache"} 1');
+    expect(prom).toContain('rosettasubs_subtitle_downloads_total{source="archive"} 1');
+  });
 });

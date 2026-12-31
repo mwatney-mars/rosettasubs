@@ -1042,8 +1042,8 @@
     {
       "id": 207,
       "type": "timeseries",
-      "title": "Subtitle Downloads (Total vs Local Cache, /min)",
-      "description": "Total /sub/ proxy downloads (includes cache hits, HDD archive, and upstream fetches), AI translations, dual subtitles, RAM cache hits, and HDD archive direct serves. Per-provider upstream download counts are not yet tracked in Prometheus.",
+      "title": "Downloads by Provider & Cache (/min)",
+      "description": "Mutually-exclusive subtitle downloads/min by actual source: upstream provider (wyzie, osv3, subdl, opensubtitles), RAM cache, or local HDD archive.",
       "gridPos": {
         "x": 12,
         "y": 22,
@@ -1072,7 +1072,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Total /sub/ downloads"
+              "options": "wyzie"
             },
             "properties": [
               {
@@ -1087,14 +1087,14 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "From RAM cache"
+              "options": "osv3"
             },
             "properties": [
               {
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#B877D9"
+                  "fixedColor": "#7EB26D"
                 }
               }
             ]
@@ -1102,22 +1102,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "From HDD archive"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#56A64B"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Translations (/translate/)"
+              "options": "subdl"
             },
             "properties": [
               {
@@ -1132,7 +1117,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Dual (/dual/)"
+              "options": "opensubtitles"
             },
             "properties": [
               {
@@ -1143,50 +1128,59 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cache"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "archive"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#56A64B"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "other"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F2495C"
+                }
+              }
+            ]
           }
         ]
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(rosettasubs_route_requests_total{route=\"subProxy\"}[5m]) * 60",
-          "legendFormat": "Total /sub/ downloads",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "rate(rosettasubs_cache_hits_total{cache=\"subtitles\"}[5m]) * 60",
-          "legendFormat": "From RAM cache",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "C",
-          "expr": "rate(rosettasubs_subtitle_archive_serves_total[5m]) * 60",
-          "legendFormat": "From HDD archive",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "D",
-          "expr": "rate(rosettasubs_route_requests_total{route=\"translate\"}[5m]) * 60",
-          "legendFormat": "Translations (/translate/)",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "E",
-          "expr": "rate(rosettasubs_route_requests_total{route=\"dual\"}[5m]) * 60",
-          "legendFormat": "Dual (/dual/)",
+          "expr": "rate(rosettasubs_subtitle_downloads_total[5m]) * 60",
+          "legendFormat": "{{source}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
