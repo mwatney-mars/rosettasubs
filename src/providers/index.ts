@@ -318,8 +318,10 @@ export async function fetchRawSubtitles(
   const tasks: Promise<RawSubtitleResult[]>[] = [];
 
   if (config.providers.includes('wyzie')) {
+    const localArchiveLangs = new Set(localArchive.results.map((r) => r.lang));
     tasks.push(
       searchWyzie(query, undefined, {
+        coveredLangs: localArchiveLangs,
         onLateResults: (lateMerged) => {
           if (settledLists === null) {
             pendingLateWyzie = lateMerged;

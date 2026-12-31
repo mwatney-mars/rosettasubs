@@ -111,7 +111,6 @@ const OSV3_SEARCH_TIMEOUT_MS = 1200;
 const OSV3_HASH_DELTA_TIMEOUT_MS = 600;
 const OSV3_RATE_LIMIT_DEFAULT_MS = 60 * 1000;
 const OSV3_RATE_LIMIT_MAX_MS = 10 * 60 * 1000;
-const WYZIE_SOFT_RACE_GRACE_MS = 200;
 const MAX_WYZIE_ITEMS_PER_LANG = 15;
 const MAX_OSV3_ITEMS_PER_LANG = 20;
 
@@ -1068,43 +1067,13 @@ function mergeWyzieAndOsv3(
   return combined;
 }
 
-async function racePeerWithGrace(
-  peerPromise: Promise<RawSubtitleResult[]>,
-  winnerResults: RawSubtitleResult[],
-  mergeResults: (winner: RawSubtitleResult[], peer: RawSubtitleResult[]) => RawSubtitleResult[],
-  onLateResults?: (merged: RawSubtitleResult[]) => void
-): Promise<RawSubtitleResult[]> {
-  let graceTimer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const fastPeer = await Promise.race<RawSubtitleResult[] | null>([
-      peerPromise,
-      new Promise<null>((resolve) => {
-        graceTimer = setTimeout(() => resolve(null), WYZIE_SOFT_RACE_GRACE_MS);
-        graceTimer.unref?.();
-      })
-    ]);
-    if (fastPeer !== null) {
-      return mergeResults(winnerResults, fastPeer);
-    }
-    void peerPromise
-      .then((latePeer) => {
-        if (latePeer.length > 0 && onLateResults) {
-          onLateResults(mergeResults(winnerResults, latePeer));
-        }
-      })
-      .catch(() => {});
-    return winnerResults;
-  } finally {
-    if (graceTimer) clearTimeout(graceTimer);
-  }
-}
-
 export async function searchWyzie(
   query: SubtitleQuery,
   timeoutMs = 5000,
   options?: {
     onLateResults?: (merged: RawSubtitleResult[]) => void;
     onLateWyzieResults?: (merged: RawSubtitleResult[]) => void;
+    coveredLangs?: Set<string>;
   }
 ): Promise<RawSubtitleResult[]> {
   if (!query.imdbId || !/^tt\d+$/i.test(query.imdbId.trim())) return [];
@@ -1114,49 +1083,36 @@ export async function searchWyzie(
     triggerDebouncedUsageSync();
   }
 
+  const osv3Results = await searchStremioOsV3(
+    query,
+    Math.min(timeoutMs, OSV3_SEARCH_TIMEOUT_MS)
+  ).catch(() => [] as RawSubtitleResult[]);
+
   const canCallWyzie = process.env.NODE_ENV === 'test' || hasActiveWyzieKey();
-  const langParam = buildWyzieLanguageParam(query.languages);
-  const wyziePromise: Promise<RawSubtitleResult[]> = canCallWyzie
-    ? fetchWyzieDirect(query, Math.min(timeoutMs, WYZIE_SEARCH_TIMEOUT_MS), langParam).catch(
-        () => [] as RawSubtitleResult[]
-      )
-    : Promise.resolve([]);
-  const osv3Promise = searchStremioOsV3(query, Math.min(timeoutMs, OSV3_SEARCH_TIMEOUT_MS)).catch(
-    () => [] as RawSubtitleResult[]
-  );
-
   if (!canCallWyzie) {
-    return osv3Promise;
+    return osv3Results;
   }
 
-  const first = await Promise.race([
-    osv3Promise.then((items) => ({ source: 'osv3' as const, items })),
-    wyziePromise.then((items) => ({ source: 'wyzie' as const, items }))
-  ]);
+  const osv3Langs = new Set(osv3Results.map((r) => r.lang));
+  const coveredLangs = options?.coveredLangs;
+  const missingLangs = query.languages.filter(
+    (lang) => !osv3Langs.has(lang) && !coveredLangs?.has(lang)
+  );
+  const needsWyzie =
+    query.languages.length === 0
+      ? osv3Results.length === 0 && !coveredLangs?.size
+      : missingLangs.length > 0;
 
-  const onLateMerged = options?.onLateResults ?? options?.onLateWyzieResults;
-
-  if (first.source === 'osv3') {
-    if (first.items.length > 0) {
-      return racePeerWithGrace(
-        wyziePromise,
-        first.items,
-        (osv3Items, wyzieItems) => mergeWyzieAndOsv3(wyzieItems, osv3Items),
-        onLateMerged
-      );
-    }
-    const wyzieResults = await wyziePromise;
-    return mergeWyzieAndOsv3(wyzieResults, first.items);
+  if (!needsWyzie) {
+    return osv3Results;
   }
 
-  if (first.items.length > 0) {
-    return racePeerWithGrace(
-      osv3Promise,
-      first.items,
-      (wyzieItems, osv3Items) => mergeWyzieAndOsv3(wyzieItems, osv3Items),
-      onLateMerged
-    );
-  }
-  const osv3Results = await osv3Promise;
-  return mergeWyzieAndOsv3(first.items, osv3Results);
+  const langParam = buildWyzieLanguageParam(query.languages);
+  const wyzieResults = await fetchWyzieDirect(
+    query,
+    Math.min(timeoutMs, WYZIE_SEARCH_TIMEOUT_MS),
+    langParam
+  ).catch(() => [] as RawSubtitleResult[]);
+
+  return mergeWyzieAndOsv3(wyzieResults, osv3Results);
 }

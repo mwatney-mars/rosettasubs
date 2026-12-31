@@ -19,6 +19,7 @@ import { toIso639_1, toIso639_2, toSubdlCode, getLanguageName, parseSubtitleLang
 import {
   getWyzieQuotaSnapshot,
   resetWyzieStateForTests,
+  searchWyzie,
   syncAllWyzieKeysUsage
 } from '../src/providers/wyzie';
 import {
@@ -2037,6 +2038,12 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
         }
 
         if (url.includes('opensubtitles-v3.strem.io')) {
+          if (!url.includes('tt3333333')) {
+            return new Response(JSON.stringify({ subtitles: [] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' }
+            });
+          }
           return new Response(
             JSON.stringify({
               subtitles: [
@@ -2119,6 +2126,81 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(res4.status).toBe(200);
       expect(res4.body.subtitles.some((s: { id: string }) => s.id.startsWith('wyzie-'))).toBe(true);
       expect(getWyzieQuotaSnapshot().keys[1].dailyUsed).toBe(4);
+    } finally {
+      delete process.env.WYZIE_API_KEY;
+    }
+  });
+
+  it('skips Wyzie when OSv3 covers all requested languages and calls Wyzie only for missing languages (Policy B)', async () => {
+    const key1 = 'wyzie-policyb0000000000000000000001';
+    process.env.WYZIE_API_KEY = key1;
+
+    try {
+      let wyzieCalls = 0;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('opensubtitles-v3.strem.io')) {
+          return new Response(
+            JSON.stringify({
+              subtitles: [
+                {
+                  id: 'osv3-eng-only',
+                  url: 'https://subs5.strem.io/en/sub/osv3-eng.srt',
+                  lang: 'eng'
+                }
+              ]
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('sub.wyzie.io/search')) {
+          wyzieCalls++;
+          return new Response(
+            JSON.stringify([
+              {
+                id: 'wyz-fre-1',
+                url: 'https://sub.wyzie.io/c/acct1/id/wyz-fre-1?format=srt&lang=fr',
+                language: 'fr',
+                format: 'srt',
+                source: 'charlie',
+                ai: false
+              }
+            ]),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('[]', { status: 200 });
+      });
+
+      // 1. OSv3 covers ['eng'] -> Wyzie must NOT be called
+      searchCache.clear();
+      const engQuery = parseStremioSubtitleRequest('movie', 'tt7777701', undefined, ['eng']);
+      const engRes = await searchWyzie(engQuery);
+      expect(engRes.some((r) => r.id.includes('osv3-eng-only'))).toBe(true);
+      expect(wyzieCalls).toBe(0);
+
+      // 2. coveredLangs (local archive) covers missing ['fre'] -> Wyzie must NOT be called
+      searchCache.clear();
+      const archivedQuery = parseStremioSubtitleRequest('movie', 'tt7777702', undefined, [
+        'eng',
+        'fre'
+      ]);
+      const archivedRes = await searchWyzie(archivedQuery, undefined, {
+        coveredLangs: new Set(['fre'])
+      });
+      expect(archivedRes.some((r) => r.id.includes('osv3-eng-only'))).toBe(true);
+      expect(wyzieCalls).toBe(0);
+
+      // 3. Multi-lang ['eng', 'fre'] where OSv3 only has 'eng' -> Wyzie IS called and merged
+      searchCache.clear();
+      const multiQuery = parseStremioSubtitleRequest('movie', 'tt7777703', undefined, [
+        'eng',
+        'fre'
+      ]);
+      const multiRes = await searchWyzie(multiQuery);
+      expect(wyzieCalls).toBe(1);
+      expect(multiRes.some((r) => r.id.includes('osv3-eng-only'))).toBe(true);
+      expect(multiRes.some((r) => r.id.includes('wyz-fre-1'))).toBe(true);
     } finally {
       delete process.env.WYZIE_API_KEY;
     }
@@ -2370,7 +2452,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(cachedWyzieItems.filter((item) => item.language === 'en').length).toBeLessThanOrEqual(15);
       expect((cachedWyzieItems[0].releases || []).length).toBeLessThanOrEqual(6);
 
-      // Sub-case B: Soft-deadline race when OSv3 already satisfies requested language
+      // Sub-case B: Policy B skips Wyzie when OSv3 already satisfies all requested languages
       const cfgB = encodeConfig({ languages: ['eng'], providers: ['wyzie'], aiMode: 'off' });
       const t0 = Date.now();
       const resB = await request(app).get(`/${cfgB}/subtitles/movie/tt7777772.json`);
@@ -2379,11 +2461,11 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(elapsedB).toBeLessThan(450);
       expect(resB.body.subtitles.some((s: { id: string }) => s.id.startsWith('osv3-'))).toBe(true);
 
-      await new Promise((r) => setTimeout(r, 760));
+      await new Promise((r) => setTimeout(r, 50));
       const cachedEntryB = searchCache
         .entries()
         .find(([k]) => k.startsWith('wyzie-raw:movie:tt7777772'));
-      expect(cachedEntryB).toBeDefined();
+      expect(cachedEntryB).toBeUndefined();
 
       // Sub-case C: 0-result raw searches are cached so immediate repeats skip upstream
       const callsBeforeC = allFetchCalls;
@@ -2396,16 +2478,13 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       expect(resC2.status).toBe(200);
       expect(allFetchCalls).toBe(callsAfterC1);
 
-      // Sub-case D: Race Wyzie with 200ms grace on ANY OSv3 hit and background-upgrade search cache
+      // Sub-case D: Partial OSv3 hit triggers Wyzie fallback for missing langs and caches merged result
       const cfgD = encodeConfig({ languages: ['eng', 'spa', 'fre'], providers: ['wyzie'], aiMode: 'fallback' });
-      const tD = Date.now();
       const resD1 = await request(app).get(`/${cfgD}/subtitles/movie/tt7777774.json`);
-      const elapsedD1 = Date.now() - tD;
       expect(resD1.status).toBe(200);
-      expect(elapsedD1).toBeLessThan(400);
       expect(resD1.body.subtitles.some((s: { id: string }) => s.id.startsWith('osv3-'))).toBe(true);
+      expect(resD1.body.subtitles.some((s: { id: string; lang: string }) => s.id.startsWith('wyzie-') && s.lang === 'spa')).toBe(true);
 
-      await new Promise((r) => setTimeout(r, 750));
       const tD2 = Date.now();
       const resD2 = await request(app).get(`/${cfgD}/subtitles/movie/tt7777774.json`);
       const elapsedD2 = Date.now() - tD2;
@@ -2759,7 +2838,7 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
         resHashFallback.body.subtitles.some((s: { id: string }) => s.id.startsWith('osv3-'))
       ).toBe(true);
 
-      // 3. Symmetric race: fast Wyzie returns after 200ms grace when OSv3 stalls, then late OSv3 upgrades cache
+      // 3. Policy B: OSv3 returns 'fre' after slow response, missing 'eng' triggers Wyzie fallback and merges both
       const cfgEnFr = encodeConfig({
         languages: ['eng', 'fre'],
         providers: ['wyzie'],
@@ -2769,14 +2848,11 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
       const resSym1 = await request(app).get(`/${cfgEnFr}/subtitles/movie/tt8888882.json`);
       const elapsedSym1 = Date.now() - tSym;
       expect(resSym1.status).toBe(200);
-      expect(elapsedSym1).toBeLessThan(420);
+      expect(elapsedSym1).toBeLessThan(1200);
       expect(resSym1.body.subtitles.some((s: { id: string }) => s.id.startsWith('wyzie-'))).toBe(
         true
       );
-
-      await new Promise((r) => setTimeout(r, 550));
-      const resSym2 = await request(app).get(`/${cfgEnFr}/subtitles/movie/tt8888882.json`);
-      expect(resSym2.body.subtitles.some((s: { id: string; lang: string }) => s.id.startsWith('osv3-') && s.lang === 'fre')).toBe(
+      expect(resSym1.body.subtitles.some((s: { id: string; lang: string }) => s.id.startsWith('osv3-') && s.lang === 'fre')).toBe(
         true
       );
 
