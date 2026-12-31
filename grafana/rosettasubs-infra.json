@@ -1033,21 +1033,17 @@
           "sort": "desc"
         },
         "legend": {
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "bottom",
-          "showLegend": true,
-          "calcs": [
-            "lastNotNull",
-            "mean"
-          ]
+          "showLegend": true
         }
       }
     },
     {
       "id": 207,
       "type": "timeseries",
-      "title": "Subtitle Downloads & Local Cache (/min)",
-      "description": "Subtitle downloads (/sub/, /translate/, /dual/) plus local subtitle-cache hits and SQLite archive direct serves. Per-provider upstream download breakdown is not yet exported to Prometheus.",
+      "title": "Subtitle Downloads (Total vs Local Cache, /min)",
+      "description": "Total /sub/ proxy downloads (includes cache hits, HDD archive, and upstream fetches), AI translations, dual subtitles, RAM cache hits, and HDD archive direct serves. Per-provider upstream download counts are not yet tracked in Prometheus.",
       "gridPos": {
         "x": 12,
         "y": 22,
@@ -1076,37 +1072,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "local archive (blob serve)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#56A64B"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "local cache (subtitles)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#B877D9"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "subProxy (/sub/)"
+              "options": "Total /sub/ downloads"
             },
             "properties": [
               {
@@ -1121,7 +1087,37 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "translate (/translate/)"
+              "options": "From RAM cache"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "From HDD archive"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#56A64B"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Translations (/translate/)"
             },
             "properties": [
               {
@@ -1132,6 +1128,21 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Dual (/dual/)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FADE2A"
+                }
+              }
+            ]
           }
         ]
       },
@@ -1139,7 +1150,7 @@
         {
           "refId": "A",
           "expr": "rate(rosettasubs_route_requests_total{route=\"subProxy\"}[5m]) * 60",
-          "legendFormat": "subProxy (/sub/)",
+          "legendFormat": "Total /sub/ downloads",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1147,8 +1158,8 @@
         },
         {
           "refId": "B",
-          "expr": "rate(rosettasubs_route_requests_total{route=\"translate\"}[5m]) * 60",
-          "legendFormat": "translate (/translate/)",
+          "expr": "rate(rosettasubs_cache_hits_total{cache=\"subtitles\"}[5m]) * 60",
+          "legendFormat": "From RAM cache",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1156,8 +1167,8 @@
         },
         {
           "refId": "C",
-          "expr": "rate(rosettasubs_route_requests_total{route=\"dual\"}[5m]) * 60",
-          "legendFormat": "dual (/dual/)",
+          "expr": "rate(rosettasubs_subtitle_archive_serves_total[5m]) * 60",
+          "legendFormat": "From HDD archive",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1165,8 +1176,8 @@
         },
         {
           "refId": "D",
-          "expr": "rate(rosettasubs_cache_hits_total{cache=\"subtitles\"}[5m]) * 60",
-          "legendFormat": "local cache (subtitles)",
+          "expr": "rate(rosettasubs_route_requests_total{route=\"translate\"}[5m]) * 60",
+          "legendFormat": "Translations (/translate/)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1174,8 +1185,8 @@
         },
         {
           "refId": "E",
-          "expr": "rate(rosettasubs_subtitle_archive_serves_total[5m]) * 60",
-          "legendFormat": "local archive (blob serve)",
+          "expr": "rate(rosettasubs_route_requests_total{route=\"dual\"}[5m]) * 60",
+          "legendFormat": "Dual (/dual/)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1188,13 +1199,9 @@
           "sort": "desc"
         },
         "legend": {
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "bottom",
-          "showLegend": true,
-          "calcs": [
-            "lastNotNull",
-            "mean"
-          ]
+          "showLegend": true
         }
       }
     },
