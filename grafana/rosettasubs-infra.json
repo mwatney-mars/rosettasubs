@@ -1,5 +1,5 @@
 {
-  "title": "RosettaSubs \u2014 Infra, Traffic & AI",
+  "title": "RosettaSubs — Infra, Traffic & AI",
   "uid": "rosettasubs-infra",
   "schemaVersion": 39,
   "version": 4,
@@ -1417,7 +1417,7 @@
       },
       "targets": [
         {
-          "expr": "sort_desc(sum by (task, direction) (rosettasubs_ai_tokens_total))",
+          "expr": "sort_desc(sum by (task, direction) (increase(rosettasubs_ai_tokens_total[$__range])))",
           "legendFormat": "{{task}} ({{direction}})",
           "refId": "A",
           "datasource": {
@@ -3111,30 +3111,33 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rosettasubs_subtitle_archive_search_hits_total",
+          "expr": "increase(rosettasubs_subtitle_archive_search_hits_total[$__range])",
           "legendFormat": "Search Fast-Paths",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
-          }
+          },
+          "instant": true
         },
         {
           "refId": "B",
-          "expr": "rosettasubs_subtitle_archive_serves_total",
+          "expr": "increase(rosettasubs_subtitle_archive_serves_total[$__range])",
           "legendFormat": "Direct Serves",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
-          }
+          },
+          "instant": true
         },
         {
           "refId": "C",
-          "expr": "rosettasubs_subtitle_archive_disk_skipped_total",
+          "expr": "increase(rosettasubs_subtitle_archive_disk_skipped_total[$__range])",
           "legendFormat": "Guard Skips",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
-          }
+          },
+          "instant": true
         }
       ],
       "options": {

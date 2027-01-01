@@ -1,5 +1,5 @@
 {
-  "title": "RosettaSubs \u2014 Quality & Learning",
+  "title": "RosettaSubs — Quality & Learning",
   "uid": "rosettasubs-quality",
   "schemaVersion": 39,
   "version": 10,
@@ -56,7 +56,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (sum(rosettasubs_subtitle_qa_total{kind=\"sub\",result=\"pass\"}) / clamp_min(sum(rosettasubs_subtitle_qa_total{kind=\"sub\"}), 1))",
+          "expr": "100 * (sum(increase(rosettasubs_subtitle_qa_total{kind=\"sub\",result=\"pass\"}[$__range])) / clamp_min(sum(increase(rosettasubs_subtitle_qa_total{kind=\"sub\"}[$__range])), 1))",
           "legendFormat": "Pass %",
           "datasource": {
             "type": "prometheus",
@@ -122,7 +122,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (sum(rosettasubs_subtitle_qa_total{kind=\"translate\",result=\"pass\"}) / clamp_min(sum(rosettasubs_subtitle_qa_total{kind=\"translate\"}), 1))",
+          "expr": "100 * (sum(increase(rosettasubs_subtitle_qa_total{kind=\"translate\",result=\"pass\"}[$__range])) / clamp_min(sum(increase(rosettasubs_subtitle_qa_total{kind=\"translate\"}[$__range])), 1))",
           "legendFormat": "Pass %",
           "datasource": {
             "type": "prometheus",
@@ -188,7 +188,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rosettasubs_subtitle_qa_issues_total) or vector(0)",
+          "expr": "sum(increase(rosettasubs_subtitle_qa_issues_total[$__range])) or vector(0)",
           "legendFormat": "Issues",
           "datasource": {
             "type": "prometheus",
@@ -254,7 +254,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rosettasubs_subtitle_qa_rescues_total) or vector(0)",
+          "expr": "sum(increase(rosettasubs_subtitle_qa_rescues_total[$__range])) or vector(0)",
           "legendFormat": "Rescued",
           "datasource": {
             "type": "prometheus",
@@ -449,7 +449,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rosettasubs_subtitle_qa_rescues_by_provider_total",
+          "expr": "increase(rosettasubs_subtitle_qa_rescues_by_provider_total[$__range])",
           "legendFormat": "{{provider}}",
           "datasource": {
             "type": "prometheus",
@@ -505,7 +505,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rosettasubs_subtitle_qa_rescues_by_issue_total",
+          "expr": "increase(rosettasubs_subtitle_qa_rescues_by_issue_total[$__range])",
           "legendFormat": "{{issue}}",
           "datasource": {
             "type": "prometheus",
@@ -574,7 +574,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rosettasubs_ad_clean_cleaned_files_total) or vector(0)",
+          "expr": "sum(increase(rosettasubs_ad_clean_cleaned_files_total[$__range])) or vector(0)",
           "legendFormat": "Cleaned",
           "datasource": {
             "type": "prometheus",
@@ -623,7 +623,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rosettasubs_ad_clean_removed_cues_total) or vector(0)",
+          "expr": "sum(increase(rosettasubs_ad_clean_removed_cues_total[$__range])) or vector(0)",
           "legendFormat": "Cues",
           "datasource": {
             "type": "prometheus",
@@ -672,7 +672,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rosettasubs_ad_clean_removed_lines_total) or vector(0)",
+          "expr": "sum(increase(rosettasubs_ad_clean_removed_lines_total[$__range])) or vector(0)",
           "legendFormat": "Lines",
           "datasource": {
             "type": "prometheus",
@@ -721,7 +721,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rosettasubs_ad_clean_skipped_guard_total) or vector(0)",
+          "expr": "sum(increase(rosettasubs_ad_clean_skipped_guard_total[$__range])) or vector(0)",
           "legendFormat": "Skipped",
           "datasource": {
             "type": "prometheus",
@@ -880,7 +880,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rosettasubs_sync_feedback_switches_total",
+          "expr": "increase(rosettasubs_sync_feedback_switches_total[$__range])",
           "legendFormat": "Switches",
           "datasource": {
             "type": "prometheus",
@@ -1050,7 +1050,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sort_desc(topk(12, 100 * (sum by (lang) (rosettasubs_translate_qa_by_lang_total{result=\"fail\"}) / clamp_min(sum by (lang) (rosettasubs_translate_qa_by_lang_total), 1))))",
+          "expr": "sort_desc(topk(12, 100 * (sum by (lang) (increase(rosettasubs_translate_qa_by_lang_total{result=\"fail\"}[$__range])) / clamp_min(sum by (lang) (increase(rosettasubs_translate_qa_by_lang_total[$__range])), 1))))",
           "legendFormat": "{{lang}}",
           "datasource": {
             "type": "prometheus",
@@ -1119,12 +1119,13 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rosettasubs_subtitle_dead_url_502_skips_total",
+          "expr": "increase(rosettasubs_subtitle_dead_url_502_skips_total[$__range])",
           "legendFormat": "Skipped",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
-          }
+          },
+          "instant": true
         }
       ],
       "options": {
@@ -1174,7 +1175,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sort_desc(rosettasubs_subtitle_dead_url_502_skips_by_provider_total)",
+          "expr": "sort_desc(increase(rosettasubs_subtitle_dead_url_502_skips_by_provider_total[$__range]))",
           "legendFormat": "{{provider}}",
           "datasource": {
             "type": "prometheus",

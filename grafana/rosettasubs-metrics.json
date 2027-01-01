@@ -1,5 +1,5 @@
 {
-  "title": "RosettaSubs \u2014 Overview",
+  "title": "RosettaSubs — Overview",
   "uid": "rosettasubs",
   "schemaVersion": 39,
   "version": 37,
@@ -759,7 +759,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (sum(rosettasubs_subtitle_qa_total{kind=\"sub\",result=\"pass\"}) / clamp_min(sum(rosettasubs_subtitle_qa_total{kind=\"sub\"}), 1))",
+          "expr": "100 * (sum(increase(rosettasubs_subtitle_qa_total{kind=\"sub\",result=\"pass\"}[$__range])) / clamp_min(sum(increase(rosettasubs_subtitle_qa_total{kind=\"sub\"}[$__range])), 1))",
           "legendFormat": "Pass %",
           "datasource": {
             "type": "prometheus",
@@ -825,7 +825,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (sum(rosettasubs_subtitle_qa_total{kind=\"translate\",result=\"pass\"}) / clamp_min(sum(rosettasubs_subtitle_qa_total{kind=\"translate\"}), 1))",
+          "expr": "100 * (sum(increase(rosettasubs_subtitle_qa_total{kind=\"translate\",result=\"pass\"}[$__range])) / clamp_min(sum(increase(rosettasubs_subtitle_qa_total{kind=\"translate\"}[$__range])), 1))",
           "legendFormat": "Pass %",
           "datasource": {
             "type": "prometheus",
@@ -891,7 +891,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rosettasubs_subtitle_qa_rescues_total) or vector(0)",
+          "expr": "sum(increase(rosettasubs_subtitle_qa_rescues_total[$__range])) or vector(0)",
           "legendFormat": "Rescued",
           "datasource": {
             "type": "prometheus",
@@ -953,7 +953,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rosettasubs_ad_clean_cleaned_files_total) or vector(0)",
+          "expr": "sum(increase(rosettasubs_ad_clean_cleaned_files_total[$__range])) or vector(0)",
           "legendFormat": "Cleaned",
           "datasource": {
             "type": "prometheus",
@@ -1002,7 +1002,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rosettasubs_sync_feedback_switches_total",
+          "expr": "increase(rosettasubs_sync_feedback_switches_total[$__range])",
           "legendFormat": "Switches",
           "datasource": {
             "type": "prometheus",
@@ -1144,7 +1144,7 @@
           "refId": "D"
         },
         {
-          "expr": "max by (route) (rosettasubs_route_latency_p95_ms)",
+          "expr": "avg by (route) (avg_over_time(rosettasubs_route_latency_p95_ms[$__range]))",
           "format": "table",
           "instant": true,
           "refId": "E"
@@ -1349,7 +1349,7 @@
       },
       "targets": [
         {
-          "expr": "{job=\"rosettasubs\"} | json | line_format \"[{{.status}}] {{.method}} {{.route}} ({{.country}} | {{.durationMs}}ms{{if eq .viaRender \\\"true\\\"}} | render{{end}}) {{.path | trunc 120}}{{if .error}} \u2014 ERR: {{.error}}{{end}}\"",
+          "expr": "{job=\"rosettasubs\"} | json | line_format \"[{{.status}}] {{.method}} {{.route}} ({{.country}} | {{.durationMs}}ms{{if eq .viaRender \\\"true\\\"}} | render{{end}}) {{.path | trunc 120}}{{if .error}} — ERR: {{.error}}{{end}}\"",
           "refId": "A"
         }
       ],

@@ -1,5 +1,5 @@
 {
-  "title": "RosettaSubs \u2014 Product & Growth",
+  "title": "RosettaSubs — Product & Growth",
   "uid": "rosettasubs-product",
   "schemaVersion": 39,
   "version": 7,
@@ -283,7 +283,7 @@
       },
       "targets": [
         {
-          "expr": "100 * (sum(rosettasubs_playback_events_total{kind=~\"sub_fetch|translate_user|dual_user\"}) / clamp_min(sum(rosettasubs_playback_events_total{kind=\"search\"}), 1))",
+          "expr": "100 * (sum(increase(rosettasubs_playback_events_total{kind=~\"sub_fetch|translate_user|dual_user\"}[$__range])) / clamp_min(sum(increase(rosettasubs_playback_events_total{kind=\"search\"}[$__range])), 1))",
           "legendFormat": "Fetch / Search",
           "refId": "A",
           "datasource": {
@@ -518,7 +518,7 @@
       "id": 117,
       "type": "timeseries",
       "title": "Downloads / Search % (Flow)",
-      "description": "Event-level downloads per 100 searches over rolling 1h (fast deploy feedback) and 6h (baseline). Single % axis \u2014 watch alongside Smart Learning switches so retry/bot spikes aren't mistaken for conversion wins.",
+      "description": "Event-level downloads per 100 searches over rolling 1h (fast deploy feedback) and 6h (baseline). Single % axis — watch alongside Smart Learning switches so retry/bot spikes aren't mistaken for conversion wins.",
       "gridPos": {
         "x": 12,
         "y": 5,
@@ -1147,7 +1147,7 @@
     {
       "id": 119,
       "type": "bargauge",
-      "title": "Configure \u2192 Install \u2192 Star Funnel",
+      "title": "Configure → Install → Star Funnel",
       "gridPos": {
         "x": 0,
         "y": 27,
@@ -1702,7 +1702,7 @@
       },
       "targets": [
         {
-          "expr": "sort_desc(rosettasubs_played_languages_total)",
+          "expr": "sort_desc(increase(rosettasubs_played_languages_total[$__range]))",
           "legendFormat": "{{lang}}",
           "refId": "A",
           "datasource": {
@@ -1791,7 +1791,7 @@
       },
       "targets": [
         {
-          "expr": "sort_desc(100 * (rosettasubs_language_provider_empty_total / clamp_min(rosettasubs_language_queries_total, 1)))",
+          "expr": "sort_desc(100 * (increase(rosettasubs_language_provider_empty_total[$__range]) / clamp_min(increase(rosettasubs_language_queries_total[$__range]), 1)))",
           "legendFormat": "{{lang}}",
           "refId": "A",
           "datasource": {
@@ -1962,11 +1962,11 @@
       "targets": [
         {
           "expr": "sum by (provider, reason) (rate(rosettasubs_provider_errors_by_reason_total[$__rate_interval]) * 60)",
-          "legendFormat": "{{provider}} \u2014 {{reason}}",
+          "legendFormat": "{{provider}} — {{reason}}",
           "refId": "A"
         }
       ],
-      "description": "Upstream provider errors per minute grouped by provider and reason (watch osv3 \u2014 rate_limit after 429 cooldown deploy)."
+      "description": "Upstream provider errors per minute grouped by provider and reason (watch osv3 — rate_limit after 429 cooldown deploy)."
     }
   ],
   "graphTooltip": 1,
