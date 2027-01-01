@@ -825,6 +825,8 @@ export function renderDashboardPage(): string {
       translate: 'AI translate (/translate)',
       configure: 'Configure (/configure)',
       manifest: 'Manifest (/manifest)',
+      starClick: 'Star click (/go/star)',
+      installClick: 'Install click (/go/install)',
       transcribe: 'Transcribe (legacy)',
       other: 'Other'
     };

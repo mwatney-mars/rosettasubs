@@ -13,6 +13,7 @@ export type RouteCategory =
   | 'manifest'
   | 'configure'
   | 'starClick'
+  | 'installClick'
   | 'subtitles'
   | 'subProxy'
   | 'translate'
@@ -363,6 +364,7 @@ const ROUTE_CATEGORIES: RouteCategory[] = [
   'manifest',
   'configure',
   'starClick',
+  'installClick',
   'subtitles',
   'subProxy',
   'translate',
@@ -470,16 +472,18 @@ function createEmptyProviderMap(): Record<UpstreamProviderMetricName, UpstreamPr
 }
 
 export function classifyRoute(reqPath: string): RouteCategory {
-  if (reqPath.endsWith('/manifest.json')) return 'manifest';
-  if (reqPath.startsWith('/go/')) return 'starClick';
-  if (reqPath === '/' || reqPath.endsWith('/configure')) {
+  const norm = (reqPath || '/').replace(/\/+$/, '') || '/';
+  if (norm.endsWith('/manifest.json')) return 'manifest';
+  if (norm === '/go/install') return 'installClick';
+  if (norm.startsWith('/go/')) return 'starClick';
+  if (norm === '/' || norm.endsWith('/configure')) {
     return 'configure';
   }
-  if (reqPath.includes('/subtitles/')) return 'subtitles';
-  if (reqPath.startsWith('/sub/')) return 'subProxy';
-  if (reqPath.startsWith('/translate/')) return 'translate';
-  if (reqPath.startsWith('/dual/')) return 'dual';
-  if (reqPath.startsWith('/api/multimodal/')) return 'transcribe';
+  if (norm.includes('/subtitles/')) return 'subtitles';
+  if (norm.startsWith('/sub/')) return 'subProxy';
+  if (norm.startsWith('/translate/')) return 'translate';
+  if (norm.startsWith('/dual/')) return 'dual';
+  if (norm.startsWith('/api/multimodal/')) return 'transcribe';
   return 'other';
 }
 
@@ -1097,23 +1101,28 @@ export class MetricsCollector {
     searchExperiment?: SearchLatencyExperimentArm;
   }): void {
     const { req, status, durationMs, bytesSent, bytesReceived, searchExperiment } = params;
+    if (req.method === 'HEAD') {
+      return;
+    }
+    const normPath = (req.path || '/').replace(/\/+$/, '') || '/';
     if (
-      req.path === '/health' ||
-      req.path === '/logo.svg' ||
-      req.path === '/logo.png' ||
-      req.path === '/icon.png' ||
-      req.path === '/apple-touch-icon.png' ||
-      req.path === '/robots.txt' ||
-      req.path === '/favicon.ico' ||
-      req.path.endsWith('/logo.svg') ||
-      req.path.endsWith('/logo.png') ||
-      req.path.endsWith('/icon.png') ||
-      req.path.endsWith('/favicon.ico') ||
-      req.path.includes('/stream/') ||
-      req.path.includes('/catalog/') ||
-      req.path.includes('/meta/') ||
-      req.path.startsWith('/stats') ||
-      req.path.startsWith('/api/stats')
+      normPath === '/health' ||
+      normPath === '/metrics' ||
+      normPath === '/logo.svg' ||
+      normPath === '/logo.png' ||
+      normPath === '/icon.png' ||
+      normPath === '/apple-touch-icon.png' ||
+      normPath === '/robots.txt' ||
+      normPath === '/favicon.ico' ||
+      normPath.endsWith('/logo.svg') ||
+      normPath.endsWith('/logo.png') ||
+      normPath.endsWith('/icon.png') ||
+      normPath.endsWith('/favicon.ico') ||
+      normPath.includes('/stream/') ||
+      normPath.includes('/catalog/') ||
+      normPath.includes('/meta/') ||
+      normPath.startsWith('/stats') ||
+      normPath.startsWith('/api/stats')
     ) {
       return;
     }

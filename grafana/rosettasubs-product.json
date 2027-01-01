@@ -1197,31 +1197,37 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(rosettasubs_configure_views_total[$__range]))",
-          "legendFormat": "Configure Views",
+          "expr": "sum(increase(rosettasubs_configure_views_total{kind=\"fresh\"}[$__range]))",
+          "legendFormat": "Configure Views (Fresh)",
           "instant": true,
           "refId": "A"
+        },
+        {
+          "expr": "sum(increase(rosettasubs_configure_views_total{kind=\"returning\"}[$__range]))",
+          "legendFormat": "Configure Views (Returning)",
+          "instant": true,
+          "refId": "B"
         },
         {
           "expr": "sum(increase(rosettasubs_install_clicks_total[$__range]))",
           "legendFormat": "Install Clicks",
           "instant": true,
-          "refId": "B"
+          "refId": "C"
         },
         {
           "expr": "increase(rosettasubs_star_clicks_marketplace_total[$__range])",
           "legendFormat": "Marketplace Star Clicks",
           "instant": true,
-          "refId": "C"
+          "refId": "D"
         },
         {
           "expr": "increase(rosettasubs_star_clicks_total[$__range])",
           "legendFormat": "All Star Clicks (incl. GH)",
           "instant": true,
-          "refId": "D"
+          "refId": "E"
         }
       ],
-      "description": "Funnel from /configure views to install clicks to outbound star clicks."
+      "description": "Funnel from /configure views (split fresh vs returning, excluding HEAD and bots) to install clicks to outbound star clicks."
     },
     {
       "id": 120,

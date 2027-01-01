@@ -3114,9 +3114,15 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
     let activeStarHeadlineKey = null;
 
     function trackInstallClick(method) {
+      const url = '/go/install?method=' + encodeURIComponent(method);
       if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
         try {
-          navigator.sendBeacon('/go/install?method=' + encodeURIComponent(method));
+          if (navigator.sendBeacon(url)) return;
+        } catch (_e) {}
+      }
+      if (typeof fetch === 'function') {
+        try {
+          fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
         } catch (_e) {}
       }
     }
@@ -3153,9 +3159,29 @@ export function renderConfigurePage(config: AddonConfig, baseUrl: string): strin
 
     document.getElementById('copyBtn').addEventListener('click', async (e) => {
       if (!requireSelectedLanguage(e)) return;
-      trackInstallClick('copy');
       const text = document.getElementById('manifestUrlBox').textContent;
-      await navigator.clipboard.writeText(text);
+      let copied = false;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch (_e) {}
+      }
+      if (!copied) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          copied = document.execCommand('copy');
+          document.body.removeChild(ta);
+        } catch (_e) {}
+      }
+      if (!copied) return;
+      trackInstallClick('copy');
       const btn = document.getElementById('copyBtn');
       btn.textContent = t('copied');
       revealStarCallout('manifestCopied', 'post');

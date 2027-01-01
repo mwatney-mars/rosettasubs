@@ -685,6 +685,29 @@ describe('MetricsCollector persistence and eviction', () => {
     collector.recordInstallClick('web');
     collector.recordInstallClick('invalid-method');
 
+    const installReq = makeReq('203.0.113.31', '/go/install');
+    collector.recordRequest({
+      req: installReq,
+      status: 204,
+      durationMs: 2,
+      bytesSent: 0,
+      bytesReceived: 0
+    });
+    collector.recordRequest({
+      req: { ...makeReq('203.0.113.31', '/configure'), method: 'HEAD' } as Request,
+      status: 200,
+      durationMs: 1,
+      bytesSent: 0,
+      bytesReceived: 0
+    });
+    collector.recordRequest({
+      req: makeReq('203.0.113.31', '/configure/'),
+      status: 200,
+      durationMs: 8,
+      bytesSent: 5000,
+      bytesReceived: 0
+    });
+
     const starReq = makeReq('203.0.113.31', '/go/star');
     collector.recordRequest({
       req: starReq,
@@ -700,7 +723,8 @@ describe('MetricsCollector persistence and eviction', () => {
     const reloaded = new MetricsCollector({ persistPath: file, persistInTest: true });
     const snap = reloaded.snapshot();
 
-    expect(snap.traffic.byRoute.configure.count).toBe(1);
+    expect(snap.traffic.byRoute.configure.count).toBe(2);
+    expect(snap.traffic.byRoute.installClick.count).toBe(1);
     expect(snap.traffic.byRoute.starClick.count).toBe(1);
     expect(snap.starClicks.total).toBe(2);
     expect(snap.starClicks.marketplaceTotal).toBe(1);

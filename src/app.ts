@@ -83,6 +83,13 @@ function normalizePath(reqPath: string): string {
   return (reqPath || '/').replace(/\/+$/, '').toLowerCase() || '/';
 }
 
+const LIKELY_BOT_UA_RE =
+  /bot|crawl|spider|slurp|bingpreview|facebookexternalhit|whatsapp|telegram|discordbot|headless|lighthouse|uptime|monitor|curl|wget|python-requests|aiohttp|go-http-client|axios|node-fetch|duckduckbot|yandex|baiduspider|applebot|amazonbot|gptbot|claudebot|bytespider|semrush|ahrefs|mj12|petalbot|meta-externalagent|prerender|phantomjs|puppeteer|playwright/i;
+
+function isLikelyBotUserAgent(ua: string): boolean {
+  return Boolean(ua) && LIKELY_BOT_UA_RE.test(ua);
+}
+
 export function createApp(options?: {
   enablePrewarm?: boolean;
   accessLogger?: AccessLogger;
@@ -243,14 +250,19 @@ export function createApp(options?: {
     res.on('finish', () => {
       const durationMs = Date.now() - start;
       const contentLen = Number(res.getHeader('content-length')) || 0;
-      metrics.recordRequest({
-        req,
-        status: res.statusCode,
-        durationMs,
-        bytesSent: contentLen,
-        bytesReceived: reqBytes,
-        searchExperiment: res.locals.searchExperiment
-      });
+      const reqUa = String(req.headers['user-agent'] || '');
+      const isUiOrGoRoute =
+        normPath === '/' || normPath.endsWith('/configure') || normPath.startsWith('/go/');
+      if (req.method !== 'HEAD' && !(isUiOrGoRoute && isLikelyBotUserAgent(reqUa))) {
+        metrics.recordRequest({
+          req,
+          status: res.statusCode,
+          durationMs,
+          bytesSent: contentLen,
+          bytesReceived: reqBytes,
+          searchExperiment: res.locals.searchExperiment
+        });
+      }
       accessLog.record({
         req,
         res,
@@ -394,7 +406,10 @@ export function createApp(options?: {
   app.get(['/configure', '/:config/configure', '/*/configure'], (req: Request, res: Response) => {
     const config = resolveRequestConfig(req);
     const isConfigured = hasEncodedConfigToken(req.path);
-    metrics.recordConfigureView(isConfigured);
+    const ua = String(req.headers['user-agent'] || '');
+    if (req.method !== 'HEAD' && !isLikelyBotUserAgent(ua)) {
+      metrics.recordConfigureView(isConfigured);
+    }
     getAccessLogContext(res).config = buildAccessLogConfig(
       config,
       isConfigured,
@@ -432,8 +447,12 @@ export function createApp(options?: {
       res.status(400).end();
       return;
     }
-    const method = metrics.recordInstallClick(methodRaw);
-    logEvent(`[INSTALL-CLICK] method=${method}`);
+    const ua = String(req.headers['user-agent'] || '');
+    const isLikelyBot = isLikelyBotUserAgent(ua);
+    if (!isLikelyBot) {
+      metrics.recordInstallClick(methodRaw);
+    }
+    logEvent(`[INSTALL-CLICK] method=${methodRaw} bot=${isLikelyBot ? 1 : 0}`);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.status(204).end();
   });
@@ -448,10 +467,8 @@ export function createApp(options?: {
         ? srcRaw
         : 'pre';
     const ua = String(req.headers['user-agent'] || '');
-    const isLikelyBot = /bot|crawl|spider|slurp|bingpreview|facebookexternalhit|whatsapp|telegram|discordbot|headless|lighthouse|uptime|monitor|curl|wget|python-requests/i.test(
-      ua
-    );
-    if (!isLikelyBot) {
+    const isLikelyBot = isLikelyBotUserAgent(ua);
+    if (req.method !== 'HEAD' && !isLikelyBot) {
       metrics.recordStarClick(req, src);
       getAccessLogContext(res).starSource = src;
     }

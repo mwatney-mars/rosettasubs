@@ -1125,11 +1125,25 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     const botStarAfter = (await request(app).get('/api/stats')).body.starClicks.total;
     expect(botStarAfter).toBe(botStarBefore);
 
+    const headStarRes = await request(app).head('/go/star?src=pre');
+    expect(headStarRes.status).toBe(302);
+    expect((await request(app).get('/api/stats')).body.starClicks.total).toBe(botStarBefore);
+
     const robotsRes = await request(app).get('/robots.txt');
     expect(robotsRes.text).toContain('Disallow: /go/');
 
     const installBeaconRes = await request(app).post('/go/install?method=web');
     expect(installBeaconRes.status).toBe(204);
+
+    const installAfterReal = (await request(app).get('/api/stats')).body.configureFunnel
+      .installClicks.byMethod.web;
+    const botInstallRes = await request(app)
+      .post('/go/install?method=web')
+      .set('User-Agent', 'curl/8.3.0');
+    expect(botInstallRes.status).toBe(204);
+    expect((await request(app).get('/api/stats')).body.configureFunnel.installClicks.byMethod.web).toBe(
+      installAfterReal
+    );
 
     const crossOriginInstall = await request(app)
       .post('/go/install?method=web')
@@ -1140,11 +1154,24 @@ describe('Express Stremio Add-on Routes & Multimodal AI Flow', () => {
     expect(invalidMethodInstall.status).toBe(400);
 
     const statsBeforeCfg = await request(app).get('/api/stats');
+    const freshBefore = statsBeforeCfg.body.configureFunnel.views.fresh;
     const returningBefore = statsBeforeCfg.body.configureFunnel.views.returning;
+    const cfgRouteBefore = statsBeforeCfg.body.traffic.byRoute.configure.count;
+    await request(app)
+      .head('/configure')
+      .set('User-Agent', 'Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)');
+    await request(app)
+      .get('/configure')
+      .set('User-Agent', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)');
+    const statsAfterBotCfg = await request(app).get('/api/stats');
+    expect(statsAfterBotCfg.body.configureFunnel.views.fresh).toBe(freshBefore);
+    expect(statsAfterBotCfg.body.traffic.byRoute.configure.count).toBe(cfgRouteBefore);
+
     await request(app).get('/configure/');
     await request(app).get('/not-a-token/configure');
     const statsAfterBogusCfg = await request(app).get('/api/stats');
     expect(statsAfterBogusCfg.body.configureFunnel.views.returning).toBe(returningBefore);
+    expect(statsAfterBogusCfg.body.configureFunnel.views.fresh).toBe(freshBefore + 2);
 
     await request(app).get('/eyJsYW5ndWFnZXMiOlsiZW5nIl0sInByb3ZpZGVycyI6WyJ3eXppZSJdfQ/configure');
     const statsAfterRealCfg = await request(app).get('/api/stats');
